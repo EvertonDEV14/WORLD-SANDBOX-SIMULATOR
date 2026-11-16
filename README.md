@@ -137,7 +137,8 @@ Para que não haja botão falso nem promessa escondida:
 Limitações técnicas conhecidas:
 
 - A simulação roda na *thread* principal do navegador, com orçamento de tempo por quadro. Com dezenas de
-  milhares de indivíduos, a velocidade “10 anos/s” não é atingida (o jogo mostra a taxa real).
+  milhares de indivíduos, a velocidade “10 anos/s” não é atingida (o jogo mostra a taxa real). No pior
+  caso medido — planeta grande tomado por cerca de mil bandos nômades — ela fica em 2–3 anos/s.
 - Acima do limite configurado de pessoas individuais, os novos habitantes são simulados
   estatisticamente por faixas etárias (com as mesmas regras de nascimento e morte).
 - Recalcular rios e lagos depois de editar o terreno trava a imagem por cerca de um segundo em planetas grandes.

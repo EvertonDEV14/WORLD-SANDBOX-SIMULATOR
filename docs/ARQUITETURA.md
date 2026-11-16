@@ -159,8 +159,12 @@ exatamente a mesma linha do tempo que não ter salvo (também coberto por teste)
 - O laço do jogo simula dentro de um **orçamento de tempo por quadro**; se a máquina não acompanha a
   velocidade pedida, a imagem continua fluida e a interface mostra a taxa real.
 - Geração do planeta em *Web Worker* (com alternativa na *thread* principal onde *workers* são proibidos).
-- Medidas neste ambiente (Node, um núcleo): planeta 2.048 × 1.024 em ~9 s; ~150 anos/s com poucos
-  milhares de pessoas, ~7–10 anos/s com 30 mil indivíduos e mais de um milhão na população estatística.
+- Medidas neste ambiente (Node, um núcleo): planeta 2.048 × 1.024 gerado em ~9 s; ~150 anos/s com
+  poucos milhares de pessoas; ~7–10 anos/s com 30 mil indivíduos e mais de um milhão na população
+  estatística em cerca de cem cidades. O pior caso medido é o planeta grande saturado de caçadores-
+  coletores (cerca de mil bandos nômades e 30 mil indivíduos): ~2–3 anos/s. Os custos dominantes são o
+  turno mensal de cada pessoa (~27%) e a economia e os deslocamentos dos bandos (~30%); reduzir o
+  limite de pessoas individuais no menu acelera proporcionalmente.
 
 ## 7. Próximos passos de arquitetura
 
