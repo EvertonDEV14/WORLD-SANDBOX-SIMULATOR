@@ -64,7 +64,7 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
   {
     name: 'Humanidade', icon: 'people', tools: [
       { id: 'band', label: 'Criar bando humano', hint: 'Faz surgir um grupo de famílias nômades, com uma nova cultura. Precisam de clima ameno enquanto não dominarem o fogo.', extra: 'band' },
-      { id: 'village', label: 'Criar povoado', hint: 'Funda um povoado permanente. Herda os conhecimentos do povo mais próximo.', extra: 'village' },
+      { id: 'village', label: 'Criar povoado', hint: 'Funda um povoado permanente, que herda os conhecimentos do povo mais próximo. Sem agricultura, um povoado grande não consegue se alimentar e tende a se dispersar.', extra: 'village' },
     ],
   },
   {

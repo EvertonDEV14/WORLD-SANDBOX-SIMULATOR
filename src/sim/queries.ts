@@ -392,7 +392,7 @@ export function settlementInfo(sim: Simulation, id: number): SettlementInfo | nu
     id: s.id, name: s.name, kind: settlementClass(s.population(), s.nomadic), x: pos.x, y: pos.y, nomadic: s.nomadic, travelling: pos.moving,
     founded: formatDate(s.founded), founder: ref(sim, s.founderUid), polityId: s.polity, polityName: polity ? polityDisplayName(polity) : '',
     culture: sim.cultures[s.culture]?.name ?? '', leader: ref(sim, s.leaderUid),
-    leaderTitle: leaderSlot >= 0 ? LEADER_TITLES[stage][p.sex[leaderSlot]] : LEADER_TITLES[stage][0],
+    leaderTitle: LEADER_TITLES[stage][leaderSlot >= 0 && p.sex[leaderSlot] === Sex.FEMALE ? 1 : 0],
     population: s.population(), individuals: s.members.length, children: kids + g.children, adults: adults + g.adults, elders: elders + g.elders,
     capacity: s.capacity, popHistory: s.popHistory.slice(-120), era: ERA_NAMES[eraOf(s.tech)], tools: toolTierName(tier),
     ration: s.ration, diet: s.diet, foodMonths: s.foodMonths, housed: s.housed, coldStress: s.coldStress, crowding: s.crowding,
@@ -454,7 +454,7 @@ export function polityInfo(sim: Simulation, id: number): PolityInfo | null {
   const leaderSlot = cap ? sim.people.slotOf(cap.leaderUid) : -1;
   return {
     id, name: polityDisplayName(pol), stage: POLITY_STAGES[pol.stage], color: pol.color, capitalId: cap ? cap.id : 0, capitalName: cap ? cap.name : '',
-    leader: cap ? ref(sim, cap.leaderUid) : null, leaderTitle: LEADER_TITLES[pol.stage][leaderSlot >= 0 ? sim.people.sex[leaderSlot] : 0],
+    leader: cap ? ref(sim, cap.leaderUid) : null, leaderTitle: LEADER_TITLES[pol.stage][leaderSlot >= 0 && sim.people.sex[leaderSlot] === Sex.FEMALE ? 1 : 0],
     population, culture: sim.cultures[pol.culture]?.name ?? '', founded: formatDate(pol.founded), era: ERA_NAMES[era], settlements: list, territory,
     chronicle: pol.chronicle.slice(-12).reverse().map((c) => ({ date: `Ano ${yearOf(c.day).toLocaleString('pt-BR')}`, text: c.text })),
   };

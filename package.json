@@ -12,7 +12,7 @@
     "test": "vitest run",
     "sim": "tsx tools/headless.ts",
     "worldmap": "tsx tools/worldmap.ts",
-    "e2e": "node tools/e2e.mjs"
+    "e2e": "node tools/e2e.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

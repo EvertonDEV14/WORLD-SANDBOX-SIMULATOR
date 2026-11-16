@@ -203,7 +203,7 @@ export function chooseLeader(sim: Simulation, s: Settlement, previousUid: number
   }
   const polity = sim.polities[s.polity];
   const stage = polity ? polity.stage : 0;
-  const title = LEADER_TITLES[stage][p.sex[best]];
+  const title = LEADER_TITLES[stage][p.sex[best] === Sex.FEMALE ? 1 : 0];
   const name = sim.personName(best);
   const isCapital = polity ? polity.capital === s.id : false;
   s.note(sim.day, `${name} tornou-se ${title.toLowerCase()}.`);

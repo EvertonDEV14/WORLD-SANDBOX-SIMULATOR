@@ -535,6 +535,8 @@ void main() {
       vec3 df = abs(cn.rgb - c0.rgb);
       if (df.r + df.g + df.b > 0.004 || abs(cn.a - c0.a) > 0.5) edge = 1.0;
     }
+    // Frontiers are drawn on land only: a coastline is already a visible limit.
+    edge *= 1.0 - waterCov;
     if (c0.a > 0.5) {
       vec3 bc = lin(c0.rgb);
       col = mix(col, bc * 0.8 + 0.03, 0.10 * uBorders * (1.0 - waterCov));
