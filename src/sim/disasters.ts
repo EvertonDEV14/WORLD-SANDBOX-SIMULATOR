@@ -280,17 +280,15 @@ function fuelOf(sim: Simulation, i: number): number {
   return Math.max(forest, grass);
 }
 
-const drynessCache = new Map<number, number>();
-let drynessMonth = -1;
-
 /** 0 (soaked) .. 1 (tinder dry) for the climate cell containing a tile, cached for the month. */
 function dryness(sim: Simulation, i: number): number {
   const world = sim.world;
   const month = Math.floor(sim.day / 30);
-  if (month !== drynessMonth) {
-    drynessCache.clear();
-    drynessMonth = month;
+  if (month !== sim.drynessMonth) {
+    sim.drynessCache.clear();
+    sim.drynessMonth = month;
   }
+  const drynessCache = sim.drynessCache;
   const x = i % world.w;
   const y = (i / world.w) | 0;
   const cell = ((y / world.cell) | 0) * CLIMATE_W + ((x / world.cell) | 0);

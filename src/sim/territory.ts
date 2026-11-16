@@ -52,7 +52,7 @@ export class WildStock {
 /** Radius (tiles) of the land a settlement works, by way of life and size. */
 export function territoryRadius(pop: number, nomadic: boolean): number {
   if (nomadic) return 7.5;
-  return Math.min(13, 4.5 + 0.9 * Math.log2(pop / 60 + 1));
+  return Math.min(13.5, 6 + 0.9 * Math.log2(pop / 60 + 1));
 }
 
 /** Claims every free land tile within the settlement's radius. Returns the number of tiles gained. */
@@ -77,6 +77,30 @@ export function claimTerritory(sim: Simulation, s: Settlement): number {
   }
   if (gained > 0) world.markDirty('owner', cx - ri, cy - ri, cx + ri, cy + ri);
   return gained;
+}
+
+/** Gives up the land beyond a new, smaller radius. */
+export function shrinkTerritory(sim: Simulation, s: Settlement, radius: number): void {
+  const world = sim.world;
+  const { w, h } = world;
+  const ri = Math.ceil(s.radius) + 1;
+  const cx = Math.round(s.x);
+  const cy = Math.round(s.y);
+  for (let dy = -ri; dy <= ri; dy++) {
+    const y = cy + dy;
+    if (y < 0 || y >= h) continue;
+    for (let dx = -ri; dx <= ri; dx++) {
+      if (dx * dx + dy * dy <= radius * radius) continue;
+      const i = y * w + mod(cx + dx, w);
+      if (world.owner[i] !== s.id) continue;
+      world.owner[i] = 0;
+      world.landuse[i * 4] = 0;
+      world.landuse[i * 4 + 1] = 0;
+    }
+  }
+  s.radius = radius;
+  world.markDirty('owner', cx - ri, cy - ri, cx + ri, cy + ri);
+  world.markDirty('landuse', cx - ri, cy - ri, cx + ri, cy + ri);
 }
 
 /** Gives up all land and erases the settlement's footprint (fields, built-up ground). */
@@ -144,6 +168,10 @@ export function tileFarmYield(world: World, i: number, crops: Uint8Array, irriga
   return best * (0.4 + 0.8 * fert);
 }
 
+const SCRATCH_CELL = new Int32Array(512);
+const SCRATCH_PLANTS = new Float32Array(512);
+const SCRATCH_GAME = new Float32Array(512);
+
 /** Recomputes what the settlement's territory offers. */
 export function computeCatchment(sim: Simulation, s: Settlement): Catchment {
   const world = sim.world;
@@ -156,7 +184,10 @@ export function computeCatchment(sim: Simulation, s: Settlement): Catchment {
   const irrigation = s.tech[Tech.IRRIGATION] === 1;
   const farming = s.tech[Tech.AGRICULTURE] === 1;
 
-  const cellMap = new Map<number, [number, number]>();
+  // Wild-stock cells touched by the territory (few dozen at most): small linear table, no Map.
+  let nCells = 0;
+  let lastCell = -1;
+  let lastIdx = -1;
   const arable: { i: number; y: number; v: number }[] = [];
   const woods: { i: number; d: number }[] = [];
   let stoneTiles = 0;
@@ -164,28 +195,47 @@ export function computeCatchment(sim: Simulation, s: Settlement): Catchment {
   let wood = 0;
   let pasture = 0;
   const deposits = new Float32Array(DEPOSIT_COUNT);
+  const elev = world.elevation;
+  const cover = world.cover;
 
   for (let dy = -ri; dy <= ri; dy++) {
     const y = cy + dy;
     if (y < 0 || y >= h) continue;
+    const up = y > 0 ? -w : 0;
+    const dn = y < h - 1 ? w : 0;
     for (let dx = -ri; dx <= ri; dx++) {
       const x = mod(cx + dx, w);
       const i = y * w + x;
       if (world.owner[i] !== s.id) continue;
       c.tiles++;
-      const biome = BIOMES[world.cover[i * 4 + 1]];
-      const forest = world.cover[i * 4] / 255;
+      const biome = BIOMES[cover[i * 4 + 1]];
+      const forest = cover[i * 4] / 255;
       const burnt = world.landuse[i * 4 + 2] / 255;
       // Wild foods scale with how intact the vegetation is.
       const veg = (0.55 + 0.45 * Math.min(1, forest / Math.max(0.05, biome.forest))) * (1 - 0.8 * burnt);
       const plants = biome.plants * veg;
       const game = biome.game * veg;
       const cell = wild.cellOf(x, y);
-      const e = cellMap.get(cell);
-      if (e) {
-        e[0] += plants;
-        e[1] += game;
-      } else cellMap.set(cell, [plants, game]);
+      if (cell !== lastCell) {
+        lastCell = cell;
+        lastIdx = -1;
+        for (let k = 0; k < nCells; k++) {
+          if (SCRATCH_CELL[k] === cell) {
+            lastIdx = k;
+            break;
+          }
+        }
+        if (lastIdx < 0 && nCells < SCRATCH_CELL.length) {
+          lastIdx = nCells++;
+          SCRATCH_CELL[lastIdx] = cell;
+          SCRATCH_PLANTS[lastIdx] = 0;
+          SCRATCH_GAME[lastIdx] = 0;
+        }
+      }
+      if (lastIdx >= 0) {
+        SCRATCH_PLANTS[lastIdx] += plants;
+        SCRATCH_GAME[lastIdx] += game;
+      }
       c.plantsMSY += plants;
       c.gameMSY += game;
 
@@ -197,50 +247,37 @@ export function computeCatchment(sim: Simulation, s: Settlement): Catchment {
         c.freshWater = true;
         if (rsize > c.river) c.river = rsize;
       }
-      let sea = false;
-      let lake = false;
-      for (let d = 0; d < 8; d += 2) {
-        const j = world.neighbor(i, d);
-        if (j < 0) continue;
-        if (world.elevation[j] < 0) sea = true;
-        else if (world.cover[j * 4 + 2] > 127) lake = true;
-      }
-      if (sea) {
+      const jl = x > 0 ? i - 1 : i + w - 1;
+      const jr = x < w - 1 ? i + 1 : i - w + 1;
+      const ju = i + up;
+      const jd = i + dn;
+      if (elev[jl] < 0 || elev[jr] < 0 || elev[ju] < 0 || elev[jd] < 0) {
         c.fishMSY += 4.5;
         c.coastal = true;
       }
-      if (lake) {
+      if (cover[jl * 4 + 2] > 127 || cover[jr * 4 + 2] > 127 || cover[ju * 4 + 2] > 127 || cover[jd * 4 + 2] > 127) {
         c.fishMSY += 3.5;
         c.freshWater = true;
       }
 
-      const dist = Math.hypot(dx, dy);
       if (farming) {
         const yv = tileFarmYield(world, i, s.crops, irrigation);
-        if (yv >= 260) arable.push({ i, y: yv, v: yv / (1 + 0.07 * dist) });
+        if (yv >= 260) arable.push({ i, y: yv, v: yv / (1 + 0.07 * Math.hypot(dx, dy)) });
       }
       if (forest > 0.22) {
-        woods.push({ i, d: dist });
+        woods.push({ i, d: dx * dx + dy * dy });
         wood += forest;
       }
       pasture += biome.pasture * (0.5 + 0.5 * (world.fertility[i] / 255)) * (1 - forest * 0.6);
-      const elev = world.elevation[i];
-      if (elev > 260 || biome.id === Biome.ALPINE) stoneTiles++;
+      if (elev[i] > 260 || biome.id === Biome.ALPINE) stoneTiles++;
       const dep = world.deposit[i * 2];
       if (dep !== 0) deposits[dep] += world.deposit[i * 2 + 1];
     }
   }
 
-  c.cells = new Int32Array(cellMap.size);
-  c.cellPlants = new Float32Array(cellMap.size);
-  c.cellGame = new Float32Array(cellMap.size);
-  let k = 0;
-  for (const [cell, v] of cellMap) {
-    c.cells[k] = cell;
-    c.cellPlants[k] = v[0];
-    c.cellGame[k] = v[1];
-    k++;
-  }
+  c.cells = SCRATCH_CELL.slice(0, nCells);
+  c.cellPlants = SCRATCH_PLANTS.slice(0, nCells);
+  c.cellGame = SCRATCH_GAME.slice(0, nCells);
   arable.sort((a, b) => b.v - a.v);
   c.arable = new Int32Array(arable.length);
   c.arableYield = new Float32Array(arable.length);
@@ -248,7 +285,8 @@ export function computeCatchment(sim: Simulation, s: Settlement): Catchment {
     c.arable[j] = arable[j].i;
     c.arableYield[j] = arable[j].y;
   }
-  woods.sort((a, b) => a.d - b.d);
+  // Camps take wood wherever it is handy; villages work outwards from home.
+  if (!s.nomadic) woods.sort((a, b) => a.d - b.d);
   c.woodTiles = new Int32Array(woods.length);
   for (let j = 0; j < woods.length; j++) c.woodTiles[j] = woods[j].i;
   c.wood = wood;

@@ -1,0 +1,368 @@
+import { clamp, mod } from '../core/math';
+import { BIOMES, Biome } from '../world/biomes';
+import { computeRunoff } from '../world/gen/generate';
+import { downscaleClimate } from '../world/gen/climate';
+import { assignCover } from '../world/gen/cover';
+import { createFlowState, finalizeHydrology, type FlowState } from '../world/gen/hydrology';
+import { CLIMATE_H, CLIMATE_W } from '../world/World';
+import { drownIfSubmerged } from './disasters';
+import { abandon } from './migration';
+import type { Simulation } from './Simulation';
+import { applyLanduse } from './Simulation';
+import type { Settlement } from './Settlement';
+import { Tech } from './tech';
+import { claimTerritory, territoryRadius } from './territory';
+import { Building, COHORTS, Good } from './types';
+
+/**
+ * God powers: the player's direct interventions on the planet. Every tool here changes the same
+ * data the simulation runs on, so consequences follow by themselves — raise a mountain range and
+ * the rivers, the climate bytes and the biomes around it are recomputed; dry out a region and its
+ * harvests fail.
+ */
+
+export type BrushOp = 'raise' | 'lower' | 'smooth' | 'forest' | 'clear' | 'fertile' | 'barren' | 'warm' | 'cool' | 'wet' | 'dry';
+
+let flowState: FlowState | null = null;
+
+function falloff(d: number, radius: number): number {
+  const t = d / radius;
+  if (t >= 1) return 0;
+  const c = Math.cos(t * Math.PI * 0.5);
+  return c * c;
+}
+
+/** Applies one dab of a brush centred on (x, y). `strength` is 0..1. */
+export function applyBrush(sim: Simulation, op: BrushOp, x: number, y: number, radius: number, strength: number): void {
+  const world = sim.world;
+  const { w, h } = world;
+  const cx = mod(Math.round(x), w);
+  const cy = clamp(Math.round(y), 0, h - 1);
+  const r = Math.ceil(radius);
+
+  if (op === 'warm' || op === 'cool' || op === 'wet' || op === 'dry') {
+    climateBrush(sim, op, cx, cy, Math.max(radius, world.cell * 1.5), strength);
+    return;
+  }
+
+  const terrain = op === 'raise' || op === 'lower' || op === 'smooth';
+  let snapshot: Float32Array | null = null;
+  if (op === 'smooth') {
+    // Read from a copy so smoothing is order-independent.
+    snapshot = new Float32Array((2 * r + 3) * (2 * r + 3));
+    for (let dy = -r - 1; dy <= r + 1; dy++) {
+      const yy = clamp(cy + dy, 0, h - 1);
+      for (let dx = -r - 1; dx <= r + 1; dx++) snapshot[(dy + r + 1) * (2 * r + 3) + dx + r + 1] = world.elevation[yy * w + mod(cx + dx, w)];
+    }
+  }
+  for (let dy = -r; dy <= r; dy++) {
+    const yy = cy + dy;
+    if (yy < 0 || yy >= h) continue;
+    for (let dx = -r; dx <= r; dx++) {
+      const f = falloff(Math.hypot(dx, dy), radius);
+      if (f <= 0) continue;
+      const i = yy * w + mod(cx + dx, w);
+      const c4 = i * 4;
+      switch (op) {
+        case 'raise':
+          world.elevation[i] += 160 * strength * f;
+          break;
+        case 'lower':
+          world.elevation[i] -= 160 * strength * f;
+          break;
+        case 'smooth': {
+          const s = snapshot as Float32Array;
+          const W2 = 2 * r + 3;
+          const o = (dy + r + 1) * W2 + dx + r + 1;
+          const avg = (s[o - 1] + s[o + 1] + s[o - W2] + s[o + W2] + s[o]) / 5;
+          const before = world.elevation[i];
+          let v = before + (avg - before) * Math.min(1, 0.6 * strength * f + 0.1 * f);
+          // Smoothing never moves the shoreline by itself.
+          if (before >= 0 && v < 0.5) v = 0.5;
+          if (before < 0 && v > -0.5) v = -0.5;
+          world.elevation[i] = v;
+          break;
+        }
+        case 'forest':
+          if (world.elevation[i] >= 0 && world.cover[c4 + 2] < 128 && world.cover[c4 + 1] !== Biome.ICE) {
+            const v = Math.min(255, world.cover[c4] + Math.round(70 * strength * f) + 1);
+            world.cover[c4] = v;
+            sim.noteDisturbed(i, v);
+          }
+          break;
+        case 'clear':
+          if (world.cover[c4] > 0) {
+            const v = Math.max(0, world.cover[c4] - Math.round(70 * strength * f) - 1);
+            world.cover[c4] = v;
+            sim.noteDisturbed(i, v);
+          }
+          break;
+        case 'fertile':
+          if (world.elevation[i] >= 0) world.fertility[i] = Math.min(255, world.fertility[i] + Math.round(40 * strength * f) + 1);
+          break;
+        case 'barren':
+          world.fertility[i] = Math.max(0, world.fertility[i] - Math.round(40 * strength * f) - 1);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  if (terrain) {
+    world.hydrologyStale = true;
+    afterTerrainChange(sim, cx - r, cy - r, cx + r, cy + r);
+  } else {
+    world.markDirty('cover', cx - r, cy - r, cx + r, cy + r);
+  }
+}
+
+/**
+ * Brings the derived layers of a rectangle back in line after its elevation changed:
+ * temperature (altitude), biome, shoreline, ownership of drowned tiles, drowned settlements.
+ */
+export function afterTerrainChange(sim: Simulation, x0: number, y0: number, x1: number, y1: number): void {
+  const world = sim.world;
+  const { w, h } = world;
+  y0 = clamp(y0, 0, h - 1);
+  y1 = clamp(y1, 0, h - 1);
+  const wasWater = new Uint8Array((x1 - x0 + 1) * (y1 - y0 + 1));
+  let k = 0;
+  for (let y = y0; y <= y1; y++) for (let xx = x0; xx <= x1; xx++) wasWater[k++] = world.cover[(y * w + mod(xx, w)) * 4 + 1] <= Biome.LAKE ? 1 : 0;
+  const b = world.buffers();
+  downscaleClimate(b, sim.coverNoise, x0, y0, x1, y1);
+  // Sea level decides water vs land; lakes are cleared where the ground rose or sank below the sea.
+  for (let y = y0; y <= y1; y++) {
+    for (let xx = x0; xx <= x1; xx++) {
+      const i = y * w + mod(xx, w);
+      if (world.elevation[i] < 0) {
+        world.cover[i * 4 + 2] = 0;
+        if (world.owner[i] !== 0) world.owner[i] = 0;
+        world.landuse[i * 4] = 0;
+        world.landuse[i * 4 + 1] = 0;
+        world.landuse[i * 4 + 2] = 0;
+        world.landuse[i * 4 + 3] = 0;
+        world.river[i * 2 + 1] = 0;
+        world.deposit[i * 2] = world.elevation[i] < -180 ? 0 : world.deposit[i * 2];
+        sim.disturbed.delete(i);
+        sim.fires.delete(i);
+      }
+    }
+  }
+  assignCover(b, sim.coverNoise, x0, y0, x1, y1, { resetForest: false, resetFertility: false });
+  // New land starts bare and is colonised by vegetation over the following decades.
+  k = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let xx = x0; xx <= x1; xx++) {
+      const i = y * w + mod(xx, w);
+      const isWater = world.cover[i * 4 + 1] <= Biome.LAKE;
+      if (wasWater[k] && !isWater) {
+        world.cover[i * 4] = 0;
+        if (world.fertility[i] === 0) world.fertility[i] = 70;
+        sim.noteDisturbed(i, Math.round(BIOMES[world.cover[i * 4 + 1]].forest * 230));
+      }
+      k++;
+    }
+  }
+  for (const layer of ['elevation', 'climate', 'cover', 'landuse', 'owner', 'river'] as const) world.markDirty(layer, x0, y0, x1, y1);
+  // Anyone whose ground is now under water.
+  for (const s of sim.settlements) {
+    if (!s || !s.alive) continue;
+    if (Math.abs(s.y - (y0 + y1) / 2) > (y1 - y0) / 2 + 2) continue;
+    if (drownIfSubmerged(sim, s)) abandon(sim, s, 'submersão');
+  }
+}
+
+function climateBrush(sim: Simulation, op: BrushOp, cx: number, cy: number, radius: number, strength: number): void {
+  const world = sim.world;
+  const cell = world.cell;
+  const ccx = cx / cell;
+  const ccy = cy / cell;
+  const cr = radius / cell;
+  const r = Math.ceil(cr);
+  for (let dy = -r; dy <= r; dy++) {
+    const yy = Math.round(ccy) + dy;
+    if (yy < 0 || yy >= CLIMATE_H) continue;
+    for (let dx = -r; dx <= r; dx++) {
+      const f = falloff(Math.hypot(dx, dy), cr + 0.5);
+      if (f <= 0) continue;
+      const c = yy * CLIMATE_W + mod(Math.round(ccx) + dx, CLIMATE_W);
+      if (op === 'warm') world.seaTemp[c] = Math.min(45, world.seaTemp[c] + 1.2 * strength * f);
+      else if (op === 'cool') world.seaTemp[c] = Math.max(-45, world.seaTemp[c] - 1.2 * strength * f);
+      else if (op === 'wet') world.precipC[c] = Math.min(4800, world.precipC[c] * (1 + 0.12 * strength * f) + 6 * strength * f);
+      else world.precipC[c] = Math.max(8, world.precipC[c] * (1 - 0.12 * strength * f));
+    }
+  }
+  const pad = Math.ceil(radius + cell * 2);
+  const x0 = cx - pad;
+  const x1 = cx + pad;
+  const y0 = clamp(cy - pad, 0, world.h - 1);
+  const y1 = clamp(cy + pad, 0, world.h - 1);
+  const b = world.buffers();
+  const before = new Uint8Array((x1 - x0 + 1) * (y1 - y0 + 1));
+  let k = 0;
+  for (let y = y0; y <= y1; y++) for (let xx = x0; xx <= x1; xx++) before[k++] = world.cover[(y * world.w + mod(xx, world.w)) * 4 + 1];
+  downscaleClimate(b, sim.coverNoise, x0, y0, x1, y1);
+  assignCover(b, sim.coverNoise, x0, y0, x1, y1, { resetForest: false, resetFertility: false });
+  // Vegetation follows the new climate over time: forests spread into wetter land, die back in drier.
+  k = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let xx = x0; xx <= x1; xx++) {
+      const i = y * world.w + mod(xx, world.w);
+      const biome = world.cover[i * 4 + 1];
+      if (biome !== before[k] && biome > Biome.LAKE) sim.noteDisturbed(i, Math.round(BIOMES[biome].forest * 230));
+      k++;
+    }
+  }
+  world.markDirty('climate', x0, y0, x1, y1);
+  world.markDirty('cover', x0, y0, x1, y1);
+  world.hydrologyStale = true;
+}
+
+/** Recomputes rivers and lakes for the whole planet after terrain or rainfall changed. */
+export function rehydrate(sim: Simulation): { lakes: number; rivers: number } | null {
+  const world = sim.world;
+  if (!world.hydrologyStale) return null;
+  world.hydrologyStale = false;
+  const { w, h, n } = world;
+  if (!flowState || flowState.w !== w || flowState.h !== h) flowState = createFlowState(w, h);
+  const runoff = new Float32Array(n);
+  const b = world.buffers();
+  computeRunoff(b, runoff);
+  for (const [i, q] of sim.springs) if (world.elevation[i] >= 0) runoff[i] += q;
+  const lakeBefore = new Uint8Array(n);
+  for (let i = 0; i < n; i++) lakeBefore[i] = world.cover[i * 4 + 2] > 127 ? 1 : 0;
+  const res = finalizeHydrology(world.elevation, flowState, runoff, world.discharge, world.cover, world.river, null);
+  // Keep biome ids consistent with the new lakes; release drowned land.
+  let x0 = w;
+  let x1 = 0;
+  let y0 = h;
+  let y1 = 0;
+  for (let i = 0; i < n; i++) {
+    const lake = world.cover[i * 4 + 2] > 127 ? 1 : 0;
+    if (lake === lakeBefore[i]) continue;
+    const x = i % w;
+    const y = (i / w) | 0;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (lake) {
+      world.cover[i * 4] = 0;
+      world.cover[i * 4 + 1] = Biome.LAKE;
+      world.owner[i] = 0;
+      world.landuse[i * 4] = 0;
+      world.landuse[i * 4 + 1] = 0;
+    }
+  }
+  if (x1 >= x0) {
+    // Dried lake beds get a land biome again.
+    assignCover(b, sim.coverNoise, x0, y0, x1, y1, { resetForest: false, resetFertility: false });
+  }
+  world.markAllDirty('elevation');
+  world.markAllDirty('river');
+  world.markAllDirty('cover');
+  world.markAllDirty('owner');
+  world.markAllDirty('landuse');
+  for (const s of sim.settlements) {
+    if (!s || !s.alive || s.travel) continue;
+    const i = Math.round(s.y) * w + mod(Math.round(s.x), w);
+    if (world.cover[i * 4 + 2] > 127) {
+      s.note(sim.day, 'Um lago formou-se sobre o povoado.');
+      sim.events.add(sim.day, 'disaster', `${s.name} foi coberta por um lago recém-formado.`, s.x, s.y, 2);
+      abandon(sim, s, 'inundação');
+    } else sim.refreshCatchment(s);
+  }
+  return res;
+}
+
+/** Plants a mineral deposit. */
+export function placeDeposit(sim: Simulation, x: number, y: number, type: number, radius: number): void {
+  const world = sim.world;
+  const cx = mod(Math.round(x), world.w);
+  const cy = clamp(Math.round(y), 0, world.h - 1);
+  const r = Math.ceil(radius);
+  for (let dy = -r; dy <= r; dy++) {
+    const yy = cy + dy;
+    if (yy < 0 || yy >= world.h) continue;
+    for (let dx = -r; dx <= r; dx++) {
+      const d = Math.hypot(dx, dy);
+      if (d > radius) continue;
+      const i = yy * world.w + mod(cx + dx, world.w);
+      if (world.elevation[i] < -180) continue;
+      world.deposit[i * 2] = type;
+      world.deposit[i * 2 + 1] = type === 0 ? 0 : Math.round(120 + 135 * (1 - d / Math.max(1, radius)));
+    }
+  }
+  world.markDirty('deposit', cx - r, cy - r, cx + r, cy + r);
+  for (const s of sim.settlements) if (s && s.alive && world.dist(s.x, s.y, cx, cy) < s.radius + r + 1) sim.refreshCatchment(s);
+}
+
+/** A spring: a permanent source of water that feeds a new river downhill. */
+export function addSpring(sim: Simulation, x: number, y: number): boolean {
+  const world = sim.world;
+  const i = clamp(Math.round(y), 0, world.h - 1) * world.w + mod(Math.round(x), world.w);
+  if (world.elevation[i] < 0) return false;
+  sim.springs.set(i, (sim.springs.get(i) ?? 0) + 260);
+  world.hydrologyStale = true;
+  return true;
+}
+
+/** Nearest living settlement to a point, within a range. */
+export function nearestSettlement(sim: Simulation, x: number, y: number, range: number): Settlement | null {
+  let best: Settlement | null = null;
+  let bd = range;
+  for (const s of sim.settlements) {
+    if (!s || !s.alive) continue;
+    const pos = s.position(sim.day);
+    const d = sim.world.dist(x, y, pos.x, pos.y);
+    if (d < bd) {
+      bd = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+/**
+ * Founds a permanent village with the given population. It inherits the knowledge of the nearest
+ * existing people (or a minimal survival kit if the world is empty).
+ */
+export function createVillage(sim: Simulation, x: number, y: number, pop: number): Settlement | null {
+  const world = sim.world;
+  const xi = mod(Math.round(x), world.w);
+  const yi = clamp(Math.round(y), 1, world.h - 2);
+  if (world.isWater(yi * world.w + xi)) return null;
+  const model = nearestSettlement(sim, xi, yi, 160);
+  const nInd = Math.min(Math.round(pop), 90);
+  const s = sim.spawnBand(xi, yi, nInd, -1, -1, model ? model.culture : -1);
+  if (!s) return null;
+  if (model) {
+    s.tech.set(model.tech);
+    s.crops.set(model.crops);
+    s.animals.set(model.animals);
+  }
+  for (const t of [Tech.STONE_TOOLS, Tech.FIRE, Tech.LANGUAGE, Tech.CLOTHING, Tech.SHELTER]) s.tech[t] = 1;
+  s.nomadic = false;
+  // The rest of the inhabitants join the statistical crowd with a young age pyramid.
+  const rest = Math.max(0, pop - s.members.length);
+  if (rest > 0) {
+    const pyramid = [0.15, 0.13, 0.12, 0.11, 0.1, 0.09, 0.08, 0.06, 0.05, 0.04, 0.03, 0.02, 0.01, 0.006, 0.003, 0.001];
+    for (let b = 0; b < COHORTS; b++) s.agg[b] += rest * pyramid[b];
+  }
+  const total = s.population();
+  s.buildings[Building.SHELTER] = 0;
+  s.buildings[Building.HUT] = Math.ceil(total / 6);
+  for (let fg = 0; fg < s.food.length; fg++) s.food[fg] = 0;
+  s.food[0] = total * 2;
+  s.food[2] = total;
+  s.food[4] = total;
+  s.goods[Good.WOOD] = 20 + total * 0.1;
+  s.goods[Good.TOOLS] = total * 0.4;
+  s.radius = territoryRadius(total, false);
+  claimTerritory(sim, s);
+  sim.refreshCatchment(s);
+  applyLanduse(sim, s);
+  s.note(sim.day, `Povoado criado por vontade divina com ${Math.round(total)} habitantes.`);
+  sim.events.add(sim.day, 'god', `Um novo povoado surge por vontade divina: ${s.name} (${Math.round(total)} habitantes).`, s.x, s.y, 2, s.id);
+  return s;
+}

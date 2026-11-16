@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { DAYS_PER_YEAR, monthOf } from './Clock';
+import { DAYS_PER_YEAR } from './Clock';
 import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
@@ -25,17 +25,25 @@ export function baseMortality(age: number): number {
   return Math.min(0.95, 0.03 * Math.exp(0.075 * (age - 55)));
 }
 
+/** Part of the mortality multiplier that is the same for everyone in a settlement (cached monthly). */
+export function commonRisk(s: Settlement): number {
+  let m = 1 + 0.5 * (1 - s.diet);
+  if (s.tech[Tech.FIRE]) m *= 0.92;
+  const healers = s.last.heads[Job.HEALER] + s.plan[Job.HEALER] * s.aggPop() * 0.5;
+  if (healers > 0) m *= 1 - 0.08 * Math.min(1, (healers * 90) / Math.max(1, s.last.people));
+  return m;
+}
+
 /** Mortality multiplier from living conditions (shared by individuals and the statistical crowd). */
 export function conditionRisk(s: Settlement, nutrition: number, age: number): number {
-  let m = 1;
-  if (nutrition < 0.8) m += 9 * Math.pow(0.8 - nutrition, 1.5);
-  m *= 1 + 0.5 * (1 - s.diet);
-  const fragile = age < 5 || age >= 55 ? 1.5 : 1;
-  m *= 1 + 2.5 * s.coldStress * fragile;
-  m *= 1 + 1.2 * s.crowding * (age < 5 ? 1.4 : 1);
-  if (s.tech[Tech.FIRE]) m *= 0.92;
-  const healers = s.last.heads[Job.HEALER];
-  if (healers > 0) m *= 1 - 0.08 * Math.min(1, (healers * 90) / Math.max(1, s.last.people));
+  let m = s.riskCommon;
+  if (nutrition < 0.8) {
+    const d = 0.8 - nutrition;
+    m *= 1 + 9 * d * Math.sqrt(d);
+  }
+  const fragile = age < 5 || age >= 55;
+  if (s.coldStress > 0) m *= 1 + 2.5 * s.coldStress * (fragile ? 1.5 : 1);
+  if (s.crowding > 0) m *= 1 + 0.9 * s.crowding * (age < 5 ? 1.4 : 1);
   return m;
 }
 
@@ -155,7 +163,8 @@ export function updatePerson(sim: Simulation, i: number): void {
     hazard += epidemicHazard;
   }
   if (nf < 0.25) hazard += 0.6;
-  if (rng.float() < 1 - Math.exp(-hazard * MONTH)) {
+  const pDie = hazard * MONTH;
+  if (rng.float() < pDie / (1 + 0.5 * pDie)) {
     let cause: number = Death.ILLNESS;
     if (epidemicHazard > hazard * 0.45) cause = Death.EPIDEMIC;
     else if (nf < 0.4) cause = Death.STARVATION;
@@ -249,8 +258,8 @@ export function updatePerson(sim: Simulation, i: number): void {
     if (drive > -60) t.restless++;
   }
 
-  // ── once a year, around the birthday: reconsider what one wants from life ──
-  if (monthOf(day) === monthOf(p.birthDay[i])) p.goal[i] = chooseGoal(sim, i, age, nf);
+  // ── once a year, just after the birthday: reconsider what one wants from life ──
+  if ((day - p.birthDay[i]) % DAYS_PER_YEAR < 30) p.goal[i] = chooseGoal(sim, i, age, nf);
 }
 
 function tr8(v: number): number {

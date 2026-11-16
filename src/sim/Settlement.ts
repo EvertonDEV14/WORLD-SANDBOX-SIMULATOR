@@ -199,8 +199,17 @@ export class Settlement {
   hungerMonths = 0;
   dryMonths = 0;
   epidemic: Epidemic | null = null;
+  /** Survivors of an epidemic resist the next ones until this day. */
+  immuneUntil = 0;
   travel: Travel | null = null;
   lastMoveDay = -100000;
+  /** Mortality multiplier shared by all residents this month (diet, fire, healers). */
+  riskCommon = 1;
+  /** Technologies known by at least one neighbour (refreshed yearly). */
+  neighborTech = new Uint8Array(TECH_COUNT);
+  /** Earliest day for the next attempt to split or relocate after a failed search. */
+  nextSplitTry = 0;
+  nextMoveTry = 0;
   /** Sustainable population estimate from the current territory and technology. */
   capacity = 0;
   popHistory: number[] = [];

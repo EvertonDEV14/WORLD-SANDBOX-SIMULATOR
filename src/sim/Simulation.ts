@@ -112,6 +112,10 @@ export class Simulation {
   /** Springs created by the player: tile → added runoff. */
   springs = new Map<number, number>();
 
+  /** Per-month cache of fuel dryness by climate cell (see disasters.ts). */
+  drynessCache = new Map<number, number>();
+  drynessMonth = -1;
+
   private neighborCache = new Map<number, number[]>();
   private nativeCache = new Map<number, { crops: number[]; animals: number[] }>();
   private usedStyles = new Set<number>();
@@ -153,11 +157,15 @@ export class Simulation {
 
     // Each settlement runs its economy once every 30 days and its yearly affairs once a year.
     const n = this.settlements.length;
-    for (let id = 1; id < n; id++) {
+    // Monthly turn: ids congruent to −d (mod 30).
+    for (let id = (30 - (d % 30)) % 30 || 30; id < n; id += 30) {
       const s = this.settlements[id];
-      if (!s || !s.alive) continue;
-      if ((id + d) % 30 === 0) this.monthly(s);
-      if (s.alive && (id * 37 + d) % DAYS_PER_YEAR === 0) this.yearly(s);
+      if (s && s.alive) this.monthly(s);
+    }
+    // Yearly turn: id·37 ≡ −d (mod 365)  ⇔  id ≡ −d·37⁻¹ (mod 365); 37⁻¹ ≡ 148.
+    for (let id = (((DAYS_PER_YEAR - (d % DAYS_PER_YEAR)) * 148) % DAYS_PER_YEAR) || DAYS_PER_YEAR; id < n; id += DAYS_PER_YEAR) {
+      const s = this.settlements[id];
+      if (s && s.alive) this.yearly(s);
     }
     for (let k = 0; k < this.polities.length; k++) {
       if ((k * 13 + d) % DAYS_PER_YEAR === 0) updatePolity(this, this.polities[k]);
@@ -190,14 +198,16 @@ export class Simulation {
     ageCrowd(s);
     if (!s.travel) {
       const r = territoryRadius(pop, s.nomadic);
-      if (Math.abs(r - s.radius) > 0.3) {
-        s.radius = Math.max(s.radius, r);
+      if (r > s.radius + 0.3) {
+        s.radius = r;
         claimTerritory(this, s);
+        this.nativeCache.delete(s.id);
       }
-      this.nativeCache.delete(s.id);
-      computeCatchment(this, s);
+      // A camp pitched in the last months already has an up-to-date survey of its land.
+      if (!s.nomadic || !s.catchment || this.day - s.lastMoveDay > 200) computeCatchment(this, s);
       applyLanduse(this, s);
     }
+    this.updateNeighborTech(s);
     this.keepSample(s);
     yearlyMarriages(this, s);
     yearlyFriendships(this, s);
@@ -594,6 +604,18 @@ export class Simulation {
     computeCatchment(this, s);
   }
 
+  /** What the neighbours know (so research can tell invention from learning). */
+  private updateNeighborTech(s: Settlement): void {
+    const nt = s.neighborTech;
+    nt.fill(0);
+    for (const nid of this.neighbors(s)) {
+      const o = this.settlements[nid];
+      if (!o || !o.alive) continue;
+      const ot = o.tech;
+      for (let t = 0; t < TECH_COUNT; t++) if (ot[t]) nt[t] = 1;
+    }
+  }
+
   /** Metals a settlement can obtain: its own ore, or ore traded from a neighbour that has it. */
   private updateMetalAccess(s: Settlement): void {
     const c = s.catchment;
@@ -619,21 +641,26 @@ export class Simulation {
 
   /** Crowded, sedentary communities living with their animals breed new diseases. */
   private maybeEpidemic(s: Settlement): void {
-    if (s.epidemic || s.nomadic) return;
+    if (s.epidemic || s.nomadic || this.day < s.immuneUntil) return;
     const pop = s.population();
     if (pop < 200) return;
-    const risk = 0.004 + 0.03 * s.crowding + (s.tech[Tech.HERDING] ? 0.008 : 0);
+    const risk = 0.003 + 0.03 * s.crowding + (s.tech[Tech.HERDING] ? 0.005 : 0);
     if (!this.rng.chance(risk)) return;
-    this.startEpidemic(s, 0.15 + this.rng.float() * 0.5, false);
+    // Most outbreaks are mild; a few are plagues that empty towns.
+    const r = this.rng.float();
+    this.startEpidemic(s, 0.12 + r * r * r * 2.4, false);
   }
 
   startEpidemic(s: Settlement, lethality: number, divine: boolean): void {
-    const names = ['febre', 'peste', 'tosse', 'mal', 'praga'];
+    const names = ['febre', 'peste', 'tosse', 'praga', 'moléstia'];
     const name = `${this.rng.pick(names)} de ${s.name}`;
     s.epidemic = { name, infected: 0.02, immune: 0, lethality, spread: 1.5 + this.rng.float() * 1.2, start: this.day };
     s.note(this.day, `Começou uma epidemia: ${name}.`);
     const pop = s.population();
-    if (pop >= 200 || divine) this.events.add(this.day, 'epidemic', `Uma epidemia irrompe em ${s.name}: a ${name}.`, s.x, s.y, pop >= 2000 ? 2 : 1, s.id);
+    const severe = lethality > 1;
+    if (pop >= 200 || divine) {
+      this.events.add(this.day, 'epidemic', `${severe ? 'Uma peste mortal' : 'Uma epidemia'} irrompe em ${s.name}: a ${name}.`, s.x, s.y, severe || pop >= 2000 ? 2 : 1, s.id);
+    }
   }
 
   private stepEpidemic(s: Settlement): void {
@@ -648,7 +675,7 @@ export class Simulation {
     if (e.infected > 0.06) {
       for (const nid of this.neighbors(s)) {
         const o = this.settlements[nid];
-        if (!o || !o.alive || o.epidemic) continue;
+        if (!o || !o.alive || o.epidemic || this.day < o.immuneUntil) continue;
         const d = this.world.dist(s.x, s.y, o.x, o.y);
         if (d < 30 && this.rng.chance(0.1)) {
           o.epidemic = { name: e.name, infected: 0.02, immune: 0, lethality: e.lethality, spread: e.spread, start: this.day };
@@ -659,6 +686,7 @@ export class Simulation {
     if (e.infected < 0.003) {
       s.note(this.day, `A epidemia (${e.name}) terminou.`);
       s.epidemic = null;
+      s.immuneUntil = this.day + DAYS_PER_YEAR * (12 + this.rng.int(18));
     }
   }
 
@@ -880,9 +908,18 @@ export function applyLanduse(sim: Simulation, s: Settlement): void {
   const ri = Math.ceil(s.radius) + 1;
   const cx = Math.round(s.x);
   const cy = Math.round(s.y);
+  if (s.nomadic) {
+    // A camp only tramples the ground where it stands.
+    const i = cy * w + mod(cx, w);
+    if (world.owner[i] === s.id && world.landuse[i * 4 + 1] !== 100) {
+      world.landuse[i * 4 + 1] = 100;
+      world.markDirty('landuse', cx, cy, cx, cy);
+    }
+    return;
+  }
   const nBuild = s.buildingCount();
-  const urbanR = s.nomadic ? 0.35 : 0.35 + Math.sqrt(nBuild) * 0.11;
-  const urbanPeak = s.nomadic ? 0.4 : 1;
+  const urbanR = 0.35 + Math.sqrt(nBuild) * 0.11;
+  const urbanPeak = 1;
   for (let dy = -ri; dy <= ri; dy++) {
     const y = cy + dy;
     if (y < 0 || y >= h) continue;

@@ -4,6 +4,7 @@ import { monthOf, yearFrac } from './Clock';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { emptyTally } from './Settlement';
+import { commonRisk } from './life';
 import { Tech, toolTier } from './tech';
 import { computeCatchment } from './territory';
 import { BUILDINGS, Building, COHORTS, Good, Job, JOB_COUNT } from './types';
@@ -24,6 +25,14 @@ const FARM_WORKERS_PER_TILE = 40;
 const CULTIVABLE = 0.7;
 /** Wood units held by one fully forested tile, per byte of cover. */
 const WOOD_PER_BYTE = 2.4;
+
+// Scratch buffers reused by every call (the simulation is single-threaded).
+const LABOR = new Float32Array(JOB_COUNT);
+const W8 = new Float32Array(FOOD_GROUP_COUNT);
+const EATEN = new Float32Array(FOOD_GROUP_COUNT);
+const HERD_W = new Float32Array(ANIMAL_COUNT);
+const ASSIGN = new Float32Array(JOB_COUNT);
+const HERD_GROWTH = [0.25, 0.45, 0.45, 0.9, 1.5, 0.2];
 
 function saturating(potential: number, labor: number, rate: number): number {
   if (potential <= 1e-6 || labor <= 0) return 0;
@@ -64,7 +73,8 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   let indWorkers = 0;
   for (let j = 1; j < JOB_COUNT; j++) indWorkers += t.heads[j];
   const workers = indWorkers + aggWorkers;
-  const labor = new Float32Array(JOB_COUNT);
+  const labor = LABOR;
+  labor[0] = 0;
   for (let j = 1; j < JOB_COUNT; j++) labor[j] = t.labor[j] + aggWorkers * s.plan[j];
 
   const travelling = s.travel !== null && day < s.travel.end;
@@ -170,7 +180,8 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
     if (s.tech[Tech.HERDING]) {
       let grazeDemand = 0;
       let wsum = 0;
-      const weights = new Float32Array(ANIMAL_COUNT);
+      const weights = HERD_W;
+      weights.fill(0);
       for (let a = 0; a < ANIMAL_COUNT; a++) {
         if (!s.animals[a]) continue;
         weights[a] = animalSuitability(ANIMALS[a], c.tMean, c.precip) + 0.05;
@@ -181,7 +192,7 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
         const capacity = c.pasture + s.farmArea * 0.3;
         const lneed = grazeDemand / 35;
         const care = lneed > 0.01 ? Math.min(1, labor[Job.HERDER] / lneed) : 1;
-        const growthRates = [0.25, 0.45, 0.45, 0.9, 1.5, 0.2];
+        const growthRates = HERD_GROWTH;
         let herdFood = 0;
         for (let a = 0; a < ANIMAL_COUNT; a++) {
           if (!s.animals[a]) continue;
@@ -270,7 +281,7 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   // ── eating ──
   // People eat what is at hand, perishables first; the mix decides how healthy the diet is.
   let available = 0;
-  const w8 = new Float32Array(FOOD_GROUP_COUNT);
+  const w8 = W8;
   let wsum = 0;
   for (let fg = 0; fg < FOOD_GROUP_COUNT; fg++) {
     available += food[fg];
@@ -278,7 +289,8 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
     wsum += w8[fg];
   }
   const eatTotal = Math.min(need, available);
-  const eaten = new Float32Array(FOOD_GROUP_COUNT);
+  const eaten = EATEN;
+  eaten.fill(0);
   if (eatTotal > 0 && wsum > 0) {
     let remaining = eatTotal;
     for (let pass = 0; pass < 3 && remaining > 1e-6; pass++) {
@@ -339,17 +351,18 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   protection += s.housed * (s.tech[Tech.SHELTER] ? 10 : 4);
   const comfort = 14 - protection;
   s.coldStress = clamp01((comfort - tNow) / 15);
-  let crowd = s.nomadic ? 0 : clamp01(Math.log10(Math.max(1, pop / 150)) / 2.2);
+  let crowd = s.nomadic ? 0 : clamp01(Math.log10(Math.max(1, pop / 400)) / 2.4);
   if (!s.nomadic && s.tech[Tech.HERDING]) crowd = Math.min(1, crowd + 0.05);
   crowd *= 1 - 0.25 * Math.min(1, (s.buildings[Building.WELL] * 400) / Math.max(1, pop));
   s.crowding = crowd;
+  s.last = t;
+  s.last.people = pop;
+  s.riskCommon = commonRisk(s);
 
   // ── plan next month's work ──
   planLabor(sim, s, pop, need, workers, indWorkers, toolF);
 
   if (pop > s.peakPop) s.peakPop = pop;
-  s.last = t;
-  s.last.people = pop;
   s.tally = emptyTally();
 }
 
@@ -516,7 +529,8 @@ function planLabor(sim: Simulation, s: Settlement, pop: number, need: number, wo
   const maxFood = workers * 0.94;
 
   sources.sort((a, b) => b.rate - a.rate);
-  const assign = new Float32Array(JOB_COUNT);
+  const assign = ASSIGN;
+  assign.fill(0);
   let left = maxFood;
   let toGo = target;
   if (herdLabor > 0) {

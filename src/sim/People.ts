@@ -117,6 +117,8 @@ export class People {
 
   private freeList: number[] = [];
   private uidToSlot = new Map<number, number>();
+  /** [array, values per person] for every field, cached for fast slot clearing. */
+  private columns: [TA, number][] = [];
   dead = new Map<number, DeadRecord>();
 
   constructor(capacity = 4096) {
@@ -131,6 +133,7 @@ export class People {
       if (prev) next.set(prev.subarray(0, Math.min(prev.length, next.length)));
       self[name] = next;
     }
+    this.columns = Object.entries(FIELDS).map(([name, [, per]]) => [self[name], per] as [TA, number]);
     this.cap = cap;
   }
 
@@ -142,9 +145,10 @@ export class People {
       if (this.hi >= this.cap) this.resize(Math.max(1024, this.cap * 2));
       slot = this.hi++;
     }
-    const self = this as unknown as Record<string, TA>;
-    for (const [name, [, per]] of Object.entries(FIELDS)) {
-      const arr = self[name];
+    const cols = this.columns;
+    for (let c = 0; c < cols.length; c++) {
+      const arr = cols[c][0];
+      const per = cols[c][1];
       if (per === 1) arr[slot] = 0;
       else arr.fill(0, slot * per, slot * per + per);
     }

@@ -6,7 +6,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { aggGroups } from './economy';
 import { Tech } from './tech';
-import { claimTerritory, computeCatchment, releaseTerritory, routeOpen, siteQuality, territoryRadius } from './territory';
+import { claimTerritory, releaseTerritory, routeOpen, shrinkTerritory, siteQuality, territoryRadius } from './territory';
 import { Building, COHORTS, GOOD_COUNT, Mem, TRAIT_COUNT, Trait } from './types';
 
 /**
@@ -90,7 +90,7 @@ export function arrive(sim: Simulation, s: Settlement): void {
   sim.travelling.delete(s.id);
   s.radius = territoryRadius(s.population(), s.nomadic);
   claimTerritory(sim, s);
-  computeCatchment(sim, s);
+  sim.refreshCatchment(s);
   sim.invalidateNeighbors();
   s.fishStock = 1;
   // Tents are pitched again at once.
@@ -101,7 +101,7 @@ export function arrive(sim: Simulation, s: Settlement): void {
 export function nomadCheck(sim: Simulation, s: Settlement): void {
   if (!s.nomadic || s.travel || !s.catchment) return;
   const since = sim.day - s.lastMoveDay;
-  if (since < 75) return;
+  if (since < 75 || sim.day < s.nextMoveTry) return;
   const c = s.catchment;
   const wild = sim.wild;
   let stock = 0;
@@ -111,8 +111,12 @@ export function nomadCheck(sim: Simulation, s: Settlement): void {
   const depleted = stock < 0.44;
   if (!hungry && !depleted) return;
   const here = siteQuality(sim, Math.round(s.x), Math.round(s.y), s.radius, s);
-  const site = findSite(sim, s, s.x, s.y, 9, 24, 14, s.radius);
-  if (!site || site.q < here * 1.12) return;
+  const site = findSite(sim, s, s.x, s.y, 9, 24, 9, s.radius);
+  if (!site || site.q < here * 1.12) {
+    // Nothing better within reach: stay put for a season before looking again.
+    s.nextMoveTry = sim.day + 90 + sim.rng.int(60);
+    return;
+  }
   startTravel(sim, s, site.x, site.y);
 }
 
@@ -124,12 +128,17 @@ export function maybeSettleDown(sim: Simulation, s: Settlement): void {
   const need = pop * 12;
   const richWaters = s.tech[Tech.FISHING] && c.fishMSY >= need * 0.5;
   const farms = s.tech[Tech.AGRICULTURE] === 1 && c.arable.length >= 2;
-  const larder = s.tech[Tech.POTTERY] === 1 && s.capacity >= pop * 1.7;
+  // Storage lets a band stay put only where the land is generous all year.
+  const larder = s.tech[Tech.POTTERY] === 1 && s.capacity >= pop * 2.4 && c.growSum >= 6.5;
   if (!richWaters && !farms && !larder) return;
   s.nomadic = false;
-  s.radius = territoryRadius(pop, false);
-  claimTerritory(sim, s);
-  computeCatchment(sim, s);
+  const r = territoryRadius(pop, false);
+  if (r < s.radius) shrinkTerritory(sim, s, r);
+  else {
+    s.radius = r;
+    claimTerritory(sim, s);
+  }
+  sim.refreshCatchment(s);
   const why = farms ? 'para cuidar de suas lavouras' : richWaters ? 'junto às águas ricas em peixe' : 'graças às suas reservas de alimento';
   s.note(sim.day, `O bando fixou-se ${why}.`);
   if (!sim.flags.firstVillage) {
@@ -150,7 +159,7 @@ function socialLimit(s: Settlement): number {
 
 /** Yearly: when a community is too large for its land or its bonds, part of it leaves to found a new one. */
 export function maybeSplit(sim: Simulation, s: Settlement): void {
-  if (s.travel || !s.catchment) return;
+  if (s.travel || !s.catchment || sim.day < s.nextSplitTry) return;
   const pop = s.population();
   const minPop = s.nomadic ? 38 : 110;
   if (pop < minPop) return;
@@ -164,9 +173,10 @@ export function maybeSplit(sim: Simulation, s: Settlement): void {
   const groupSize = Math.max(15, pop * frac);
   const radius = territoryRadius(groupSize, s.nomadic || !s.tech[Tech.AGRICULTURE]);
   const rMax = s.tech[Tech.SAILING] ? 80 : s.nomadic ? 42 : 34;
-  const site = findSite(sim, s, s.x, s.y, s.nomadic ? 13 : 9, rMax, 30, radius);
+  const site = findSite(sim, s, s.x, s.y, s.nomadic ? 13 : 9, rMax, 18, radius);
   if (!site || site.q < groupSize * 1.05) {
-    // Nowhere to go: the hungriest drift to kin who are better off.
+    // Nowhere to go: the hungriest drift to kin who are better off; try again in a few years.
+    s.nextSplitTry = sim.day + 365 * (2 + sim.rng.int(4));
     if (s.ration < 0.82) emigrate(sim, s);
     return;
   }

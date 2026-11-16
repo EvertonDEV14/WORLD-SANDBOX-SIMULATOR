@@ -116,21 +116,13 @@ export function researchMonth(sim: Simulation, s: Settlement): void {
   power *= clamp(0.6 + 0.5 * Math.min(1, s.foodMonths / 4), 0.6, 1.1);
   power *= sim.config.pace;
 
-  const neigh = sim.neighbors(s);
   for (let t = 0; t < TECH_COUNT; t++) {
     if (s.tech[t]) continue;
     const def = TECHS[t];
     let ready = true;
     for (const r of def.requires) if (!s.tech[r]) ready = false;
     if (!ready) continue;
-    let taught = false;
-    for (const nid of neigh) {
-      const o = sim.settlements[nid];
-      if (o && o.alive && o.tech[t]) {
-        taught = true;
-        break;
-      }
-    }
+    const taught = s.neighborTech[t] === 1;
     const cond = techCondition(sim, s, t, taught);
     if (cond <= 0) continue;
     s.techProgress[t] += power * cond * (taught ? 10 : 1);
@@ -177,6 +169,8 @@ export function discover(sim: Simulation, s: Settlement, tech: number, taught: b
   if (tech === Tech.AGRICULTURE) adoptSpecies(sim, s, true);
   if (tech === Tech.HERDING) adoptSpecies(sim, s, true);
   if (tech === Tech.AGRICULTURE || tech === Tech.IRRIGATION || tech === Tech.HERDING) sim.refreshCatchment(s);
+  // Wheels and sails widen the circle of peoples in contact.
+  if (tech === Tech.WHEEL || tech === Tech.SAILING) sim.invalidateNeighbors();
 
   const after = eraOf(s.tech);
   if (after > before) {
