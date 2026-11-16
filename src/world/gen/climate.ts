@@ -123,7 +123,7 @@ export function computeClimateNormals(b: WorldBuffers, progress: (f: number) => 
       const i = cy * CW + cx;
       // Air arriving from the ocean keeps a coast maritime; arriving from the interior, continental.
       const cEff = clamp01((landWide[i] * 0.5 + landWide[cy * CW + mod(cx - shift, CW)] * 0.5) * 1.3);
-      b.seaTemp[i] = 28 - 40 * sl * sl * sl - 8 * cEff * sl * sl + bias;
+      b.seaTemp[i] = 28 - 37 * sl * sl * sl - 8 * cEff * sl * sl + bias;
       b.seaAmp[i] = Math.max(0.5, (2.2 + 24 * Math.pow(cEff, 0.85)) * Math.pow(sl, 0.75));
     }
   }

@@ -167,14 +167,16 @@ vec4 ownerColor(vec2 p) {
 float cloudField(vec2 p, float humid) {
   vec2 wind = vec2(uTime * 0.9, uTime * 0.3);
   vec2 q = p + wind;
-  // Weather systems (hundreds of tiles) broken into cloud banks and cells.
-  float sys = nz(q, 1.0 / 260.0).r;
-  float bank = nz(q + vec2(31.0, 17.0), 1.0 / 71.0).a;
-  float cell = nz(q * 1.07 + wind * 0.4, 1.0 / 19.0).r;
-  float fine = nz(q, 1.0 / 5.3).a;
-  float c = sys * 0.42 + bank * 0.30 + cell * 0.19 + fine * 0.09;
-  float th = mix(0.60, 0.47, humid);
-  return smoothstep(th, th + 0.13, c);
+  // Swirl the lookup so cloud bands curl like real weather systems.
+  vec4 w = nz(q, 1.0 / 210.0);
+  vec2 qq = q + (vec2(w.r, w.a) - 0.5) * 70.0;
+  float sys = nz(qq, 1.0 / 300.0).r;
+  float bank = nz(qq + 40.0, 1.0 / 90.0).a;
+  float cell = nz(qq * 1.07 + wind * 0.4, 1.0 / 23.0).r;
+  float fine = nz(qq, 1.0 / 6.1).a;
+  float c = sys * 0.45 + bank * 0.30 + cell * 0.17 + fine * 0.08;
+  float th = mix(0.60, 0.49, humid);
+  return smoothstep(th, th + 0.22, c);
 }
 
 vec3 ramp(float t, vec3 a, vec3 b, vec3 c, vec3 d, vec3 e) {
@@ -219,9 +221,10 @@ void main() {
   vec4 n2 = nz(p, 0.57);
   vec4 n3 = nz(p, 3.3);
   vec4 n4 = nz(p, 15.0);
+  vec4 nW = nz(p, 0.37);
   // Data layers are looked up through a small organic warp so tile edges never show as straight lines.
-  vec2 warp = (n2.gb - 0.5) * 1.5 + (n3.gb - 0.5) * 0.5;
-  vec2 uvw = (p + warp) / uWorld;
+  vec2 w1 = vec2(nW.r, nW.a) - 0.5;
+  vec2 uvw = (p + w1 * 1.7 + (vec2(n3.r, n3.a) - 0.5) * 0.3) / uWorld;
   vec4 clim = texture(uClimate, uvw);
   vec4 cov = texture(uCover, uvw);
   vec4 lu = texture(uLanduse, uv);
@@ -236,14 +239,19 @@ void main() {
   // ── coverage of land vs water for this pixel ──
   float landCov = clamp(h / max(slope * px, 0.02) + 0.5, 0.0, 1.0);
   float lake = smoothstep(0.40, 0.60, cov.b + (n3.r - 0.5) * 0.12);
-  vec2 pw = p + (nz(p, 0.37).gb - 0.5) * 0.55;
+  vec2 pw = p + w1 * 0.6;
   vec2 riv = riverAt(pw, px);
   float river = riv.x * landCov * (1.0 - lake);
 
   // ── surface normal ──
   float exag = mix(3.4, 1.7, smoothstep(1.0, 40.0, uZoom));
-  float rough = clamp(slope / 520.0, 0.0, 1.0) * 0.8 + 0.2;
-  vec2 dn = (n2.gb - 0.5) * 150.0 * rough + (n3.gb - 0.5) * 95.0 * rough * detail + (n4.gb - 0.5) * 50.0 * detail * rough;
+  float rough = clamp(slope / 420.0, 0.0, 1.0);
+  // Fractal micro-relief at every scale; mip-mapping removes whatever is finer than a pixel.
+  float amp0 = 60.0 + 900.0 * rough;
+  vec2 dn = (n1.gb - 0.5) * amp0 * 1.1
+          + (n2.gb - 0.5) * amp0 * 0.8
+          + (n3.gb - 0.5) * amp0 * 0.5
+          + (n4.gb - 0.5) * amp0 * 0.3 * detail;
   vec2 g2 = grad + dn * smoothstep(0.0, 6.0, h);
   vec3 N = normalize(vec3(-g2 * (exag / 1000.0), 1.0));
 
@@ -253,15 +261,15 @@ void main() {
   // Dormant vegetation in the cold season.
   float dormant = (1.0 - smoothstep(1.0, 9.0, Tnow)) * smoothstep(-6.0, 6.0, T);
   ground = mix(ground, ground * vec3(1.06, 0.96, 0.8) + vec3(0.012, 0.008, 0.0), dormant * 0.6);
-  ground *= 0.86 + 0.28 * n1.a;
-  ground *= 0.93 + 0.14 * n3.a;
+  ground *= 0.84 + 0.32 * n1.a;
+  ground *= 0.92 + 0.16 * n3.a;
 
   // Rock on steep faces and above the tree line.
   float Twarm = T + amp;
   float rocky = smoothstep(230.0, 620.0, slope + (n2.r - 0.5) * 260.0);
   rocky = max(rocky, smoothstep(10.5, 6.0, Twarm) * smoothstep(900.0, 1600.0, h) * 0.75);
   vec3 rock = mix(srgb(126., 118., 108.), srgb(164., 140., 112.), smoothstep(500.0, 150.0, P));
-  rock *= 0.8 + 0.4 * n3.r;
+  rock *= 0.78 + 0.44 * n3.r;
   ground = mix(ground, rock, rocky);
 
   // Marsh: darker, waterlogged.
@@ -277,10 +285,19 @@ void main() {
   float burnt = lu.b;
   float farm = lu.r;
   float urban = lu.g;
-  float F = cov.r * (1.0 - burnt) * (1.0 - urban);
+  float Fraw = cov.r * (1.0 - burnt) * (1.0 - urban);
+  // Woodland is patchy: resolve the cover fraction into stands and clearings as we approach.
+  // Detail is added to the stand outlines only once it is larger than a few pixels.
+  float wB = 0.8 * smoothstep(12.0, 44.0, uZoom);
+  float wC = 0.45 * smoothstep(34.0, 96.0, uZoom);
+  float patchN = (n1.a + n2.r * wB + n3.a * wC) / (1.0 + wB + wC);
+  patchN = 0.5 + (patchN - 0.5) * (1.0 + 0.5 * wB);
+  float pthr = 0.5 + (0.5 - Fraw) * 0.66;
+  float stands = smoothstep(pthr - 0.045, pthr + 0.045, patchN);
+  float F = mix(Fraw, stands, 0.62 * smoothstep(2.0, 7.0, uZoom));
   if (farm > 0.01) {
     mat2 rot = mat2(0.9563, -0.2924, 0.2924, 0.9563);
-    vec2 pf = rot * (p + (n1.gb - 0.5) * 0.5) * 6.0;
+    vec2 pf = rot * (p + w1 * 0.35) * 6.0;
     vec2 cell = floor(pf);
     vec2 fc = fract(pf);
     float hsh = hash12(cell);
@@ -313,6 +330,17 @@ void main() {
     ground = mix(ground, srgb(40., 36., 32.) * (0.8 + 0.5 * n3.r), burnt * 0.9);
   }
 
+  // ── snow on the ground (trees stand above it) ──
+  float snowAmt = 1.0 - smoothstep(-3.6, 0.8, Tnow + (n1.r - 0.5) * 2.6);
+  float sthr = 0.5 + (0.5 - snowAmt) * 0.92;
+  float sedge = mix(0.22, 0.05, detail);
+  float snow = smoothstep(sthr - sedge, sthr + sedge, n2.r * 0.6 + n3.r * 0.4);
+  snow *= 1.0 - 0.55 * rocky * smoothstep(380.0, 800.0, slope);
+  vec3 snowCol = srgb(238., 243., 250.) * (0.93 + 0.1 * n3.r);
+  // Old glacier ice shows a faint blue.
+  snowCol = mix(snowCol, srgb(206., 226., 240.), smoothstep(-2.0, -14.0, Twarm) * 0.5 * n2.a);
+  ground = mix(ground, snowCol, snow * (1.0 - urban * 0.3));
+
   // ── trees ──
   float conifer = 1.0 - smoothstep(1.0, 7.0, T + (n1.r - 0.5) * 3.0);
   float tropical = smoothstep(17.0, 23.0, T);
@@ -326,11 +354,12 @@ void main() {
   float springFlush = decid * (spring > 0.0 ? 1.0 : 0.0) * smoothstep(5.0, 9.0, Tnow) * (1.0 - smoothstep(11.0, 15.0, Tnow));
   leaf = mix(leaf, mix(srgb(168., 112., 44.), srgb(150., 70., 36.), n2.a), autumn * 0.85);
   leaf = mix(leaf, srgb(110., 150., 62.), springFlush * 0.5);
-  leaf = mix(leaf, srgb(92., 84., 72.), bare * 0.85);
-  float canopyOpacity = 1.0 - bare * 0.45;
+  leaf = mix(leaf, srgb(88., 80., 70.), bare * 0.85);
+  // Snow dusts evergreen crowns; bare branches hold little.
+  leaf = mix(leaf, snowCol, snow * mix(0.42, 0.12, bare));
+  float canopyOpacity = 1.0 - bare * 0.5;
 
   vec3 landCol;
-  float treeTop = 0.0;
   {
     // Far view: the forest is a tint.
     vec3 farC = mix(ground, leaf * (0.82 + 0.3 * n2.a), clamp(F * 1.05, 0.0, 1.0) * canopyOpacity * 0.94);
@@ -357,21 +386,9 @@ void main() {
       vec3 gnd = ground * (1.0 - 0.42 * crownS * (1.0 - crown));
       vec3 nearC = mix(gnd, tree, crown * canopyOpacity);
       landCol = mix(farC, nearC, detail);
-      treeTop = crown * detail;
     }
 #endif
   }
-
-  // ── snow and ice ──
-  float snowT = Tnow + (n2.r - 0.5) * 3.2 + (n1.r - 0.5) * 2.5;
-  float snow = 1.0 - smoothstep(-3.6, 0.8, snowT);
-  snow *= 1.0 - 0.55 * rocky * smoothstep(380.0, 800.0, slope);
-  float evergreen = F * (1.0 - bare);
-  snow *= 1.0 - 0.6 * evergreen * (1.0 - smoothstep(-22.0, -8.0, Tnow));
-  vec3 snowCol = srgb(238., 243., 250.) * (0.93 + 0.1 * n3.r);
-  // Old glacier ice shows a faint blue.
-  snowCol = mix(snowCol, srgb(206., 226., 240.), smoothstep(-2.0, -14.0, Twarm) * 0.5 * n2.a);
-  landCol = mix(landCol, snowCol, snow * (1.0 - urban * 0.3));
 
   // ── water ──
   float depth = max(0.0, -h);
@@ -383,7 +400,12 @@ void main() {
   vec3 rivCol = mix(srgb(70., 112., 124.), srgb(86., 104., 96.), riv.y);                                  // big lowland rivers carry silt
   float waterCov = max(1.0 - landCov, max(lake, river));
   vec3 waterCol = sea;
-  if (landCov > 0.5) waterCol = mix(rivCol, fresh, step(river, lake));
+  float frozen = 0.0;
+  if (landCov > 0.5) {
+    waterCol = mix(rivCol, fresh, step(river, lake));
+    // Lakes and rivers freeze over in deep winter.
+    frozen = 1.0 - smoothstep(-5.0, -1.5, Tnow + (n2.r - 0.5) * 2.0);
+  }
   // Waves.
   vec2 wv = (nz(p + vec2(uTime * 0.05, uTime * 0.02), 2.1).gb - 0.5) + (nz(p - vec2(uTime * 0.03, uTime * 0.045), 5.7).gb - 0.5) * 0.8
           + (nz(p + vec2(-uTime * 0.02, uTime * 0.06), 17.0).gb - 0.5) * 0.6 * detail;
@@ -441,6 +463,7 @@ void main() {
   vec3 wcol = waterCol * wl + uSunColor * spec;
   wcol = mix(wcol, srgb(236., 242., 246.) * light, surf * 0.85);
   wcol = mix(wcol, srgb(232., 240., 248.) * light, floes);
+  wcol = mix(wcol, srgb(214., 226., 236.) * (0.92 + 0.12 * n3.r) * light, frozen * 0.9);
   col = mix(col, wcol, waterCov);
 
   // Lava glows by itself.

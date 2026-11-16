@@ -143,6 +143,11 @@ function scatter(seed: number, size: number, minDist: number, rMin: number, rMax
 export function makeCanopyTexture(): Uint8Array {
   const s = CANOPY_SIZE;
   const out = new Uint8Array(s * s * 4);
+  // Empty ground carries id 1.0 so that filtering at a crown's rim never lets a hidden crown leak through.
+  for (let i = 0; i < s * s; i++) {
+    out[i * 4 + 1] = 255;
+    out[i * 4 + 3] = 255;
+  }
   const hBroad = new Float32Array(s * s);
   const hCon = new Float32Array(s * s);
   const paint = (crowns: Crown[], height: Float32Array, idCh: number, hCh: number, cone: boolean): void => {
