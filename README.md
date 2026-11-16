@@ -45,6 +45,7 @@ npm run preview
 | `npm run e2e` | Teste de ponta a ponta no navegador (precisa do servidor `npm run dev` rodando). |
 | `npm run sim -- 2000 777 1024 8` | Roda a simulação **sem gráficos** por 2.000 anos (semente 777, planeta de 1.024 de largura, 8 bandos) e imprime a crônica. |
 | `npm run worldmap -- 777 2048 out` | Gera um planeta e grava mapas de prévia em PNG. |
+| `npm run singlefile` | Empacota o jogo inteiro em um único arquivo HTML (`dist/world-simulator.html`), sem requisições externas. |
 | `npm run typecheck` | Verificação de tipos. |
 
 ---

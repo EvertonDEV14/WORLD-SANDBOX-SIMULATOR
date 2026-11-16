@@ -1,7 +1,7 @@
 import { hashString } from '../core/rng';
 import { loadGame } from '../sim/save';
 import { DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
-import { compact, h, num } from '../ui/dom';
+import { compact, confirmClick, h, num } from '../ui/dom';
 import { Hud } from '../ui/Hud';
 import { DEFAULT_WORLD_PARAMS, World, type WorldParams } from '../world/World';
 import { generateWorldAsync } from '../world/gen/client';
@@ -203,6 +203,8 @@ export class App {
         if (saves.length === 0) return;
         savesEl.appendChild(h('h2', null, 'Mundos salvos'));
         for (const m of saves) {
+          const del = h('button', { class: 'btn small danger' }, 'Apagar');
+          confirmClick(del, 'Apagar mesmo?', () => void deleteSave(m.name).then(refreshSaves));
           savesEl.appendChild(
             h(
               'div',
@@ -218,12 +220,7 @@ export class App {
                     .catch((e) => showError('Não foi possível carregar: ' + (e as Error).message));
                 },
               }, 'Carregar'),
-              h('button', {
-                class: 'btn small danger',
-                onclick: () => {
-                  if (window.confirm(`Apagar o mundo salvo “${m.name}”?`)) void deleteSave(m.name).then(refreshSaves);
-                },
-              }, 'Apagar'),
+              del,
             ),
           );
         }

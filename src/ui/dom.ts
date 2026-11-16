@@ -62,3 +62,32 @@ export function meter(v: number, good = true): string {
   const cls = good ? (c >= 0.8 ? 'ok' : c >= 0.55 ? 'warn' : 'bad') : c <= 0.2 ? 'ok' : c <= 0.5 ? 'warn' : 'bad';
   return `<span class="meter"><span class="meter-bar ${cls}" style="width:${(c * 100).toFixed(0)}%"></span></span>`;
 }
+
+/**
+ * Two-step confirmation without a browser dialog (dialogs are suppressed in sandboxed hosts):
+ * the first click arms the button, a second click within a few seconds runs the action.
+ */
+export function confirmClick(button: HTMLElement, armedLabel: string, action: () => void): void {
+  const original = button.textContent ?? '';
+  let timer = 0;
+  button.addEventListener('click', () => {
+    if (button.dataset.armed === '1') {
+      window.clearTimeout(timer);
+      button.dataset.armed = '';
+      button.textContent = original;
+      action();
+      return;
+    }
+    button.dataset.armed = '1';
+    button.textContent = armedLabel;
+    timer = window.setTimeout(() => {
+      button.dataset.armed = '';
+      button.textContent = original;
+    }, 3500);
+  });
+}
+
+/** True when the page runs inside a sandbox that blocks file downloads. */
+export function isSandboxed(): boolean {
+  return (window as unknown as { __WS_SANDBOX?: boolean }).__WS_SANDBOX === true;
+}

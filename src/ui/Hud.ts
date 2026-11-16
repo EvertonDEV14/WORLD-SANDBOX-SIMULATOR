@@ -5,7 +5,7 @@ import { worldSummary } from '../sim/queries';
 import { ERA_NAMES } from '../sim/tech';
 import { BIOMES } from '../world/biomes';
 import { DEPOSITS } from '../world/resources';
-import { compact, esc, h, num } from './dom';
+import { compact, confirmClick, esc, h, isSandboxed, num } from './dom';
 import { WORLD_TABS, personPanel, polityPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
 
 interface ToolDef {
@@ -167,7 +167,7 @@ export class Hud {
       'div',
       { class: 'topbar' },
       h('div', { class: 'tb-group glass' }, h('span', { class: 'tb-title' }, 'WORLD SIMULATOR'), h('div', { class: 'tb-date' }, this.dateEl, this.subEl)),
-      h('div', { class: 'tb-group glass' }, speed, this.speedInfo, h('button', { class: 'tb-btn', title: 'Avançar um dia (em pausa)', onclick: () => { g.setSpeed(0); g.stepDays(1); } }, '+1 dia')),
+      h('div', { class: 'tb-group glass' }, speed, this.speedInfo, h('button', { class: 'tb-btn tb-step', title: 'Avançar um dia (em pausa)', onclick: () => { g.setSpeed(0); g.stepDays(1); } }, '+1 dia')),
       h(
         'div',
         { class: 'tb-group glass' },
@@ -216,15 +216,18 @@ export class Hud {
     // Layer menu.
     this.layerMenu = h('div', { class: 'menu-pop glass hidden' });
     // Main menu.
+    const exitBtn = h('button', { class: 'opt' }, 'Sair para o menu inicial');
+    confirmClick(exitBtn, 'Confirmar saída? (o que não foi salvo se perde)', () => this.onExit());
     this.mainMenu = h(
       'div',
       { class: 'menu-pop glass hidden' },
       h('h4', null, this.worldName),
       h('button', { class: 'opt', onclick: () => this.save(false) }, 'Salvar mundo'),
-      h('button', { class: 'opt', onclick: () => this.save(true) }, 'Exportar para arquivo'),
+      // File downloads are blocked inside sandboxed hosts, so the option is only offered where it works.
+      isSandboxed() ? null : h('button', { class: 'opt', onclick: () => this.save(true) }, 'Exportar para arquivo'),
       h('hr'),
       h('button', { class: 'opt', onclick: () => this.openWorld(5) }, 'Ajuda e controles'),
-      h('button', { class: 'opt', onclick: () => { this.mainMenu.classList.add('hidden'); if (window.confirm('Sair para o menu inicial? O progresso não salvo será perdido.')) this.onExit(); } }, 'Sair para o menu inicial'),
+      exitBtn,
     );
 
     this.root.append(top, this.toolsEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.layerMenu, this.mainMenu);
@@ -505,7 +508,7 @@ export class Hud {
         this.toast(`Mundo salvo (${(raw.length / 1048576).toFixed(1)} MB antes da compressão).`);
       }
     } catch (err) {
-      this.toast('Não foi possível salvar aqui: ' + (err as Error).message + ' Tente “Exportar para arquivo”.');
+      this.toast('Não foi possível salvar neste navegador: ' + (err as Error).message);
     }
   }
 
