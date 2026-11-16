@@ -123,7 +123,7 @@ export function computeClimateNormals(b: WorldBuffers, progress: (f: number) => 
       const i = cy * CW + cx;
       // Air arriving from the ocean keeps a coast maritime; arriving from the interior, continental.
       const cEff = clamp01((landWide[i] * 0.5 + landWide[cy * CW + mod(cx - shift, CW)] * 0.5) * 1.3);
-      b.seaTemp[i] = 27.5 - 42 * Math.pow(sl, 2.6) - 6 * cEff * sl * sl + bias;
+      b.seaTemp[i] = 28 - 40 * sl * sl * sl - 8 * cEff * sl * sl + bias;
       b.seaAmp[i] = Math.max(0.5, (2.2 + 24 * Math.pow(cEff, 0.85)) * Math.pow(sl, 0.75));
     }
   }
@@ -263,9 +263,35 @@ export function computeClimateNormals(b: WorldBuffers, progress: (f: number) => 
   b.seasonC.set(seasonS);
 }
 
-/** Bilinear sample of a coarse climate field at tile coordinates. */
+function bspline(f: Float32Array, x: number, y: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const tx = x - x0;
+  const ty = y - y0;
+  let sum = 0;
+  for (let j = -1; j <= 2; j++) {
+    const wy = bw(j, ty);
+    const yy = clamp(y0 + j, 0, CH - 1) * CW;
+    for (let i = -1; i <= 2; i++) {
+      sum += f[yy + mod(x0 + i, CW)] * bw(i, tx) * wy;
+    }
+  }
+  return sum;
+}
+
+/** Cubic B-spline weight of tap k ∈ {-1,0,1,2} at fraction t. */
+function bw(k: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  if (k === -1) return (1 - 3 * t + 3 * t2 - t3) / 6;
+  if (k === 0) return (4 - 6 * t2 + 3 * t3) / 6;
+  if (k === 1) return (1 + 3 * t + 3 * t2 - 3 * t3) / 6;
+  return t3 / 6;
+}
+
+/** Smooth (bicubic B-spline) sample of a coarse climate field at tile coordinates. */
 export function sampleClimate(field: Float32Array, x: number, y: number, cell: number): number {
-  return bilinear(field, (x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5);
+  return bspline(field, (x + 0.5) / cell - 0.5, (y + 0.5) / cell - 0.5);
 }
 
 /** Writes the per-tile climate bytes for a rectangle (inclusive) from coarse normals + elevation. */
@@ -282,7 +308,8 @@ export function downscaleClimate(b: WorldBuffers, noise: CylNoise, x0: number, y
       const e = Math.max(0, b.elevation[i]);
       const t = sampleClimate(b.seaTemp, x, y, cell) - 0.0065 * e;
       const amp = sampleClimate(b.seaAmp, x, y, cell) * (1 - 0.07 * Math.min(3, e / 1000));
-      const local = 1 + 0.2 * noise.fbm(x, y, 1 / 26, 2);
+      // Local variability (soils, exposure, small relief) breaks up the smooth large-scale pattern.
+      const local = Math.max(0.35, 1 + 0.42 * noise.fbm(x, y, 1 / 44, 4, 0.55));
       const p = sampleClimate(b.precipC, x, y, cell) * local;
       b.climate[i * 4] = encTemp(t);
       b.climate[i * 4 + 1] = encPrecip(p);
