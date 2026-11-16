@@ -1,0 +1,925 @@
+import { clamp, clamp01, mod } from '../core/math';
+import { CylNoise } from '../core/noise';
+import { Rng } from '../core/rng';
+import { Biome } from '../world/biomes';
+import { Deposit } from '../world/resources';
+import { Species } from '../world/species';
+import { COVER_NOISE_SEED } from '../world/gen/generate';
+import type { World } from '../world/World';
+import { DAYS_PER_YEAR, yearOf } from './Clock';
+import { runSettlementMonth } from './economy';
+import { EventLog } from './events';
+import { ageCrowd, updateCrowd, updatePerson } from './life';
+import { abandon, arrive, maybeSettleDown, maybeSplit, nomadCheck } from './migration';
+import { NAME_STYLES, composeName, makePlaceName, pickStyle } from './names';
+import { People, PFlag } from './People';
+import { createPolity, updatePolity } from './politics';
+import { adoptSpecies, researchMonth } from './research';
+import { Settlement, type Culture, type Polity } from './Settlement';
+import { chooseLeader, yearlyFriendships, yearlyMarriages } from './social';
+import { TECH_COUNT, Tech } from './tech';
+import { WildStock, claimTerritory, computeCatchment, nativeSpecies, territoryRadius } from './territory';
+import { Building, COHORTS, COHORT_YEARS, DEATH_NAMES, Death, Good, Job, Mem, Sex, Skill, TRAIT_COUNT } from './types';
+import { Weather } from './Weather';
+
+export interface SimConfig {
+  /** Upper bound on people simulated one by one; beyond it, newborns join the statistical crowd. */
+  maxIndividuals: number;
+  /** Multiplier on the speed of technological change (1 = default). */
+  pace: number;
+  /** Whether nature produces its own disasters. */
+  naturalDisasters: boolean;
+}
+
+export const DEFAULT_SIM_CONFIG: SimConfig = {
+  maxIndividuals: 30000,
+  pace: 1,
+  naturalDisasters: true,
+};
+
+export interface Ruin {
+  x: number;
+  y: number;
+  name: string;
+  day: number;
+  peak: number;
+  buildings: number;
+}
+
+/** Short-lived visual effect emitted by the simulation (earthquake rings, eruptions…). */
+export interface Effect {
+  kind: 'quake' | 'eruption' | 'meteor' | 'storm' | 'flood' | 'bless';
+  x: number;
+  y: number;
+  radius: number;
+  /** Real-time stamps are assigned by the view; the simulation only provides the sim day. */
+  day: number;
+  id: number;
+}
+
+export interface HistorySample {
+  year: number;
+  population: number;
+  settlements: number;
+  polities: number;
+}
+
+/**
+ * The simulation: owns every system and advances the world one day at a time.
+ *
+ * It has no dependency on rendering or the DOM — it runs identically in a browser, in a worker or
+ * headless under Node (see tools/headless.ts and the tests). The user interface talks to it through
+ * commands (src/sim/powers.ts) and read-only queries (src/sim/queries.ts).
+ */
+export class Simulation {
+  readonly species: Species;
+  readonly wild: WildStock;
+  readonly weather: Weather;
+  readonly coverNoise: CylNoise;
+  rng: Rng;
+  day = 0;
+
+  people = new People();
+  /** Indexed by settlement id; slot 0 is unused, dead settlements become null. */
+  settlements: (Settlement | null)[] = [null];
+  private freeIds: number[] = [];
+  /** Append-only names of every place that ever existed (birthplaces keep resolving). */
+  placeNames: string[] = [''];
+  polities: Polity[] = [];
+  cultures: Culture[] = [];
+  events = new EventLog();
+  travelling = new Set<number>();
+  ruins: Ruin[] = [];
+  effects: Effect[] = [];
+  private nextEffect = 1;
+
+  /** Day+1 on which each technology first appeared anywhere (0 = never). */
+  firstTech = new Int32Array(TECH_COUNT);
+  firstSpecies = new Set<string>();
+  worldEra = 0;
+  flags = { firstVillage: false, firstChiefdom: false, firstKingdom: false };
+  stats = { births: 0, deaths: 0, marriages: 0, settlementsFounded: 0 };
+  /** Deaths of individually simulated people by cause (index = Death code). */
+  deathsByCause = new Float64Array(DEATH_NAMES.length);
+  history: HistorySample[] = [];
+  /** Bumped when polity colours/borders change so the view rebuilds its palette. */
+  paletteVersion = 0;
+
+  /** Tiles whose tree cover is away from equilibrium → the cover (0..255) they are heading to. */
+  disturbed = new Map<number, number>();
+  /** Burning tiles → days left. */
+  fires = new Map<number, number>();
+  /** Springs created by the player: tile → added runoff. */
+  springs = new Map<number, number>();
+
+  private neighborCache = new Map<number, number[]>();
+  private nativeCache = new Map<number, { crops: number[]; animals: number[] }>();
+  private usedStyles = new Set<number>();
+
+  constructor(
+    readonly world: World,
+    readonly config: SimConfig = { ...DEFAULT_SIM_CONFIG },
+    seed = world.params.seed,
+  ) {
+    this.rng = new Rng(seed ^ 0x5eed1234);
+    this.species = new Species(world);
+    this.wild = new WildStock(world);
+    this.weather = new Weather(world);
+    this.coverNoise = new CylNoise(world.params.seed + COVER_NOISE_SEED, world.w);
+  }
+
+  // ───────────────────────────── time ─────────────────────────────
+
+  get year(): number {
+    return yearOf(this.day);
+  }
+
+  /** Advances the world by one day. */
+  stepDay(): void {
+    const d = ++this.day;
+
+    // Groups on the move reach their destination.
+    if (this.travelling.size > 0) {
+      for (const id of Array.from(this.travelling)) {
+        const s = this.settlements[id];
+        if (!s || !s.alive) this.travelling.delete(id);
+        else if (s.travel && d >= s.travel.end) arrive(this, s);
+      }
+    }
+
+    // Each person takes a turn once every 30 days (staggered by slot).
+    const p = this.people;
+    for (let i = d % 30; i < p.hi; i += 30) if (p.alive[i]) updatePerson(this, i);
+
+    // Each settlement runs its economy once every 30 days and its yearly affairs once a year.
+    const n = this.settlements.length;
+    for (let id = 1; id < n; id++) {
+      const s = this.settlements[id];
+      if (!s || !s.alive) continue;
+      if ((id + d) % 30 === 0) this.monthly(s);
+      if (s.alive && (id * 37 + d) % DAYS_PER_YEAR === 0) this.yearly(s);
+    }
+    for (let k = 0; k < this.polities.length; k++) {
+      if ((k * 13 + d) % DAYS_PER_YEAR === 0) updatePolity(this, this.polities[k]);
+    }
+
+    if (this.fires.size > 0) stepFires(this);
+    if (d % 30 === 7) {
+      this.weather.update(d);
+      if (this.config.naturalDisasters) naturalHazards(this);
+    }
+    if (d % 90 === 45) this.vegetationSuccession();
+    if (d % DAYS_PER_YEAR === 0) this.endOfYear();
+  }
+
+  private monthly(s: Settlement): void {
+    updateCrowd(this, s);
+    runSettlementMonth(this, s);
+    if (!s.travel) {
+      researchMonth(this, s);
+      nomadCheck(this, s);
+    }
+    this.stepEpidemic(s);
+    if (s.population() < 2) {
+      abandon(this, s, s.hungerMonths > 3 ? 'fome' : s.epidemic ? 'epidemia' : 'despovoamento');
+    }
+  }
+
+  private yearly(s: Settlement): void {
+    const pop = s.population();
+    ageCrowd(s);
+    if (!s.travel) {
+      const r = territoryRadius(pop, s.nomadic);
+      if (Math.abs(r - s.radius) > 0.3) {
+        s.radius = Math.max(s.radius, r);
+        claimTerritory(this, s);
+      }
+      this.nativeCache.delete(s.id);
+      computeCatchment(this, s);
+      applyLanduse(this, s);
+    }
+    this.keepSample(s);
+    yearlyMarriages(this, s);
+    yearlyFriendships(this, s);
+    const leader = this.people.slotOf(s.leaderUid);
+    if (leader < 0 || this.people.settlement[leader] !== s.id) chooseLeader(this, s, s.leaderUid);
+    if (!s.travel) {
+      if (adoptSpecies(this, s, false)) computeCatchment(this, s);
+      this.updateMetalAccess(s);
+      maybeSettleDown(this, s);
+      maybeSplit(this, s);
+      this.maybeEpidemic(s);
+    }
+    // Chronicle of hardship.
+    if (s.hungerMonths >= 4) {
+      const big = pop >= 300;
+      s.note(this.day, 'Ano de fome.');
+      if (big) this.events.add(this.day, 'famine', `Fome em ${s.name}: as reservas acabaram.`, s.x, s.y, pop >= 2000 ? 2 : 1, s.id);
+      s.hungerMonths = 0;
+    }
+    if (s.dryMonths >= 4) {
+      s.note(this.day, 'Seca prolongada prejudicou as colheitas e a coleta.');
+      if (pop >= 300) this.events.add(this.day, 'weather', `Seca prolongada castiga ${s.name}.`, s.x, s.y, 1, s.id);
+      s.dryMonths = 0;
+    }
+    s.popHistory.push(Math.round(pop));
+    if (s.popHistory.length > 240) s.popHistory.shift();
+  }
+
+  private endOfYear(): void {
+    let settlements = 0;
+    for (const s of this.settlements) if (s && s.alive) settlements++;
+    let polities = 0;
+    for (const p of this.polities) if (p.alive) polities++;
+    const y = this.year;
+    // Dense for the first centuries, then sparser, so the chart stays light over millennia.
+    if (y <= 400 || y % 5 === 0) this.history.push({ year: y, population: Math.round(this.totalPopulation()), settlements, polities });
+    if (this.history.length > 2600) this.history = this.history.filter((_, i) => i % 2 === 0);
+    if (y % 10 === 0) this.people.pruneArchive();
+    if (this.effects.length > 0) this.effects = this.effects.filter((e) => this.day - e.day < 400);
+  }
+
+  // ───────────────────────────── entities ─────────────────────────────
+
+  totalPopulation(): number {
+    let t = 0;
+    for (const s of this.settlements) if (s && s.alive) t += s.population();
+    return t;
+  }
+
+  aliveSettlements(): number {
+    let n = 0;
+    for (const s of this.settlements) if (s && s.alive) n++;
+    return n;
+  }
+
+  createCulture(style: number, origin: number): Culture {
+    const c: Culture = { id: this.cultures.length, name: makePlaceName(NAME_STYLES[style], this.rng), style, founded: this.day, origin };
+    this.cultures.push(c);
+    this.usedStyles.add(style);
+    return c;
+  }
+
+  createSettlement(x: number, y: number, culture: number, polity: number, nomadic: boolean, parent = 0): Settlement {
+    const s = new Settlement();
+    s.id = this.freeIds.length > 0 ? (this.freeIds.pop() as number) : this.settlements.length;
+    s.x = mod(x, this.world.w);
+    s.y = y;
+    s.culture = culture;
+    s.nomadic = nomadic;
+    s.parent = parent;
+    s.founded = this.day;
+    s.lastMoveDay = this.day;
+    const style = NAME_STYLES[this.cultures[culture].style];
+    // Avoid duplicate names among living settlements.
+    let name = makePlaceName(style, this.rng);
+    for (let tries = 0; tries < 6 && this.settlements.some((o) => o && o.alive && o.name === name); tries++) name = makePlaceName(style, this.rng);
+    s.name = name;
+    s.placeId = this.placeNames.length;
+    this.placeNames.push(name);
+    s.radius = territoryRadius(30, nomadic);
+    this.settlements[s.id] = s;
+    if (polity >= 0 && this.polities[polity] && this.polities[polity].alive) {
+      s.polity = polity;
+      this.polities[polity].settlements.push(s.id);
+    } else createPolity(this, s);
+    this.invalidateNeighbors();
+    this.paletteVersion++;
+    return s;
+  }
+
+  removeSettlement(s: Settlement): void {
+    const pol = this.polities[s.polity];
+    if (pol) pol.settlements = pol.settlements.filter((id) => id !== s.id);
+    this.settlements[s.id] = null;
+    this.freeIds.push(s.id);
+    this.neighborCache.clear();
+    this.nativeCache.delete(s.id);
+    this.paletteVersion++;
+  }
+
+  /** True while the detailed-population budget allows one more individual in this settlement. */
+  canAddIndividual(s: Settlement): boolean {
+    if (this.people.count >= this.config.maxIndividuals) return false;
+    const per = clamp((this.config.maxIndividuals / Math.max(1, this.aliveSettlementsCached())) * 1.4, 40, 400);
+    return s.members.length < per;
+  }
+
+  private aliveCount = 0;
+  private aliveStamp = -1;
+  private aliveSettlementsCached(): number {
+    if (this.aliveStamp !== this.day) {
+      this.aliveStamp = this.day;
+      this.aliveCount = this.aliveSettlements();
+    }
+    return this.aliveCount;
+  }
+
+  private addMember(s: Settlement, i: number): void {
+    this.people.settlement[i] = s.id;
+    this.people.memberIdx[i] = s.members.length;
+    s.members.push(i);
+  }
+
+  private dropMember(s: Settlement, i: number): void {
+    const p = this.people;
+    const idx = p.memberIdx[i];
+    const last = s.members.length - 1;
+    if (idx < 0 || idx > last || s.members[idx] !== i) return;
+    const moved = s.members[last];
+    s.members[idx] = moved;
+    p.memberIdx[moved] = idx;
+    s.members.pop();
+    p.memberIdx[i] = -1;
+  }
+
+  /** Creates a person with the given basics; personality and health are drawn here. */
+  createPerson(s: Settlement, sex: number, ageYears: number, family: number, culture: number, father = 0, mother = 0): number {
+    const p = this.people;
+    const rng = this.rng;
+    const i = p.alloc();
+    const style = NAME_STYLES[this.cultures[culture].style];
+    p.sex[i] = sex;
+    p.birthDay[i] = Math.round(this.day - ageYears * DAYS_PER_YEAR - rng.int(300));
+    p.given[i] = rng.int(sex === Sex.FEMALE ? style.female.length : style.male.length);
+    p.family[i] = family;
+    p.culture[i] = culture;
+    p.father[i] = father;
+    p.mother[i] = mother;
+    p.birthPlace[i] = s.placeId;
+    p.household[i] = 0;
+    p.health[i] = 80;
+    p.nutrition[i] = Math.round(clamp(s.ration, 0.5, 1) * 100);
+    p.mood[i] = 55;
+    const tb = i * TRAIT_COUNT;
+    const fs = p.slotOf(father);
+    const ms = p.slotOf(mother);
+    for (let k = 0; k < TRAIT_COUNT; k++) {
+      // Temperament is partly inherited, partly one's own.
+      let base = 0;
+      let nPar = 0;
+      if (fs >= 0) {
+        base += p.traits[fs * TRAIT_COUNT + k];
+        nPar++;
+      }
+      if (ms >= 0) {
+        base += p.traits[ms * TRAIT_COUNT + k];
+        nPar++;
+      }
+      const v = nPar > 0 ? (base / nPar) * 0.55 + rng.gauss() * 34 : rng.gauss() * 42;
+      p.traits[tb + k] = clamp(Math.round(v), -100, 100);
+    }
+    this.addMember(s, i);
+    return i;
+  }
+
+  /** A newborn of an individually simulated mother. */
+  createChild(s: Settlement, mother: number, father: number, fatherUid: number): number {
+    const p = this.people;
+    const sex = this.rng.chance(0.512) ? Sex.MALE : Sex.FEMALE;
+    const family = father >= 0 ? p.family[father] : p.family[mother];
+    const culture = father >= 0 ? p.culture[father] : p.culture[mother];
+    const i = this.createPerson(s, sex, 0, family, culture, fatherUid, p.uid[mother]);
+    p.birthDay[i] = this.day;
+    p.household[i] = p.household[mother];
+    p.health[i] = 70;
+    return i;
+  }
+
+  /**
+   * Turns one member of the statistical crowd into a fully simulated individual of roughly the
+   * requested age (used for marriages and to keep a representative sample in every settlement).
+   */
+  materialize(s: Settlement, ageYears: number, sex: number): number {
+    let band = Math.min(COHORTS - 1, Math.floor(ageYears / COHORT_YEARS));
+    // Take from the nearest non-empty band.
+    let found = -1;
+    for (let d = 0; d < COHORTS; d++) {
+      if (band - d >= 0 && s.agg[band - d] >= 1) {
+        found = band - d;
+        break;
+      }
+      if (band + d < COHORTS && s.agg[band + d] >= 1) {
+        found = band + d;
+        break;
+      }
+    }
+    if (found < 0) return -1;
+    band = found;
+    s.agg[band] -= 1;
+    const age = band * COHORT_YEARS + this.rng.float() * COHORT_YEARS;
+    const culture = s.culture;
+    const style = NAME_STYLES[this.cultures[culture].style];
+    const i = this.createPerson(s, sex, age, this.rng.int(style.family.length), culture);
+    const p = this.people;
+    p.flags[i] |= PFlag.FROM_CROWD;
+    p.household[i] = p.nextHousehold++;
+    if (age >= 14) {
+      p.skills[i * 10 + Skill.FORAGE] = 20 + this.rng.int(40);
+      p.skills[i * 10 + Skill.HUNT] = 15 + this.rng.int(40);
+      p.skills[i * 10 + Skill.LABOR] = 20 + this.rng.int(40);
+      if (s.tech[Tech.AGRICULTURE]) p.skills[i * 10 + Skill.FARM] = 25 + this.rng.int(45);
+    }
+    return i;
+  }
+
+  /** Keeps a representative sample of named individuals in a settlement that has a crowd. */
+  private keepSample(s: Settlement): void {
+    const want = Math.min(36, Math.floor(s.population()));
+    let guard = 0;
+    while (s.members.length < want && s.aggPop() >= 1 && this.canAddIndividual(s) && guard++ < 12) {
+      // Draw an age in proportion to the crowd's age structure.
+      const r = this.rng.float() * s.aggPop();
+      let acc = 0;
+      let band = 0;
+      for (let b = 0; b < COHORTS; b++) {
+        acc += s.agg[b];
+        if (r <= acc) {
+          band = b;
+          break;
+        }
+      }
+      if (this.materialize(s, band * COHORT_YEARS + 2, this.rng.chance(0.5) ? Sex.MALE : Sex.FEMALE) < 0) break;
+    }
+  }
+
+  /** Moves a person to another settlement. */
+  movePerson(i: number, dest: Settlement, remember: boolean): void {
+    const p = this.people;
+    const from = this.settlements[p.settlement[i]];
+    if (from === dest) return;
+    if (from) {
+      this.dropMember(from, i);
+      if (from.leaderUid === p.uid[i]) {
+        from.leaderUid = 0;
+        p.flags[i] &= ~PFlag.LEADER;
+        if (p.job[i] === Job.LEADER) p.job[i] = Job.NONE;
+      }
+    }
+    this.addMember(dest, i);
+    if (remember) p.remember(i, Mem.MOVED, this.day, dest.placeId);
+  }
+
+  /** Death of an individual: relatives remember, goods are inherited, the record is archived. */
+  killPerson(i: number, cause: number): void {
+    const p = this.people;
+    if (!p.alive[i]) return;
+    const uid = p.uid[i];
+    const s = this.settlements[p.settlement[i]];
+    const day = this.day;
+    const age = (day - p.birthDay[i]) / DAYS_PER_YEAR;
+    this.deathsByCause[cause]++;
+    const sp = p.slotOf(p.spouse[i]);
+    if (sp >= 0) {
+      p.spouse[sp] = 0;
+      p.remember(sp, Mem.SPOUSE_DIED, day, uid);
+      p.grief[sp] = Math.min(100, p.grief[sp] + 45);
+      p.wealth[sp] += p.wealth[i];
+      p.wealth[i] = 0;
+    }
+    const fa = p.slotOf(p.father[i]);
+    if (fa >= 0) {
+      p.remember(fa, Mem.CHILD_DIED, day, uid);
+      p.grief[fa] = Math.min(100, p.grief[fa] + 40);
+    }
+    const mo = p.slotOf(p.mother[i]);
+    if (mo >= 0) {
+      p.remember(mo, Mem.CHILD_DIED, day, uid);
+      p.grief[mo] = Math.min(100, p.grief[mo] + 45);
+    }
+    if (s) {
+      // Children and siblings living in the same place.
+      const heirs: number[] = [];
+      for (const j of s.members) {
+        if (j === i) continue;
+        if (p.father[j] === uid || p.mother[j] === uid) {
+          p.remember(j, Mem.PARENT_DIED, day, uid);
+          p.grief[j] = Math.min(100, p.grief[j] + 28);
+          heirs.push(j);
+        } else if (age < 40 && p.mother[i] !== 0 && p.mother[j] === p.mother[i]) {
+          p.remember(j, Mem.SIBLING_DIED, day, uid);
+          p.grief[j] = Math.min(100, p.grief[j] + 15);
+        }
+      }
+      if (heirs.length > 0 && p.wealth[i] > 0) for (const j of heirs) p.wealth[j] += p.wealth[i] / heirs.length;
+    }
+    for (let k = 0; k < 3; k++) {
+      const f = p.slotOf(p.friends[i * 3 + k]);
+      if (f >= 0) {
+        p.removeFriend(f, uid);
+        p.remember(f, Mem.FRIEND_DIED, day, uid);
+        p.grief[f] = Math.min(100, p.grief[f] + 10);
+      }
+    }
+    const wasLeader = s !== null && s !== undefined && s.leaderUid === uid;
+    if (s) {
+      const name = wasLeader || (p.flags[i] & PFlag.NOTABLE) !== 0 ? this.personName(i) : '';
+      this.dropMember(s, i);
+      if (wasLeader) {
+        s.note(day, `Morreu ${name}, que liderava o lugar (${DEATH_NAMES[cause]}).`);
+        if (s.population() >= 150) this.events.add(day, 'death', `Morre ${name}, líder de ${s.name}, aos ${Math.floor(age)} anos (${DEATH_NAMES[cause]}).`, s.x, s.y, 1, s.id, uid);
+        p.archive(i, day, cause);
+        p.release(i);
+        chooseLeader(this, s, uid);
+        this.stats.deaths++;
+        return;
+      }
+    }
+    p.archive(i, day, cause);
+    p.release(i);
+    this.stats.deaths++;
+  }
+
+  // ───────────────────────────── names ─────────────────────────────
+
+  personName(i: number): string {
+    const p = this.people;
+    const style = NAME_STYLES[this.cultures[p.culture[i]].style];
+    return composeName(style, p.given[i], p.family[i], p.sex[i] === Sex.FEMALE);
+  }
+
+  /** Name of anyone, living or dead (empty string if the record no longer exists). */
+  nameOfUid(uid: number): string {
+    if (uid === 0) return '';
+    const s = this.people.slotOf(uid);
+    if (s >= 0) return this.personName(s);
+    const d = this.people.dead.get(uid);
+    if (!d) return '';
+    const style = NAME_STYLES[this.cultures[d.culture].style];
+    return composeName(style, d.given, d.family, d.sex === Sex.FEMALE);
+  }
+
+  // ───────────────────────────── neighbours & species ─────────────────────────────
+
+  /** Ids of living settlements within contact distance (cached until the map of settlements changes). */
+  neighbors(s: Settlement): number[] {
+    let list = this.neighborCache.get(s.id);
+    if (list) return list;
+    list = [];
+    const reach = s.tech[Tech.SAILING] ? 90 : s.tech[Tech.WHEEL] ? 60 : 45;
+    for (const o of this.settlements) {
+      if (!o || !o.alive || o === s) continue;
+      const dy = Math.abs(o.y - s.y);
+      if (dy > reach) continue;
+      if (this.world.dist(s.x, s.y, o.x, o.y) <= reach) list.push(o.id);
+    }
+    this.neighborCache.set(s.id, list);
+    return list;
+  }
+
+  invalidateNeighbors(): void {
+    this.neighborCache.clear();
+  }
+
+  private natives(s: Settlement): { crops: number[]; animals: number[] } {
+    let n = this.nativeCache.get(s.id);
+    if (!n) {
+      n = nativeSpecies(this, s);
+      this.nativeCache.set(s.id, n);
+    }
+    return n;
+  }
+
+  nativeCrops(s: Settlement): number[] {
+    return this.natives(s).crops;
+  }
+
+  nativeAnimals(s: Settlement): number[] {
+    return this.natives(s).animals;
+  }
+
+  refreshCatchment(s: Settlement): void {
+    if (s.travel) return;
+    this.nativeCache.delete(s.id);
+    computeCatchment(this, s);
+  }
+
+  /** Metals a settlement can obtain: its own ore, or ore traded from a neighbour that has it. */
+  private updateMetalAccess(s: Settlement): void {
+    const c = s.catchment;
+    if (!c) return;
+    const own = [c.deposits[Deposit.COPPER] > 0, c.deposits[Deposit.TIN] > 0, c.deposits[Deposit.IRON] > 0];
+    for (let m = 0; m < 3; m++) {
+      let has = own[m];
+      if (!has) {
+        const dep = m === 0 ? Deposit.COPPER : m === 1 ? Deposit.TIN : Deposit.IRON;
+        for (const nid of this.neighbors(s)) {
+          const o = this.settlements[nid];
+          if (o && o.alive && o.catchment && o.catchment.deposits[dep] > 0) {
+            has = true;
+            break;
+          }
+        }
+      }
+      s.metalAccess[m] = has ? 1 : 0;
+    }
+  }
+
+  // ───────────────────────────── disease ─────────────────────────────
+
+  /** Crowded, sedentary communities living with their animals breed new diseases. */
+  private maybeEpidemic(s: Settlement): void {
+    if (s.epidemic || s.nomadic) return;
+    const pop = s.population();
+    if (pop < 200) return;
+    const risk = 0.004 + 0.03 * s.crowding + (s.tech[Tech.HERDING] ? 0.008 : 0);
+    if (!this.rng.chance(risk)) return;
+    this.startEpidemic(s, 0.15 + this.rng.float() * 0.5, false);
+  }
+
+  startEpidemic(s: Settlement, lethality: number, divine: boolean): void {
+    const names = ['febre', 'peste', 'tosse', 'mal', 'praga'];
+    const name = `${this.rng.pick(names)} de ${s.name}`;
+    s.epidemic = { name, infected: 0.02, immune: 0, lethality, spread: 1.5 + this.rng.float() * 1.2, start: this.day };
+    s.note(this.day, `Começou uma epidemia: ${name}.`);
+    const pop = s.population();
+    if (pop >= 200 || divine) this.events.add(this.day, 'epidemic', `Uma epidemia irrompe em ${s.name}: a ${name}.`, s.x, s.y, pop >= 2000 ? 2 : 1, s.id);
+  }
+
+  private stepEpidemic(s: Settlement): void {
+    const e = s.epidemic;
+    if (!e) return;
+    const susceptible = Math.max(0, 1 - e.infected - e.immune);
+    const newly = Math.min(susceptible, e.spread * e.infected * susceptible);
+    const recovered = e.infected * 0.55;
+    e.infected = clamp01(e.infected + newly - recovered);
+    e.immune = clamp01(e.immune + recovered);
+    // Travellers carry it to neighbours.
+    if (e.infected > 0.06) {
+      for (const nid of this.neighbors(s)) {
+        const o = this.settlements[nid];
+        if (!o || !o.alive || o.epidemic) continue;
+        const d = this.world.dist(s.x, s.y, o.x, o.y);
+        if (d < 30 && this.rng.chance(0.1)) {
+          o.epidemic = { name: e.name, infected: 0.02, immune: 0, lethality: e.lethality, spread: e.spread, start: this.day };
+          o.note(this.day, `A ${e.name} chegou.`);
+        }
+      }
+    }
+    if (e.infected < 0.003) {
+      s.note(this.day, `A epidemia (${e.name}) terminou.`);
+      s.epidemic = null;
+    }
+  }
+
+  // ───────────────────────────── vegetation ─────────────────────────────
+
+  /** Registers a tile whose tree cover should drift towards `target` (0..255). */
+  noteDisturbed(i: number, target?: number): void {
+    if (target !== undefined) this.disturbed.set(i, target);
+    else if (!this.disturbed.has(i)) this.disturbed.set(i, this.world.cover[i * 4]);
+  }
+
+  /** Every quarter: forests regrow (or die back) towards equilibrium, ash and lava fade. */
+  private vegetationSuccession(): void {
+    const world = this.world;
+    if (this.disturbed.size === 0) return;
+    let minX = world.w;
+    let maxX = 0;
+    let minY = world.h;
+    let maxY = 0;
+    for (const [i, target] of this.disturbed) {
+      const c4 = i * 4;
+      const farm = world.landuse[c4];
+      const urban = world.landuse[c4 + 1];
+      let burnt = world.landuse[c4 + 2];
+      let lava = world.landuse[c4 + 3];
+      let cover = world.cover[c4];
+      let changed = false;
+      if (lava > 0) {
+        lava = Math.max(0, lava - 40);
+        world.landuse[c4 + 3] = lava;
+        changed = true;
+      }
+      if (burnt > 0 && lava === 0) {
+        burnt = Math.max(0, burnt - 14);
+        world.landuse[c4 + 2] = burnt;
+        changed = true;
+      }
+      if (farm < 40 && urban < 60 && lava === 0 && !this.fires.has(i)) {
+        if (cover < target) {
+          cover = Math.min(target, cover + (burnt > 100 ? 1 : 3));
+          world.cover[c4] = cover;
+          changed = true;
+        } else if (cover > target) {
+          cover = Math.max(target, cover - 5);
+          world.cover[c4] = cover;
+          changed = true;
+        }
+      }
+      if (changed) {
+        const x = i % world.w;
+        const y = (i / world.w) | 0;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      if (cover === target && burnt === 0 && lava === 0) this.disturbed.delete(i);
+    }
+    if (maxX >= minX) {
+      world.markDirty('cover', minX, minY, maxX, maxY);
+      world.markDirty('landuse', minX, minY, maxX, maxY);
+    }
+  }
+
+  addEffect(kind: Effect['kind'], x: number, y: number, radius: number): void {
+    this.effects.push({ kind, x, y, radius, day: this.day, id: this.nextEffect++ });
+    if (this.effects.length > 64) this.effects.shift();
+  }
+
+  // ───────────────────────────── seeding humanity ─────────────────────────────
+
+  /**
+   * Places a band of people with real family structure: couples, their children, a few elders and
+   * young singles. Returns the camp.
+   */
+  spawnBand(x: number, y: number, count: number, styleIndex = -1, polity = -1, culture = -1): Settlement | null {
+    const world = this.world;
+    x = mod(Math.round(x), world.w);
+    y = clamp(Math.round(y), 1, world.h - 2);
+    const i0 = y * world.w + x;
+    if (world.isWater(i0)) return null;
+    const rng = this.rng;
+    if (culture < 0) {
+      const style = styleIndex >= 0 ? styleIndex : pickStyle(rng, world.tempMean(i0), world.precip(i0), this.usedStyles);
+      culture = this.createCulture(style, 0).id;
+    }
+    const s = this.createSettlement(x, y, culture, polity, true);
+    this.cultures[culture].origin = this.cultures[culture].origin || s.placeId;
+    const style = NAME_STYLES[this.cultures[culture].style];
+    const p = this.people;
+    const adultSkills = (i: number): void => {
+      p.skills[i * 10 + Skill.FORAGE] = 30 + rng.int(35);
+      p.skills[i * 10 + Skill.HUNT] = 25 + rng.int(35);
+      p.skills[i * 10 + Skill.FISH] = 10 + rng.int(25);
+      p.skills[i * 10 + Skill.LABOR] = 25 + rng.int(30);
+    };
+    let made = 0;
+    // A few lineages, so the band is kin but not all siblings.
+    const lineages: number[] = [];
+    const nLin = Math.max(2, Math.min(style.family.length, Math.round(count / 7)));
+    while (lineages.length < nLin) {
+      const f = rng.int(style.family.length);
+      if (!lineages.includes(f)) lineages.push(f);
+    }
+    let guard = 0;
+    while (made < count && guard++ < 200) {
+      const remaining = count - made;
+      if (remaining >= 2) {
+        // A couple and their children.
+        const ageM = rng.range(19, 44);
+        const ageW = clamp(ageM - rng.range(0, 7), 16, 42);
+        const fam = rng.pick(lineages);
+        let famW = rng.pick(lineages);
+        if (famW === fam && lineages.length > 1) famW = lineages[(lineages.indexOf(fam) + 1) % lineages.length];
+        const man = this.createPerson(s, Sex.MALE, ageM, fam, culture);
+        const woman = this.createPerson(s, Sex.FEMALE, ageW, famW, culture);
+        adultSkills(man);
+        adultSkills(woman);
+        const hh = p.nextHousehold++;
+        p.household[man] = hh;
+        p.household[woman] = hh;
+        p.spouse[man] = p.uid[woman];
+        p.spouse[woman] = p.uid[man];
+        made += 2;
+        const maxKids = Math.min(remaining - 2, Math.floor((ageW - 16) / 3.2), 5);
+        const kids = maxKids > 0 ? rng.int(maxKids + 1) : 0;
+        let kidAge = ageW - 16.5;
+        for (let k = 0; k < kids && kidAge > 0.3; k++) {
+          const a = Math.max(0.2, kidAge - rng.range(0, 2));
+          const child = this.createPerson(s, rng.chance(0.5) ? Sex.MALE : Sex.FEMALE, a, fam, culture, p.uid[man], p.uid[woman]);
+          p.household[child] = hh;
+          if (a >= 13) adultSkills(child);
+          p.childCount[man]++;
+          p.childCount[woman]++;
+          if (k === 0) p.lastBirth[woman] = Math.round(this.day - a * DAYS_PER_YEAR);
+          kidAge = a - rng.range(2.4, 4.5);
+          made++;
+        }
+        // The youngest child sets the last birth date.
+        if (kids > 0) p.lastBirth[woman] = Math.round(this.day - Math.max(0.2, kidAge + 2.4) * DAYS_PER_YEAR);
+      } else {
+        const elder = this.createPerson(s, rng.chance(0.5) ? Sex.MALE : Sex.FEMALE, rng.range(48, 62), rng.pick(lineages), culture);
+        adultSkills(elder);
+        p.household[elder] = p.nextHousehold++;
+        made++;
+      }
+    }
+    s.food[2] = made * 0.8;
+    s.food[4] = made * 0.5;
+    s.food[3] = made * 0.5;
+    s.goods[Good.HIDES] = made * 0.2;
+    s.buildings[Building.SHELTER] = Math.ceil(made / 5.5);
+    s.plan[Job.FORAGER] = 0.55;
+    s.plan[Job.HUNTER] = 0.45;
+    s.gap[Job.FORAGER] = made * 0.3;
+    s.gap[Job.HUNTER] = made * 0.25;
+    claimTerritory(this, s);
+    computeCatchment(this, s);
+    chooseLeader(this, s, 0);
+    s.note(this.day, `Um grupo de ${made} pessoas surge nestas terras.`);
+    return s;
+  }
+
+  /**
+   * Chooses good cradles for humanity (warm, well-watered, far apart) and places the first bands.
+   */
+  seedHumanity(bands: number, size = 30): Settlement[] {
+    const world = this.world;
+    const rng = this.rng;
+    const out: Settlement[] = [];
+    interface Cand {
+      x: number;
+      y: number;
+      score: number;
+    }
+    const cands: Cand[] = [];
+    for (let k = 0; k < 6000; k++) {
+      const x = rng.int(world.w);
+      const y = 2 + rng.int(world.h - 4);
+      const i = y * world.w + x;
+      if (world.isWater(i)) continue;
+      const tCold = world.tempMean(i) - world.tempAmp(i);
+      // Without fire or clothing only mild climates are survivable.
+      if (tCold < 13) continue;
+      const b = world.biome(i);
+      if (b === Biome.HOT_DESERT || b === Biome.ICE || b === Biome.ALPINE || b === Biome.MANGROVE) continue;
+      let score = world.fertility[i] / 255 + (world.hasRiver(i) ? 0.6 : 0) + (world.coastal(i) ? 0.3 : 0);
+      if (b === Biome.SAVANNA || b === Biome.TROPICAL_SEASONAL || b === Biome.MEDITERRANEAN || b === Biome.SUBTROPICAL_FOREST) score += 0.5;
+      score += rng.float() * 0.4;
+      cands.push({ x, y, score });
+    }
+    cands.sort((a, b) => b.score - a.score);
+    const minDist = Math.max(40, world.w / (bands + 2) / 1.6);
+    for (const c of cands) {
+      if (out.length >= bands) break;
+      let ok = true;
+      for (const o of out) if (world.dist(c.x, c.y, o.x, o.y) < minDist) ok = false;
+      if (!ok) continue;
+      const s = this.spawnBand(c.x, c.y, size + rng.int(9) - 4);
+      if (s) out.push(s);
+    }
+    if (out.length > 0) {
+      this.events.add(this.day, 'god', `Os primeiros grupos humanos surgem no mundo: ${out.length} bandos, ${Math.round(this.totalPopulation())} pessoas.`, out[0].x, out[0].y, 3, out[0].id);
+    }
+    return out;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Land use footprint on the map
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Writes a settlement's fields and built-up ground into the land-use layer (once a year). */
+export function applyLanduse(sim: Simulation, s: Settlement): void {
+  const world = sim.world;
+  const c = s.catchment;
+  if (!c) return;
+  const { w, h } = world;
+  const ri = Math.ceil(s.radius) + 1;
+  const cx = Math.round(s.x);
+  const cy = Math.round(s.y);
+  const nBuild = s.buildingCount();
+  const urbanR = s.nomadic ? 0.35 : 0.35 + Math.sqrt(nBuild) * 0.11;
+  const urbanPeak = s.nomadic ? 0.4 : 1;
+  for (let dy = -ri; dy <= ri; dy++) {
+    const y = cy + dy;
+    if (y < 0 || y >= h) continue;
+    for (let dx = -ri; dx <= ri; dx++) {
+      const i = y * w + mod(cx + dx, w);
+      if (world.owner[i] !== s.id) continue;
+      world.landuse[i * 4] = 0;
+      const d = Math.hypot(dx + cx - s.x, dy + cy - s.y);
+      const u = clamp01(urbanR - d + 0.5) * urbanPeak;
+      world.landuse[i * 4 + 1] = Math.round(u * 255);
+      if (u > 0.5 && world.cover[i * 4] > 40) {
+        sim.noteDisturbed(i);
+        world.cover[i * 4] = 40;
+      }
+    }
+  }
+  // Fields occupy the best arable tiles, nearest first.
+  const full = s.farmArea / 0.7;
+  const nFull = Math.floor(full);
+  for (let j = 0; j < c.arable.length && j <= nFull; j++) {
+    const frac = j < nFull ? 1 : full - nFull;
+    if (frac <= 0.02) continue;
+    const i = c.arable[j];
+    world.landuse[i * 4] = Math.round(255 * 0.8 * frac);
+    const maxCover = Math.round(255 * (1 - 0.85 * frac) * 0.6);
+    if (world.cover[i * 4] > maxCover) {
+      sim.noteDisturbed(i);
+      world.cover[i * 4] = maxCover;
+    }
+  }
+  world.markDirty('landuse', cx - ri, cy - ri, cx + ri, cy + ri);
+  world.markDirty('cover', cx - ri, cy - ri, cx + ri, cy + ri);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fire and natural hazards (kept here so stepDay can call them without import cycles)
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { naturalHazards, stepFires } from './disasters';
+export { Death };
