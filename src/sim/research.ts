@@ -162,7 +162,8 @@ export function discover(sim: Simulation, s: Settlement, tech: number, taught: b
     const by = whoName ? ` — atribuída a ${whoName}` : '';
     sim.events.add(sim.day, 'tech', `Pela primeira vez no mundo: ${def.name}, em ${s.name}${by}.`, s.x, s.y, 3, s.id, who >= 0 ? p.uid[who] : 0);
   } else if (!taught) {
-    sim.events.add(sim.day, 'tech', `${s.name} desenvolveu por conta própria: ${def.name}.`, s.x, s.y, 1, s.id, who >= 0 ? p.uid[who] : 0);
+    // Independent re-invention is local news unless the place is a town.
+    sim.events.add(sim.day, 'tech', `${s.name} desenvolveu por conta própria: ${def.name}.`, s.x, s.y, s.population() >= 400 ? 1 : 0, s.id, who >= 0 ? p.uid[who] : 0);
   }
   s.note(sim.day, taught ? `Aprendeu com vizinhos: ${def.name}.` : `Descoberta: ${def.name}${whoName ? ` (${whoName})` : ''}.`);
 

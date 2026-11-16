@@ -1,0 +1,856 @@
+import { clamp, mod } from '../core/math';
+import { Camera } from '../render/Camera';
+import { MapMode, Renderer } from '../render/Renderer';
+import { Sprite } from '../render/SpritePass';
+import { BIOMES } from '../world/biomes';
+import { DEPOSITS } from '../world/resources';
+import type { World } from '../world/World';
+import { yearFrac } from '../sim/Clock';
+import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
+import { addSpring, applyBrush, createVillage, nearestSettlement, placeDeposit, rehydrate, type BrushOp } from '../sim/powers';
+import { saveGame } from '../sim/save';
+import type { Simulation } from '../sim/Simulation';
+import { Tech } from '../sim/tech';
+import { Scene, type Label } from './Scene';
+
+export type ToolId =
+  | 'inspect' | BrushOp | 'spring' | 'deposit' | 'band' | 'village'
+  | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave';
+
+const BRUSH_TOOLS = new Set<string>(['raise', 'lower', 'smooth', 'forest', 'clear', 'fertile', 'barren', 'warm', 'cool', 'wet', 'dry']);
+const TERRAIN_TOOLS = new Set<string>(['raise', 'lower', 'smooth']);
+
+export type LayerId = 'natural' | 'biomes' | 'temperature' | 'precipitation' | 'altitude' | 'political' | 'fertility' | 'resources' | 'population';
+
+export interface Selection {
+  kind: 'person' | 'settlement' | 'polity' | 'tile';
+  id: number;
+  x: number;
+  y: number;
+}
+
+/** Simulated days per real second for each speed step. */
+export const SPEEDS = [0, 1 / 24, 1, 30, 365, 3650];
+export const SPEED_LABELS = ['Pausa', '1 hora/s', '1 dia/s', '1 mês/s', '1 ano/s', '10 anos/s'];
+
+/**
+ * The running game: owns the world, the simulation, the renderer and the camera, advances time
+ * within a per-frame budget and translates player input into god powers.
+ */
+export class Game {
+  readonly renderer: Renderer;
+  readonly camera: Camera;
+  readonly scene: Scene;
+  world: World;
+  sim: Simulation;
+
+  speedIndex = 2;
+  private lastRunning = 2;
+  tool: ToolId = 'inspect';
+  brushRadius = 6;
+  brushStrength = 0.5;
+  depositType = 1;
+  villagePop = 200;
+  bandSize = 30;
+  layer: LayerId = 'natural';
+  showBorders = true;
+  showClouds = true;
+  showLabels = true;
+  dayNight = true;
+  selection: Selection | null = null;
+
+  /** Measured simulation rate (days per real second). */
+  daysPerSecond = 0;
+  fps = 60;
+  cursor = { x: 0, y: 0, inside: false };
+
+  onSelect: (sel: Selection | null) => void = () => {};
+  onToast: (msg: string) => void = () => {};
+  onToolUsed: () => void = () => {};
+
+  private acc = 0;
+  private sunMix = 0;
+  private animTime = 0;
+  private lastFrame = 0;
+  private running = false;
+  private raf = 0;
+  private lastPalette = -1;
+  private overlayStamp = 0;
+  private overlayLayer: LayerId | null = null;
+  private effectStart = new Map<number, number>();
+  private rehydrateTimer = 0;
+  private lastBrush = 0;
+  private labelCtx: CanvasRenderingContext2D;
+  private placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  private minimapImage: ImageData | null = null;
+  minimapDirty = true;
+
+  // Pointer state.
+  private pointers = new Map<number, { x: number; y: number }>();
+  private dragStart: { x: number; y: number; t: number; button: number } | null = null;
+  private dragged = false;
+  private pinch: { dist: number; mx: number; my: number } | null = null;
+  private keys = new Set<string>();
+
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    readonly labelCanvas: HTMLCanvasElement,
+    world: World,
+    sim: Simulation,
+  ) {
+    this.world = world;
+    this.sim = sim;
+    this.renderer = new Renderer(canvas);
+    this.renderer.setWorld(world);
+    this.camera = new Camera(world.w, world.h);
+    this.scene = new Scene(sim);
+    const ctx = labelCanvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D indisponível.');
+    this.labelCtx = ctx;
+    this.resize();
+    this.camera.fit();
+    this.attachInput();
+  }
+
+  // ───────────────────────────── lifecycle ─────────────────────────────
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.lastFrame = performance.now();
+    const loop = (now: number): void => {
+      if (!this.running) return;
+      this.frame(now);
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  stop(): void {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    window.clearTimeout(this.rehydrateTimer);
+  }
+
+  resize(): void {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    const dpr = window.devicePixelRatio || 1;
+    this.camera.setViewport(w, h);
+    this.renderer.resize(w, h, dpr);
+    const lr = Math.min(dpr, 2);
+    this.labelCanvas.width = Math.round(w * lr);
+    this.labelCanvas.height = Math.round(h * lr);
+  }
+
+  // ───────────────────────────── time ─────────────────────────────
+
+  setSpeed(i: number): void {
+    this.speedIndex = clamp(i, 0, SPEEDS.length - 1);
+    if (this.speedIndex > 0) this.lastRunning = this.speedIndex;
+  }
+
+  togglePause(): void {
+    this.setSpeed(this.speedIndex === 0 ? this.lastRunning : 0);
+  }
+
+  /** Advances a fixed number of days while paused. */
+  stepDays(days: number): void {
+    for (let d = 0; d < days; d++) this.sim.stepDay();
+  }
+
+  private frame(now: number): void {
+    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    this.fps += (1 / Math.max(dt, 1e-3) - this.fps) * 0.05;
+    const speed = SPEEDS[this.speedIndex];
+
+    // ── simulate within a time budget so the picture never stalls ──
+    let steps = 0;
+    if (speed > 0) {
+      this.acc += speed * dt;
+      const budget = speed >= 30 ? 13 : 7;
+      const t0 = performance.now();
+      while (this.acc >= 1) {
+        this.sim.stepDay();
+        this.acc -= 1;
+        steps++;
+        if ((steps & 3) === 0 && performance.now() - t0 > budget) break;
+      }
+      // If the machine cannot keep up, do not build an ever-growing backlog.
+      const maxBacklog = Math.max(2, speed * 0.2);
+      if (this.acc > maxBacklog) this.acc = maxBacklog;
+      this.animTime += dt;
+    }
+    const rate = dt > 0 ? steps / dt : 0;
+    this.daysPerSecond += (rate - this.daysPerSecond) * (speed >= 30 ? 0.08 : 0.3);
+
+    // ── camera ──
+    const pan = 620;
+    let vx = 0;
+    let vy = 0;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) vx -= pan;
+    if (this.keys.has('d') || this.keys.has('arrowright')) vx += pan;
+    if (this.keys.has('w') || this.keys.has('arrowup')) vy -= pan;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) vy += pan;
+    this.camera.setVelocity(vx, vy);
+    this.camera.update(dt);
+
+    // ── lighting mode: real day/night only when time flows slowly enough to enjoy it ──
+    const slow = this.speedIndex === 1 || (this.speedIndex === 0 && this.lastRunning === 1);
+    const targetSun = this.dayNight && slow ? 1 : 0;
+    this.sunMix += (targetSun - this.sunMix) * Math.min(1, dt * 2.5);
+    const dayFraction = mod(this.acc, 1);
+    const yf = yearFrac(this.sim.day);
+
+    this.syncPalette();
+    this.syncOverlay(now);
+
+    // ── scene ──
+    const decl = 0.4091 * Math.sin((yf - 0.2192) * Math.PI * 2);
+    const sunMix = this.sunMix;
+    const world = this.world;
+    const night = (x: number, y: number): number => {
+      if (sunMix < 0.02) return 0;
+      const lon = (x / world.w) * Math.PI * 2;
+      const lat = (0.5 - y / world.h) * Math.PI;
+      const hourA = Math.PI * 2 * (dayFraction - 0.5) + lon;
+      const up = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(hourA);
+      const dayAmt = clamp((up + 0.1) / 0.22, 0, 1);
+      return (1 - dayAmt) * sunMix;
+    };
+    this.scene.build(this.camera, this.animTime, { showLabels: this.showLabels, night });
+    this.addEffects(now);
+
+    // ── selection ring and brush cursor ──
+    let select: { x: number; y: number; radius: number; alpha: number } | null = null;
+    const sel = this.selection;
+    if (sel) {
+      if (sel.kind === 'settlement') {
+        const s = this.sim.settlements[sel.id];
+        if (s && s.alive) {
+          const pos = s.position(this.sim.day);
+          select = { x: pos.x, y: pos.y, radius: Math.max(0.5, 0.3 + Math.sqrt(s.buildingCount()) * 0.09), alpha: 1 };
+          sel.x = pos.x;
+          sel.y = pos.y;
+        }
+      } else if (sel.kind === 'person') {
+        const pp = this.scene.people.find((q) => q.uid === sel.id);
+        if (pp) {
+          select = { x: pp.x, y: pp.y, radius: 0.06, alpha: 1 };
+          sel.x = pp.x;
+          sel.y = pp.y;
+        } else {
+          const slot = this.sim.people.slotOf(sel.id);
+          const s = slot >= 0 ? this.sim.settlements[this.sim.people.settlement[slot]] : null;
+          if (s) {
+            const pos = s.position(this.sim.day);
+            select = { x: pos.x, y: pos.y, radius: 0.5, alpha: 0.7 };
+            sel.x = pos.x;
+            sel.y = pos.y;
+          }
+        }
+      } else if (sel.kind === 'tile') {
+        select = { x: sel.x + 0.5, y: sel.y + 0.5, radius: 0.55, alpha: 0.8 };
+      }
+    }
+    let cursor: { x: number; y: number; radius: number; alpha: number } | null = null;
+    if (this.cursor.inside && this.tool !== 'inspect') {
+      cursor = { x: this.cursor.x, y: this.cursor.y, radius: this.toolRadius(), alpha: 0.9 };
+    }
+
+    const mode =
+      this.layer === 'natural' ? MapMode.NATURAL
+      : this.layer === 'biomes' ? MapMode.BIOMES
+      : this.layer === 'temperature' ? MapMode.TEMPERATURE
+      : this.layer === 'precipitation' ? MapMode.PRECIPITATION
+      : this.layer === 'altitude' ? MapMode.ALTITUDE
+      : this.layer === 'political' ? MapMode.POLITICAL
+      : MapMode.OVERLAY;
+
+    this.renderer.render(
+      this.camera,
+      {
+        time: now / 1000,
+        dayFraction,
+        yearFraction: yf,
+        sunMix: this.sunMix,
+        mode,
+        overlayAlpha: 0.82,
+        cursor,
+        select,
+        clouds: this.showClouds && this.layer === 'natural' ? 0.75 : 0,
+        borders: this.showBorders ? (this.layer === 'political' ? 1 : 0.5) : 0,
+        cityLight: this.sim.firstTech[Tech.FIRE] > 0 ? 0.3 + 0.12 * this.sim.worldEra : 0,
+      },
+      [this.scene.solid, this.scene.glow],
+    );
+    this.drawLabels();
+  }
+
+  // ───────────────────────────── view helpers ─────────────────────────────
+
+  /** Radius (tiles) of the area the current tool acts on. */
+  toolRadius(): number {
+    const t = this.tool;
+    if (BRUSH_TOOLS.has(t)) return t === 'warm' || t === 'cool' || t === 'wet' || t === 'dry' ? Math.max(this.brushRadius, this.world.cell * 1.5) : this.brushRadius;
+    if (t === 'deposit') return Math.max(1, this.brushRadius * 0.35);
+    if (t === 'quake') return 6 * Math.pow(Math.max(0.2, this.quakeMagnitude() - 4.5), 1.3);
+    if (t === 'meteor') return 7 + this.meteorSize() * 9;
+    if (t === 'eruption') return 14 + 22 * this.brushStrength;
+    if (t === 'flood' || t === 'storm') return Math.max(6, this.brushRadius * 1.6);
+    if (t === 'drought' || t === 'rains' || t === 'coldwave' || t === 'heatwave') return Math.max(14, this.brushRadius * 4);
+    if (t === 'band') return 7.5;
+    if (t === 'village') return 7;
+    return 1;
+  }
+
+  quakeMagnitude(): number {
+    return 5.5 + this.brushStrength * 3.3;
+  }
+
+  meteorSize(): number {
+    return 0.5 + this.brushStrength * 2.5;
+  }
+
+  private syncPalette(): void {
+    if (this.lastPalette === this.sim.paletteVersion) return;
+    this.lastPalette = this.sim.paletteVersion;
+    const data = new Uint8Array(256 * 256 * 4);
+    for (const s of this.sim.settlements) {
+      if (!s || !s.alive) continue;
+      const pol = this.sim.polities[s.polity];
+      if (!pol) continue;
+      const o = s.id * 4;
+      data[o] = pol.color[0];
+      data[o + 1] = pol.color[1];
+      data[o + 2] = pol.color[2];
+      data[o + 3] = 255;
+    }
+    this.renderer.setPalette(data);
+  }
+
+  /** CPU-built map layers (fertility, resources, population) uploaded as an overlay texture. */
+  private syncOverlay(now: number): void {
+    const layer = this.layer;
+    if (layer !== 'fertility' && layer !== 'resources' && layer !== 'population') {
+      this.overlayLayer = null;
+      return;
+    }
+    const refresh = layer === 'population' ? 2500 : 6000;
+    if (this.overlayLayer === layer && now - this.overlayStamp < refresh) return;
+    this.overlayLayer = layer;
+    this.overlayStamp = now;
+    const world = this.world;
+    if (layer === 'population') {
+      const gw = 512;
+      const gh = 256;
+      const grid = new Float32Array(gw * gh);
+      const sx = gw / world.w;
+      for (const s of this.sim.settlements) {
+        if (!s || !s.alive) continue;
+        const pop = s.population();
+        const r = Math.max(1.5, s.radius * sx);
+        const ri = Math.ceil(r);
+        const cx = Math.round(s.x * sx);
+        const cy = Math.round(s.y * sx);
+        let wsum = 0;
+        for (let dy = -ri; dy <= ri; dy++) for (let dx = -ri; dx <= ri; dx++) wsum += Math.exp(-(dx * dx + dy * dy) / (r * r * 0.5));
+        for (let dy = -ri; dy <= ri; dy++) {
+          const y = cy + dy;
+          if (y < 0 || y >= gh) continue;
+          for (let dx = -ri; dx <= ri; dx++) {
+            grid[y * gw + mod(cx + dx, gw)] += (pop * Math.exp(-(dx * dx + dy * dy) / (r * r * 0.5))) / wsum;
+          }
+        }
+      }
+      const data = new Uint8Array(gw * gh * 4);
+      const cell = (world.w / gw) * (world.w / gw);
+      for (let i = 0; i < gw * gh; i++) {
+        const density = grid[i] / cell; // people per tile
+        if (density <= 0.005) continue;
+        const t = clamp(Math.log10(density * 20 + 1) / 4, 0, 1);
+        data[i * 4] = Math.round(255 * Math.min(1, 0.35 + t * 1.1));
+        data[i * 4 + 1] = Math.round(255 * (0.85 - 0.75 * t));
+        data[i * 4 + 2] = Math.round(255 * (0.25 - 0.2 * t));
+        data[i * 4 + 3] = Math.round(255 * Math.min(1, 0.35 + t));
+      }
+      this.renderer.setOverlay(gw, gh, data, true);
+      return;
+    }
+    // Per-tile layers at half resolution for very large worlds.
+    const step = world.w > 2048 ? 2 : 1;
+    const gw = world.w / step;
+    const gh = world.h / step;
+    const data = new Uint8Array(gw * gh * 4);
+    for (let y = 0; y < gh; y++) {
+      for (let x = 0; x < gw; x++) {
+        const i = y * step * world.w + x * step;
+        const o = (y * gw + x) * 4;
+        if (layer === 'fertility') {
+          if (world.isWater(i)) continue;
+          const f = world.fertility[i] / 255;
+          data[o] = Math.round(190 - 150 * f);
+          data[o + 1] = Math.round(120 + 100 * f);
+          data[o + 2] = Math.round(70 - 20 * f);
+          data[o + 3] = 235;
+        } else {
+          const dep = world.deposit[i * 2];
+          if (dep === 0) continue;
+          const c = DEPOSITS[dep].color;
+          data[o] = c[0];
+          data[o + 1] = c[1];
+          data[o + 2] = c[2];
+          data[o + 3] = 255;
+        }
+      }
+    }
+    this.renderer.setOverlay(gw, gh, data, layer === 'fertility');
+  }
+
+  private addEffects(now: number): void {
+    const DUR = 3200;
+    for (const e of this.sim.effects) {
+      let start = this.effectStart.get(e.id);
+      if (start === undefined) {
+        // Only animate effects that have just happened (not ones loaded from the past).
+        if (this.sim.day - e.day > 40) continue;
+        start = now;
+        this.effectStart.set(e.id, start);
+        if (this.effectStart.size > 200) {
+          const firstKey = this.effectStart.keys().next().value;
+          if (firstKey !== undefined) this.effectStart.delete(firstKey);
+        }
+      }
+      const t = (now - start) / DUR;
+      if (t < 0 || t > 1) continue;
+      const size = e.radius / 1.9;
+      const col: [number, number, number] =
+        e.kind === 'quake' ? [0.95, 0.85, 0.6] : e.kind === 'meteor' ? [1, 0.7, 0.35] : e.kind === 'eruption' ? [1, 0.45, 0.2] : e.kind === 'storm' ? [0.85, 0.92, 1] : e.kind === 'flood' ? [0.45, 0.7, 1] : [1, 0.9, 0.5];
+      this.scene.solid.push(e.x, e.y, size, 0, Sprite.RING, e.id, 0, t, col[0], col[1], col[2], 0.9);
+      if (e.kind === 'quake' || e.kind === 'storm') this.scene.solid.push(e.x, e.y, size, 0, Sprite.RING, e.id, 0, mod(t * 1.7, 1), col[0], col[1], col[2], 0.5);
+      if (e.kind === 'meteor' || e.kind === 'eruption') {
+        const flash = Math.max(0, 1 - t * 2.2);
+        this.scene.glow.push(e.x, e.y, e.kind === 'meteor' ? e.radius * 0.8 : 5, 0, Sprite.GLOW, e.id, 0, 0, 1, 0.75, 0.4, flash * 1.5);
+        this.scene.solid.push(e.x, e.y - 1.5 * t * 3, 4 + 6 * t, 0, Sprite.SMOKE, e.id, 0, 0, 0.25, 0.23, 0.22, 0.7 * (1 - t));
+      }
+    }
+  }
+
+  // ───────────────────────────── labels ─────────────────────────────
+
+  private drawLabels(): void {
+    const ctx = this.labelCtx;
+    const ratio = this.labelCanvas.width / Math.max(1, this.camera.viewW);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, this.camera.viewW, this.camera.viewH);
+    if (!this.showLabels) return;
+    const labels = this.scene.labels;
+    labels.sort((a, b) => b.rank - a.rank);
+    this.placed.length = 0;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    let drawn = 0;
+    for (const l of labels) {
+      if (drawn > 160) break;
+      const sp = this.camera.worldToScreen(l.x, l.y);
+      if (sp.x < -80 || sp.x > this.camera.viewW + 80 || sp.y < -30 || sp.y > this.camera.viewH + 30) continue;
+      let size: number;
+      let weight = 500;
+      let offset = 0;
+      if (l.kind === 'polity') {
+        size = clamp(11 + (l.rank - 4) * 2.2, 11, 22);
+        weight = 600;
+      } else if (l.kind === 'settlement') {
+        size = clamp(10.5 + (l.rank - 1.6) * 2.4, 10.5, 17);
+        offset = 13 + Math.min(18, this.camera.zoom * 0.22);
+      } else {
+        size = 10.5;
+        offset = 12;
+      }
+      ctx.font = `${l.kind === 'ruin' || l.kind === 'volcano' ? 'italic ' : ''}${weight} ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+      if (l.kind === 'polity') ctx.letterSpacing = '2px';
+      else ctx.letterSpacing = '0px';
+      const w = ctx.measureText(l.text).width + (l.kind === 'polity' ? l.text.length * 2 : 0);
+      const cx = sp.x;
+      const cy = sp.y + offset;
+      const box = { x0: cx - w / 2 - 3, y0: cy - size * 0.7, x1: cx + w / 2 + 3, y1: cy + size * 0.7 + (l.sub ? 12 : 0) };
+      let clash = false;
+      for (const pb of this.placed) {
+        if (box.x0 < pb.x1 && box.x1 > pb.x0 && box.y0 < pb.y1 && box.y1 > pb.y0) {
+          clash = true;
+          break;
+        }
+      }
+      if (clash) continue;
+      this.placed.push(box);
+      drawn++;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(8,12,16,0.85)';
+      if (l.kind === 'polity' && l.color) {
+        ctx.fillStyle = `rgb(${Math.min(255, l.color[0] + 90)},${Math.min(255, l.color[1] + 90)},${Math.min(255, l.color[2] + 90)})`;
+      } else if (l.kind === 'settlement') ctx.fillStyle = 'rgba(245,242,232,0.97)';
+      else ctx.fillStyle = 'rgba(214,206,190,0.85)';
+      ctx.strokeText(l.text, cx, cy);
+      ctx.fillText(l.text, cx, cy);
+      if (l.sub) {
+        ctx.font = `400 10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+        ctx.letterSpacing = '0px';
+        ctx.fillStyle = 'rgba(210,214,220,0.9)';
+        ctx.strokeText(l.sub, cx, cy + size * 0.5 + 8);
+        ctx.fillText(l.sub, cx, cy + size * 0.5 + 8);
+      }
+      if (l.kind === 'settlement' && this.camera.zoom < 9) {
+        // A dot marks the place while buildings are too small to see.
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(250,244,225,0.95)';
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // ───────────────────────────── minimap ─────────────────────────────
+
+  /** Draws the planet overview with the camera frame into a 2D canvas. */
+  drawMinimap(canvas: HTMLCanvasElement): void {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const mw = canvas.width;
+    const mh = canvas.height;
+    const world = this.world;
+    if (!this.minimapImage || this.minimapDirty || this.minimapImage.width !== mw) {
+      this.minimapDirty = false;
+      const img = ctx.createImageData(mw, mh);
+      const sx = world.w / mw;
+      const sy = world.h / mh;
+      for (let y = 0; y < mh; y++) {
+        for (let x = 0; x < mw; x++) {
+          const wx = Math.floor((x + 0.5) * sx);
+          const wy = Math.floor((y + 0.5) * sy);
+          const i = wy * world.w + wx;
+          const e = world.elevation[i];
+          let r: number;
+          let g: number;
+          let b: number;
+          if (e < 0) {
+            const d = Math.min(1, -e / 4500);
+            r = 46 - 30 * d;
+            g = 92 - 56 * d;
+            b = 132 - 50 * d;
+          } else {
+            const c = BIOMES[world.cover[i * 4 + 1]].color;
+            const l = Math.max(0, world.elevation[wy * world.w + ((wx + world.w - Math.ceil(sx)) % world.w)]);
+            const shade = clamp(1 + (l - e) * 0.0012, 0.6, 1.3) * 0.82;
+            r = c[0] * shade;
+            g = c[1] * shade;
+            b = c[2] * shade;
+          }
+          const o = (y * mw + x) * 4;
+          img.data[o] = r;
+          img.data[o + 1] = g;
+          img.data[o + 2] = b;
+          img.data[o + 3] = 255;
+        }
+      }
+      this.minimapImage = img;
+    }
+    ctx.putImageData(this.minimapImage, 0, 0);
+    const kx = mw / world.w;
+    const ky = mh / world.h;
+    // Settlements.
+    for (const s of this.sim.settlements) {
+      if (!s || !s.alive) continue;
+      const pop = s.population();
+      ctx.fillStyle = s.nomadic ? 'rgba(255,236,190,0.75)' : 'rgba(255,255,255,0.95)';
+      const r = s.nomadic ? 0.8 : Math.min(2.6, 0.9 + Math.log10(pop + 1) * 0.35);
+      ctx.fillRect(s.x * kx - r / 2, s.y * ky - r / 2, r, r);
+    }
+    // Camera frame (may wrap around the seam).
+    const cam = this.camera;
+    const hw = cam.halfW() * kx;
+    const hh = cam.halfH() * ky;
+    ctx.strokeStyle = 'rgba(255,214,120,0.95)';
+    ctx.lineWidth = 1;
+    for (const off of [-mw, 0, mw]) ctx.strokeRect(cam.x * kx - hw + off + 0.5, cam.y * ky - hh + 0.5, hw * 2, hh * 2);
+  }
+
+  // ───────────────────────────── selection ─────────────────────────────
+
+  select(sel: Selection | null): void {
+    this.selection = sel;
+    this.onSelect(sel);
+  }
+
+  goTo(x: number, y: number, zoom?: number): void {
+    this.camera.goTo(x, y, zoom);
+  }
+
+  /** What is under a screen position: a person, then a settlement, then the ground. */
+  private pick(sx: number, sy: number): Selection | null {
+    const w = this.camera.screenToWorld(sx, sy);
+    if (w.y < 0 || w.y >= this.world.h) return null;
+    const px = 1 / this.camera.zoom;
+    let best = -1;
+    let bd = 11 * px;
+    for (let k = 0; k < this.scene.people.length; k++) {
+      const pp = this.scene.people[k];
+      const d = this.world.dist(w.x, w.y, pp.x, pp.y);
+      if (d < bd) {
+        bd = d;
+        best = k;
+      }
+    }
+    if (best >= 0) {
+      const pp = this.scene.people[best];
+      return { kind: 'person', id: pp.uid, x: pp.x, y: pp.y };
+    }
+    const s = nearestSettlement(this.sim, w.x, w.y, Math.max(0.8, 16 * px));
+    if (s) return { kind: 'settlement', id: s.id, x: s.x, y: s.y };
+    return { kind: 'tile', id: Math.floor(w.y) * this.world.w + Math.floor(w.x), x: Math.floor(w.x), y: Math.floor(w.y) };
+  }
+
+  // ───────────────────────────── tools ─────────────────────────────
+
+  setTool(t: ToolId): void {
+    this.tool = t;
+    this.canvas.style.cursor = t === 'inspect' ? 'grab' : 'crosshair';
+  }
+
+  private scheduleRehydrate(): void {
+    window.clearTimeout(this.rehydrateTimer);
+    this.rehydrateTimer = window.setTimeout(() => {
+      if (!this.world.hydrologyStale) return;
+      this.onToast('Recalculando rios e lagos…');
+      // Let the toast paint before the (synchronous) recomputation.
+      window.setTimeout(() => {
+        const res = rehydrate(this.sim);
+        this.minimapDirty = true;
+        if (res) this.onToast(`Hidrografia atualizada: ${res.rivers.toLocaleString('pt-BR')} trechos de rio, ${res.lakes.toLocaleString('pt-BR')} áreas de lago.`);
+      }, 40);
+    }, 450);
+  }
+
+  /** Uses the current tool at a world position. `drag` is true for repeated dabs while the button is held. */
+  private useTool(x: number, y: number, drag: boolean): void {
+    const sim = this.sim;
+    const t = this.tool;
+    if (y < 0 || y >= this.world.h) return;
+    if (BRUSH_TOOLS.has(t)) {
+      applyBrush(sim, t as BrushOp, x, y, this.toolRadius(), this.brushStrength);
+      this.minimapDirty = this.minimapDirty || TERRAIN_TOOLS.has(t);
+      this.onToolUsed();
+      return;
+    }
+    if (drag) return; // one-shot tools act on click only
+    const land = !this.world.isWater(Math.floor(y) * this.world.w + mod(Math.floor(x), this.world.w));
+    switch (t) {
+      case 'spring':
+        if (addSpring(sim, x, y)) {
+          this.onToast('Nascente criada. O rio correrá morro abaixo.');
+          this.scheduleRehydrate();
+        } else this.onToast('Uma nascente precisa de terra firme.');
+        break;
+      case 'deposit':
+        placeDeposit(sim, x, y, this.depositType, this.toolRadius());
+        this.onToast(this.depositType === 0 ? 'Jazida removida.' : `Jazida de ${DEPOSITS[this.depositType].name.toLowerCase()} criada.`);
+        this.overlayStamp = 0;
+        break;
+      case 'band': {
+        const s = land ? sim.spawnBand(x, y, this.bandSize) : null;
+        if (s) {
+          sim.events.add(sim.day, 'god', `Um novo grupo humano surge por vontade divina: ${s.name} (${s.members.length} pessoas).`, s.x, s.y, 2, s.id);
+          this.select({ kind: 'settlement', id: s.id, x: s.x, y: s.y });
+        } else this.onToast('As pessoas precisam de terra firme.');
+        break;
+      }
+      case 'village': {
+        const s = land ? createVillage(sim, x, y, this.villagePop) : null;
+        if (s) this.select({ kind: 'settlement', id: s.id, x: s.x, y: s.y });
+        else this.onToast('Um povoado precisa de terra firme.');
+        break;
+      }
+      case 'quake':
+        earthquake(sim, x, y, this.quakeMagnitude(), true);
+        break;
+      case 'eruption':
+        eruption(sim, x, y, 0.2 + this.brushStrength * 0.8, true);
+        this.minimapDirty = true;
+        this.scheduleRehydrate();
+        break;
+      case 'meteor':
+        meteor(sim, x, y, this.meteorSize());
+        this.minimapDirty = true;
+        this.scheduleRehydrate();
+        break;
+      case 'fire':
+        if (!ignite(sim, x, y, true)) this.onToast('Não há o que queimar aqui.');
+        break;
+      case 'flood':
+        flood(sim, x, y, this.toolRadius(), true);
+        break;
+      case 'storm':
+        storm(sim, x, y, this.toolRadius(), true);
+        break;
+      case 'epidemic': {
+        const s = nearestSettlement(sim, x, y, 12);
+        if (s && !s.epidemic) sim.startEpidemic(s, 0.6 + this.brushStrength * 2, true);
+        else this.onToast(s ? 'Já há uma epidemia neste lugar.' : 'Não há nenhum povoado por perto.');
+        break;
+      }
+      case 'drought':
+        climateSpell(sim, 'drought', x, y, this.toolRadius(), 12 + this.brushStrength * 36);
+        break;
+      case 'rains':
+        climateSpell(sim, 'rain', x, y, this.toolRadius(), 6 + this.brushStrength * 24);
+        break;
+      case 'coldwave':
+        climateSpell(sim, 'cold', x, y, this.toolRadius(), 3 + this.brushStrength * 12);
+        break;
+      case 'heatwave':
+        climateSpell(sim, 'heat', x, y, this.toolRadius(), 3 + this.brushStrength * 12);
+        break;
+      default:
+        break;
+    }
+    this.onToolUsed();
+  }
+
+  // ───────────────────────────── input ─────────────────────────────
+
+  private attachInput(): void {
+    const c = this.canvas;
+    c.style.touchAction = 'none';
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId);
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pointers.size === 2) {
+        const [a, b] = Array.from(this.pointers.values());
+        this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        this.dragStart = null;
+        return;
+      }
+      this.dragStart = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button };
+      this.dragged = false;
+      const rect = c.getBoundingClientRect();
+      const w = this.camera.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      this.cursor = { x: w.x, y: w.y, inside: true };
+      if (e.button === 0 && BRUSH_TOOLS.has(this.tool)) {
+        this.useTool(w.x, w.y, false);
+        this.lastBrush = performance.now();
+      }
+    });
+    c.addEventListener('pointermove', (e) => {
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const prev = this.pointers.get(e.pointerId);
+      if (prev) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const w = this.camera.screenToWorld(sx, sy);
+      this.cursor = { x: w.x, y: w.y, inside: true };
+      if (this.pinch && this.pointers.size === 2) {
+        const [a, b] = Array.from(this.pointers.values());
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        this.camera.pan(mx - this.pinch.mx, my - this.pinch.my);
+        if (this.pinch.dist > 0) this.camera.zoomImmediate(mx - rect.left, my - rect.top, dist / this.pinch.dist);
+        this.pinch = { dist, mx, my };
+        return;
+      }
+      if (!prev || !this.dragStart) return;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      if (Math.hypot(e.clientX - this.dragStart.x, e.clientY - this.dragStart.y) > 5) this.dragged = true;
+      const painting = this.dragStart.button === 0 && BRUSH_TOOLS.has(this.tool);
+      if (painting) {
+        const nowT = performance.now();
+        if (nowT - this.lastBrush > 70) {
+          this.lastBrush = nowT;
+          this.useTool(w.x, w.y, true);
+        }
+      } else if (this.dragged) {
+        this.camera.pan(dx, dy);
+        c.style.cursor = 'grabbing';
+      }
+    });
+    const end = (e: PointerEvent): void => {
+      const had = this.pointers.delete(e.pointerId);
+      if (this.pointers.size < 2) this.pinch = null;
+      if (!had || !this.dragStart) return;
+      const start = this.dragStart;
+      this.dragStart = null;
+      c.style.cursor = this.tool === 'inspect' ? 'grab' : 'crosshair';
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      if (start.button === 0 && BRUSH_TOOLS.has(this.tool)) {
+        if (TERRAIN_TOOLS.has(this.tool) || this.world.hydrologyStale) this.scheduleRehydrate();
+        return;
+      }
+      if (this.dragged || start.button !== 0) return;
+      if (this.tool === 'inspect') this.select(this.pick(sx, sy));
+      else {
+        const w = this.camera.screenToWorld(sx, sy);
+        this.useTool(w.x, w.y, false);
+      }
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+    c.addEventListener('pointerleave', () => {
+      this.cursor.inside = false;
+    });
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const rect = c.getBoundingClientRect();
+        const delta = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+        this.camera.zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-delta * 0.0016));
+      },
+      { passive: false },
+    );
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
+    const k = e.key.toLowerCase();
+    if (k === ' ') {
+      e.preventDefault();
+      this.togglePause();
+    } else if (k >= '1' && k <= '5') this.setSpeed(Number(k));
+    else if (k === '+' || k === '=') this.camera.zoomAt(this.camera.viewW / 2, this.camera.viewH / 2, 1.5);
+    else if (k === '-' || k === '_') this.camera.zoomAt(this.camera.viewW / 2, this.camera.viewH / 2, 1 / 1.5);
+    else if (k === 'escape') {
+      if (this.tool !== 'inspect') this.setTool('inspect');
+      else this.select(null);
+      this.onToolUsed();
+    } else this.keys.add(k);
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.key.toLowerCase());
+  };
+
+  dispose(): void {
+    this.stop();
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+  }
+
+  // ───────────────────────────── saving ─────────────────────────────
+
+  snapshot(name: string): Uint8Array {
+    return saveGame(this.sim, name);
+  }
+}
+
+export type { Label };

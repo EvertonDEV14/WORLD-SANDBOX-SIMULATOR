@@ -389,7 +389,7 @@ export function flood(sim: Simulation, x: number, y: number, radius: number, div
     s.note(sim.day, 'As águas subiram e inundaram casas e lavouras.');
   }
   if (hit.length > 0 || divine) {
-    sim.events.add(sim.day, 'disaster', hit.length > 0 ? `Inundação atinge ${hit.slice(0, 3).join(', ')}${hit.length > 3 ? ' e outros' : ''}. ${Math.round(dead)} mortos.` : 'As águas sobem, mas não há ninguém por perto.', x, y, dead >= 50 ? 2 : hit.length > 0 ? 1 : 0);
+    sim.events.add(sim.day, 'disaster', hit.length > 0 ? `Inundação atinge ${hit.slice(0, 3).join(', ')}${hit.length > 3 ? ' e outros' : ''}. ${Math.round(dead)} mortos.` : 'As águas sobem, mas não há ninguém por perto.', x, y, dead >= 50 ? 2 : dead >= 1 || divine ? 1 : 0);
   }
 }
 
@@ -424,7 +424,7 @@ export function storm(sim: Simulation, x: number, y: number, radius: number, div
   }
   world.markDirty('cover', cx - r, cy - r, cx + r, cy + r);
   if (hit.length > 0 || divine) {
-    sim.events.add(sim.day, 'disaster', hit.length > 0 ? `Tempestade atinge ${hit.slice(0, 3).join(', ')}${hit.length > 3 ? ' e outros' : ''}. ${Math.round(dead)} mortos.` : 'Uma tempestade varre terras desabitadas.', x, y, dead >= 50 ? 2 : hit.length > 0 ? 1 : 0);
+    sim.events.add(sim.day, 'disaster', hit.length > 0 ? `Tempestade atinge ${hit.slice(0, 3).join(', ')}${hit.length > 3 ? ' e outros' : ''}. ${Math.round(dead)} mortos.` : 'Uma tempestade varre terras desabitadas.', x, y, dead >= 50 ? 2 : dead >= 1 || divine ? 1 : 0);
   }
 }
 
