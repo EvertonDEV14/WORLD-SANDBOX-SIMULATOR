@@ -27,11 +27,11 @@ import (
 var webFS embed.FS
 
 const (
-	basePort   = 37373
-	appName    = "World Simulator"
-	marker     = "world-simulator"
-	firstPing  = 180 * time.Second // time allowed for the browser to open the page
-	silence    = 300 * time.Second // background windows ping rarely: be patient
+	basePort     = 37373
+	appName      = "World Simulator"
+	marker       = "world-simulator"
+	firstPing    = 180 * time.Second // time allowed for the browser to open the page
+	silence      = 300 * time.Second // background windows ping rarely: be patient
 	afterGoodbye = 6 * time.Second
 )
 
@@ -213,7 +213,16 @@ func main() {
 		goodbye.Store(time.Now().UnixNano())
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// The page learns that it runs inside the desktop app (it then reports that its window is open).
+	indexHTML, _ := fs.ReadFile(sub, "index.html")
+	page := strings.Replace(string(indexHTML), "</head>", "<script>window.__WS_DESKTOP = 1;</script></head>", 1)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = io.WriteString(w, page)
+			return
+		}
 		// Hashed assets can be cached; the page itself must always be fresh.
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

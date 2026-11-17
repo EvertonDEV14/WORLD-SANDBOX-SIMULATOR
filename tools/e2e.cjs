@@ -25,7 +25,7 @@ function assert(cond, msg) {
   console.log('menu');
   await page.goto(URL + '/');
   await page.waitForSelector('.menu .btn.primary');
-  assert(await page.locator('.mode[disabled]').count() === 1, 'modo ainda não implementado aparece desativado e identificado');
+  assert((await page.locator('.mode').count()) === 2 && (await page.locator('.mode[disabled]').count()) === 0, 'menu oferece Mundo Moderno e Civilização do Zero, ambos ativos');
 
   console.log('mundo');
   await page.goto(URL + '/?auto=1&seed=4242&w=512&bands=5&years=30&speed=0&quality=0');
@@ -125,11 +125,73 @@ function assert(cond, msg) {
   });
   assert(save.size > 100000, `salvamento gerado (${(save.size / 1048576).toFixed(1)} MB)`);
 
+  console.log('mundo moderno');
+  await page.goto(URL + '/?auto=1&seed=4242&w=512&era=11&speed=0&quality=0');
+  await page.waitForFunction(() => window.__game || window.__error, null, { timeout: 300000 });
+  assert(!(await page.evaluate(() => window.__error)), 'o Mundo Moderno iniciou sem erro');
+  const modern = await page.evaluate(() => {
+    const g = window.__game;
+    const countries = g.sim.polities.filter((p) => p.alive && p.stage >= 3);
+    return { countries: countries.length, companies: g.sim.companies.filter((c) => c.alive).length, roads: g.sim.roadEdges.length };
+  });
+  assert(modern.countries >= 5 && modern.companies > 0 && modern.roads > 0, `${modern.countries} países, ${modern.companies} empresas, ${modern.roads} ligações rodoviárias`);
+  const labels = ['Notícias', 'Países', 'Cidades', 'Economia mundial', 'Empresas', 'Eleições', 'Relações internacionais', 'Favoritos', 'Regras do mundo'];
+  const cats = { 'Notícias': 'Eventos', 'Países': 'Países', 'Cidades': 'Cidades', 'Economia mundial': 'Economia', 'Empresas': 'Economia', 'Eleições': 'Política', 'Relações internacionais': 'Guerras', 'Favoritos': 'Animais', 'Regras do mundo': 'Regras' };
+  for (const label of labels) {
+    const dockBtn = page.locator('.dock-btn', { hasText: cats[label] });
+    if (!(await page.locator('.tray:not(.hidden) .tray-title', { hasText: cats[label] }).count())) await dockBtn.click();
+    await page.locator('.tray .tray-btn', { hasText: label }).first().click();
+    await page.waitForSelector('.modal.wide .panel-body');
+    const text = await page.locator('.modal.wide .panel-body').innerText();
+    assert(text.length > 20, `janela “${label}” abre com conteúdo`);
+    await page.locator('.modal.wide .x').click();
+  }
+  // A country panel with its flag and every tab.
+  await page.evaluate(() => {
+    const g = window.__game;
+    const p = g.sim.polities.find((x) => x.alive && x.stage >= 3);
+    const cap = g.sim.settlements[p.capital];
+    g.select({ kind: 'polity', id: p.id, x: cap.x, y: cap.y });
+  });
+  await page.waitForSelector('.panel svg.flag');
+  for (const tab of ['Economia', 'Política', 'Estados', 'Relações', 'Defesa', 'Cidades', 'História', 'Resumo']) await page.locator('.panel .tabs button', { hasText: tab }).first().click();
+  assert(true, 'painel do país com bandeira e todas as abas');
+  // Renaming a city through the dialog.
+  const city = await page.evaluate(() => {
+    const g = window.__game;
+    const s = g.sim.settlements.find((x) => x && x.alive && x.urbanTiles > 0);
+    g.select({ kind: 'settlement', id: s.id, x: s.x, y: s.y });
+    return s.id;
+  });
+  await page.locator('.panel [data-act="rename-city"]').click();
+  await page.locator('.modal.dialog input').fill('Cidade Renomeada');
+  await page.locator('.modal.dialog .btn.primary').click();
+  assert((await page.evaluate((id) => window.__game.sim.settlements[id].name, city)) === 'Cidade Renomeada', 'cidade renomeada pelo jogador');
+  // Rules really change the simulation's configuration.
+  if (!(await page.locator('.tray:not(.hidden) .tray-title', { hasText: 'Regras' }).count())) await page.locator('.dock-btn', { hasText: 'Regras' }).click();
+  await page.locator('.tray .tray-btn', { hasText: 'Regras do mundo' }).click();
+  await page.locator('input[data-rule="wars"]').uncheck();
+  assert((await page.evaluate(() => window.__game.sim.config.rules.wars)) === false, 'regra “Guerras” desligada de verdade');
+  await page.locator('.modal.wide .x').click();
+  // Pixel people and vehicles in a city seen from close by.
+  const life = await page.evaluate((id) => {
+    const g = window.__game;
+    const s = g.sim.settlements[id];
+    g.camera.jumpTo(s.x, s.y, 300);
+    g.scene.build(g.camera, 10, { showLabels: true, night: () => 0 });
+    return { people: g.scene.movers.upright.count, ground: g.scene.movers.ground.count };
+  }, city);
+  assert(life.people > 10, `pessoas em pixel art nas ruas (${life.people} sprites)`);
+  await page.evaluate(() => { window.__game.layer = 'resources'; });
+  await page.waitForTimeout(150);
+  await page.evaluate(() => { window.__game.layer = 'natural'; });
+
   console.log('execução contínua');
+  const dayBefore = await page.evaluate(() => window.__game.sim.day);
   await page.evaluate(() => { window.__game.setSpeed(4); });
   await page.waitForTimeout(2500);
   const run = await page.evaluate(() => ({ day: window.__game.sim.day, rate: window.__game.daysPerSecond, fps: window.__game.fps }));
-  assert(run.day > save.day, `simulação correndo no laço principal (${Math.round(run.rate)} dias/s neste ambiente de software)`);
+  assert(run.day > dayBefore, `simulação correndo no laço principal (${Math.round(run.rate)} dias/s neste ambiente de software)`);
   await page.evaluate(() => { window.__game.setSpeed(0); window.__game.stop(); });
   if (OUT) await page.screenshot({ path: OUT, timeout: 120000 });
 

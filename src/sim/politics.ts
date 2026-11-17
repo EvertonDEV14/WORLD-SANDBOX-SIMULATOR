@@ -1,4 +1,5 @@
 import { clamp, clamp01 } from '../core/math';
+import { Rng } from '../core/rng';
 import { DAYS_PER_YEAR } from './Clock';
 import {
   Gov, GOV_NAMES, POLITY_STAGES, Spend, createCurrency, defaultPolicy, emptyEconomy, generateFlag, headTitle, ideologyName, isAutocracy,
@@ -89,10 +90,12 @@ export function migratePolity(sim: Simulation, p: Polity): void {
 }
 
 function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
+  // A private generator: loading a save must not consume the simulation's random stream.
+  const rng = new Rng((p.id + 1) * 7919 + sim.world.params.seed);
   return {
     gov: Math.min(p.stage ?? 0, 3),
     customTitle: '',
-    flag: generateFlag(sim.rng, p.color),
+    flag: p.flag ?? generateFlag(rng, p.color),
     ruler: 0,
     rulerSince: sim.day,
     dynasty: -1,

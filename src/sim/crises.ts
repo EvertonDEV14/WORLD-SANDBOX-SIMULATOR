@@ -203,7 +203,7 @@ function worldCup(sim: Simulation, teams: Polity[], year: number): void {
   const goals = [1 + sim.rng.int(3), sim.rng.int(2)];
   sim.sports.push({ year, kind: 'Copa do Mundo', host: host.id, winner: champ.id, second: runner.id });
   const prev = sim.sports.filter((s) => s.kind === 'Copa do Mundo' && s.winner === champ.id).length;
-  sim.events.news(sim.day, 'sport', `${champ.name} vence ${runner.name} por ${goals[0]} a ${goals[1]} na final em ${city ? city.name : host.name} e conquista a Copa do Mundo de ${year}${prev > 1 ? ` — seu ${prev}º título` : ''}.`, city ? city.x : 0, city ? city.y : 0, 2, {
+  sim.events.news(sim.day, 'sport', `${champ.name} vence ${runner.name} por ${goals[0]} a ${goals[1]} na final em ${city ? city.name : host.name} e conquista a Copa do Mundo do ano ${year}${prev > 1 ? ` — seu ${prev}º título` : ''}.`, city ? city.x : 0, city ? city.y : 0, 2, {
     country: champ.id,
     headline: `${champ.name} é campeão da Copa do Mundo`,
   });

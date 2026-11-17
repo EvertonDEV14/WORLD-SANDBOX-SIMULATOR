@@ -544,7 +544,7 @@ export function blocsYearly(sim: Simulation): void {
     for (const a of members) for (const b of members) if (a !== b) getRelation(sim, a.id, b.id).trade = true;
     sim.events.news(sim.day, 'diplomacy', `Nasce o ${bloc.name}, bloco econômico formado por ${members.map((m) => m.name).join(', ')}.`, cap ? cap.x : 0, cap ? cap.y : 0, 2, {
       country: p.id,
-      headline: `Criado o ${bloc.name}`,
+      headline: `Nasce o bloco ${bloc.name}`,
     });
   }
   // Military pacts among allies.

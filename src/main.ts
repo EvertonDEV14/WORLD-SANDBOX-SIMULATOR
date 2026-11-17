@@ -6,7 +6,7 @@ if (root) new App(root).start();
 
 // When the game runs from the desktop launcher (a small local server), tell it the window is
 // still open; once the window closes, the launcher exits by itself.
-if ((location.hostname === '127.0.0.1' || location.hostname === 'localhost') && location.protocol === 'http:') {
+if ((window as unknown as { __WS_DESKTOP?: number }).__WS_DESKTOP) {
   const ping = (): void => {
     fetch('./__ping', { method: 'POST', cache: 'no-store' }).catch(() => {});
   };

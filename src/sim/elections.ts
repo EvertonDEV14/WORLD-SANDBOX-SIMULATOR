@@ -293,7 +293,7 @@ export function holdElection(sim: Simulation, p: Polity, early: boolean): void {
   const big = sim.countryPopulation(p) > 2e6;
   sim.events.news(sim.day, 'election', text, cap.x, cap.y, firstElection ? 3 : big ? 2 : 1, {
     country: p.id,
-    headline: firstElection ? `${p.name} realiza suas primeiras eleições: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}` : headline,
+    headline: firstElection ? `Primeiras eleições em ${p.name}: ${headline}` : headline,
     person: winnerSlot >= 0 ? people.uid[winnerSlot] : 0,
     data,
   });

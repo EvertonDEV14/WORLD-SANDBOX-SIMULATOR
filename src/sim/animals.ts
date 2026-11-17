@@ -309,7 +309,9 @@ export function animalsDaily(sim: Simulation): void {
   const d = sim.day;
   const rng = sim.natureRng;
   let wildCount = 0;
-  if (d % 10 === 0 || gridOwner !== sim || cellStart.length === 1) buildGrid(sim);
+  // Rebuilt every day from the current positions only, so the result never depends on history
+  // that is not part of the saved state (a loaded game continues exactly like the original).
+  buildGrid(sim);
   for (let i = d % 10; i < a.hi; i += 10) {
     if (!a.alive[i]) continue;
     const sp = SPECIES[a.species[i]];
