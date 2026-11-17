@@ -10,7 +10,7 @@ import type { Simulation } from './Simulation';
 import { LEADER_TITLES, POLITY_STAGES, type Settlement } from './Settlement';
 import { ERA_NAMES, TECHS, eraOf, toolTier, toolTierName } from './tech';
 import {
-  BUILDINGS, DEATH_NAMES, GOAL_NAMES, GOOD_NAMES, JOB_COUNT, JOB_NAMES, Job, MEM_SLOTS, Mem, SKILL_COUNT, SKILL_NAMES, Sex,
+  BUILDINGS, DEATH_NAMES, GOAL_NAMES, GOOD_NAMES, JOB_COUNT, JOB_NAMES, Job, MEM_SLOTS, Mem, SKILL_COUNT, SKILL_NAMES, Sex, jobName,
   TRAIT_COUNT, TRAIT_LABELS, settlementClass,
 } from './types';
 
@@ -188,6 +188,24 @@ function memoryText(sim: Simulation, type: number, refId: number): string {
       return `Perdeu o amigo(a) ${who()}`;
     case Mem.EPIDEMIC:
       return 'Sobreviveu a uma epidemia';
+    case Mem.LOST_JOB:
+      return 'Perdeu o emprego';
+    case Mem.HIRED:
+      return `Contratado(a) pela ${sim.companies[refId]?.name ?? 'empresa'}`;
+    case Mem.GRADUATED:
+      return 'Formou-se na universidade';
+    case Mem.ELECTED:
+      return 'Venceu uma eleição';
+    case Mem.WAR:
+      return `Viveu a ${sim.wars[refId - 1]?.name ?? 'guerra'}`;
+    case Mem.REFUGEE:
+      return 'Fugiu da guerra como refugiado(a)';
+    case Mem.FOUNDED_COMPANY:
+      return `Fundou a ${sim.companies[refId]?.name ?? 'sua empresa'}`;
+    case Mem.RETIRED:
+      return 'Aposentou-se';
+    case Mem.APPOINTED:
+      return `Assumiu um cargo público em ${place()}`;
     default:
       return 'Um acontecimento marcante';
   }
@@ -274,7 +292,7 @@ export function personInfo(sim: Simulation, uid: number): PersonInfo | null {
     uid, name: sim.personName(i), alive: true, female, age: Math.floor(age), birthDate: formatDate(p.birthDay[i]),
     birthPlace: sim.placeNames[p.birthPlace[i]] ?? '', settlementId: s ? s.id : 0, settlementName: s ? s.name : '',
     nationality: polity ? polityDisplayName(polity) : '', culture: sim.cultures[p.culture[i]]?.name ?? '',
-    job: age < 13 ? (age < 3 ? 'Bebê' : 'Criança') : JOB_NAMES[p.job[i]][g], title, goal: GOAL_NAMES[p.goal[i]],
+    job: age < 3 ? 'Bebê' : age < 13 && p.job[i] !== Job.STUDENT ? 'Criança' : jobName(p.job[i], female, s ? eraOf(s.tech) : 0), title, goal: GOAL_NAMES[p.goal[i]],
     wealth: age < 16 ? '—' : wealthLabel(sim, i, s ?? null), nutrition: p.nutrition[i], health: p.health[i], mood: p.mood[i],
     traits, traitAxes, skills: skills.slice(0, 5), spouse: ref(sim, p.spouse[i]), father: ref(sim, p.father[i]), mother: ref(sim, p.mother[i]),
     children, childrenBorn: p.childCount[i], siblings: siblings.slice(0, 8), friends, memories, pregnant: p.pregnantUntil[i] > 0,
@@ -294,7 +312,7 @@ export function settlementPeople(sim: Simulation, id: number, limit: number): { 
       uid: p.uid[i],
       name: sim.personName(i),
       age,
-      job: age < 13 ? 'Criança' : JOB_NAMES[p.job[i]][g],
+      job: age < 13 && p.job[i] !== Job.STUDENT ? 'Criança' : jobName(p.job[i], g === 1, eraOf(s.tech)),
       leader: s.leaderUid === p.uid[i],
       rank: (s.leaderUid === p.uid[i] ? 1000 : 0) + ((p.flags[i] & PFlag.NOTABLE) !== 0 ? 200 : 0) + age,
     };
@@ -373,7 +391,7 @@ export function settlementInfo(sim: Simulation, id: number): SettlementInfo | nu
   const jobs: { name: string; count: number; output: number }[] = [];
   for (let j = 1; j < JOB_COUNT; j++) {
     const count = s.last.heads[j] + aggWorkers * s.plan[j];
-    if (count >= 0.5) jobs.push({ name: JOB_NAMES[j][0], count: Math.round(count), output: s.lastProduction[j] });
+    if (count >= 0.5) jobs.push({ name: jobName(j, false, eraOf(s.tech)), count: Math.round(count), output: s.lastProduction[j] });
   }
   jobs.sort((a, b) => b.count - a.count);
   const leaderSlot = p.slotOf(s.leaderUid);

@@ -157,13 +157,33 @@ function furnish(s: Settlement, pop: number): void {
  * targets; the land available decides the final numbers. Returns the countries created.
  */
 export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProgress: (stage: string, f: number) => void = () => {}): Polity[] {
+  const it = bootstrapSteps(sim, era, countries);
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) return r.value;
+    onProgress(r.value[0], r.value[1]);
+  }
+}
+
+/** The same, giving the page a chance to repaint its progress bar between steps. */
+export async function bootstrapEraAsync(sim: Simulation, era: number, countries = 0, onProgress: (stage: string, f: number) => void = () => {}): Promise<Polity[]> {
+  const it = bootstrapSteps(sim, era, countries);
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) return r.value;
+    onProgress(r.value[0], r.value[1]);
+    await new Promise((res) => setTimeout(res, 0));
+  }
+}
+
+type Step = [string, number];
+
+function* bootstrapSteps(sim: Simulation, era: number, countries: number): Generator<Step, Polity[], void> {
   const world = sim.world;
   const rng = sim.rng;
   const area = (world.w * world.h) / (1024 * 512);
   const nCountries = countries > 0 ? countries : Math.round(clamp(22 * area, 6, 40));
 
   // ── candidate sites (best first, spaced out) ──
-  onProgress('Escolhendo onde nascem as cidades…', 0.05);
+  yield ['Escolhendo onde nascem as cidades…', 0.05];
   const cands: Site[] = [];
   const tries = Math.round(60000 * area);
   for (let k = 0; k < tries; k++) {
@@ -225,7 +245,7 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   }
 
   // ── countries ──
-  onProgress('Fundando países e cidades…', 0.15);
+  yield ['Fundando países e cidades…', 0.15];
   const out: Polity[] = [];
   const usedStyles = new Set<number>();
   const devOf = new Map<number, number>();
@@ -304,7 +324,7 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   sim.flags.firstKingdom = true;
 
   // ── land: territories, catchments, fields and towns ──
-  onProgress('Traçando fronteiras…', 0.3);
+  yield ['Traçando fronteiras…', 0.3];
   recomputeAllTerritory(sim);
   const all = sim.settlements.filter((s): s is Settlement => !!s && s.alive);
   for (const s of all) {
@@ -358,7 +378,7 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   }
 
   // ── people ──
-  onProgress('Criando os habitantes…', 0.45);
+  yield ['Criando os habitantes…', 0.45];
   for (const s of all) {
     const want = Math.min(36, Math.floor(s.population()));
     let guard = 0;
@@ -379,7 +399,7 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   }
 
   // ── institutions: rulers, parties, provinces ──
-  onProgress('Instalando governos…', 0.55);
+  yield ['Instalando governos…', 0.55];
   for (const p of out) {
     const lead = findLeaderCandidate(sim, p);
     if (lead >= 0) setRuler(sim, p, lead, p.gov === Gov.MONARCHY || p.gov === Gov.CONST_MONARCHY ? 'herdeiro do trono' : 'chefe de governo', 0);
@@ -418,13 +438,13 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   }
 
   // ── roads and railways ──
-  onProgress('Construindo estradas e ferrovias…', 0.65);
+  yield ['Construindo estradas e ferrovias…', 0.65];
   for (const p of out) planRoads(sim, p.id);
   let guard = 0;
   while (sim.roadQueue.length > 0 && guard++ < 4000) buildNextRoad(sim);
 
   // ── first months of the economy, companies and elections ──
-  onProgress('Abrindo mercados e empresas…', 0.8);
+  yield ['Abrindo mercados e empresas…', 0.8];
   for (let m = 0; m < 3; m++) {
     const corp = companiesMonthly(sim);
     worldMarketsMonthly(sim);
@@ -441,8 +461,11 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   for (const s of all) syncDomestic(sim, s);
   seedWildlife(sim);
   // A first year of life lets markets, jobs, schools and politics settle before the player arrives.
-  onProgress('Primeiro ano de história…', 0.9);
-  for (let d = 0; d < DAYS_PER_YEAR; d++) sim.stepDay();
+  yield ['Primeiro ano de história…', 0.9];
+  for (let d = 0; d < DAYS_PER_YEAR; d++) {
+    sim.stepDay();
+    if (d % 30 === 29) yield ['Primeiro ano de história…', 0.9 + (0.09 * d) / DAYS_PER_YEAR];
+  }
 
   // ── the record of the world so far ──
   for (let t = 0; t < TECH_COUNT; t++) {
@@ -466,6 +489,6 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
     { headline: `Começa a história na ${ERA_NAMES[era]}`, category: 'mundo' },
   );
   sim.paletteVersion++;
-  onProgress('Pronto.', 1);
+  yield ['Pronto.', 1];
   return out;
 }

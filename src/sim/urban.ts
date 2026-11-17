@@ -191,10 +191,11 @@ export function layoutCity(sim: Simulation, s: Settlement): void {
       placed++;
     }
   }
+  const before = s.urbanTiles;
   s.urbanTiles = n + degraded;
   markAll(sim, cx, cy, r0 + 2);
-  // Built-up land is no longer arable or wooded: refresh what the land offers.
-  if (s.catchment) s.catchment = null;
+  // Built-up land is no longer arable or wooded: refresh what the land offers when the town grew.
+  if (s.catchment && Math.abs(s.urbanTiles - before) > Math.max(2, before * 0.08)) s.catchment = null;
 }
 
 function buildable(sim: Simulation, i: number): boolean {

@@ -310,7 +310,9 @@ export class Simulation {
         this.nativeCache.delete(s.id);
       }
       // A camp pitched in the last months already has an up-to-date survey of its land.
-      if (!s.nomadic || !s.catchment || this.day - s.lastMoveDay > 200) computeCatchment(this, s);
+      // Big territories change slowly: their survey is renewed every few years.
+      const stale = this.day - s.catchmentDay > (s.reach > 24 ? 3 : 1) * DAYS_PER_YEAR - 5;
+      if (!s.catchment || (!s.nomadic && stale) || (s.nomadic && this.day - s.lastMoveDay > 200)) computeCatchment(this, s);
       applyLanduse(this, s);
       if (urbanMode(s) || s.urbanTiles > 0) {
         layoutCity(this, s);

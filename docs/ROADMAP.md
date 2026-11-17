@@ -1,56 +1,64 @@
-# Roadmap
+# Situação do projeto
 
-O jogo é desenvolvido em etapas jogáveis. Cada etapa só é considerada pronta quando funciona de
-verdade, tem testes e não deixa botões sem função.
+O jogo foi desenvolvido em etapas jogáveis. Cada etapa só foi considerada pronta quando funcionava de
+verdade, tinha testes e não deixava botões sem função.
 
-## Etapa 1 — Mundo vivo e primeiras civilizações (versão 0.1, **concluída**)
+## Versão 0.1 — Mundo vivo e primeiras civilizações (**concluída**)
 
-- [x] Planeta procedural: tectônica, erosão, rios e lagos, clima, 19 biomas, 17 minerais.
+- [x] Planeta procedural: tectônica, erosão, rios e lagos, clima, biomas, minerais.
 - [x] Renderização realista em WebGL2 com zoom do planeta às pessoas.
 - [x] Indivíduos com nome, família, personalidade, necessidades, ofício e memórias.
 - [x] Demografia, bandos nômades, povoados, aldeias, vilas e cidades.
-- [x] Produção de alimentos (coleta, caça, pesca, agricultura, pastoreio), extração, ofícios, construção.
-- [x] 23 tecnologias (Paleolítico → Antiguidade), domesticação por área nativa, difusão por contato.
-- [x] Primeiras divisões políticas (bando, tribo, chefatura, reino).
-- [x] Poderes divinos: terreno, água, vegetação, clima, recursos, humanos, catástrofes.
-- [x] Interface: camadas, painéis, crônica, minimapa, controle de tempo.
-- [x] Salvar/carregar, testes automatizados, execução sem gráficos.
+- [x] Coleta, caça, pesca, agricultura, pastoreio, extração, ofícios, construção.
+- [x] Tecnologias do Paleolítico à Antiguidade, domesticação por área nativa, difusão por contato.
+- [x] Poderes divinos, camadas, painéis, crônica, minimapa, salvar/carregar, testes.
 
-## Etapa 2 — Sociedades (próxima)
+## Versão 1.0 — Versão final (**concluída**)
 
-- [ ] Simulação em *Web Worker*; hidrografia incremental.
-- [ ] Comércio entre povoados: rotas, bens de troca, tributo das aldeias às cidades.
-- [ ] Cultura: idiomas e tradições que divergem com o isolamento; festividades no calendário.
-- [ ] Religiões: surgimento, expansão, templos e líderes; fé individual já existe como traço.
-- [ ] Conflitos: disputas por terra e recursos, incursões, conquista e fortificações.
-- [ ] Estados/províncias dentro dos reinos; estradas e portos visíveis no mapa.
-- [ ] Animais silvestres e rebanhos visíveis; poder de criar animais.
+**Fase 1 — Correções**
+- [x] Construções somente em terra firme (traçado urbano só em terreno seco e edificável).
+- [x] Fim do desmatamento total: regeneração natural das florestas conforme clima e solo, corte
+  sustentável em rodízio, reservas naturais, replantio por países com política ambiental.
+- [x] Regras do mundo lidas por cada sistema (guerras, fome, envelhecimento, mortalidade, natalidade,
+  epidemias, desastres, eventos aleatórios, crises, revoltas, eleições, tecnologia, clima).
 
-## Etapa 3 — Estados e economias
+**Fase 2 — Eras e cidades**
+- [x] 59 tecnologias até a Era Moderna (Idade Média, Descobrimentos, Industrial, Contemporânea, Moderna).
+- [x] Cidades que evoluem de aldeia a megacidade, com bairros, riqueza e era de construção visíveis.
+- [x] Estradas, rodovias, pontes, ferrovias e trens de alta velocidade.
+- [x] Veículos, trens, aviões e navios em pixel art; minas e campos de petróleo visíveis.
 
-- [ ] Moeda, preços por oferta e procura, mercados.
-- [ ] Empresas como entidades (fundar, contratar, expandir, falir).
-- [ ] Formas de governo (monarquias, repúblicas, impérios), leis, impostos.
-- [ ] Idade Média, Renascimento e Revolução Científica na árvore tecnológica, com nova arquitetura.
-- [ ] Diplomacia: alianças, tratados, sanções, guerras com causas e consequências.
+**Fase 3/4 — Países e economia**
+- [x] Países com bandeira, moeda, governo, exército, estados/províncias e governadores.
+- [x] Economia nacional (PIB, emprego, inflação, câmbio, dívida, crises, comércio, preços mundiais).
+- [x] Empresas em 12 setores, com fundadores, presidentes, filiais, fusões e falências.
 
-## Etapa 4 — Mundo industrial e moderno
+**Fase 5/7 — Política, diplomacia e notícias**
+- [x] Partidos, eleições com resultados detalhados, parlamentos, aprovação, golpes e revoluções.
+- [x] Relações, acordos comerciais, alianças, blocos, guerras e tratados de paz.
+- [x] Central de notícias com categorias; eventos mundiais (crises do petróleo, Copa do Mundo, Olimpíadas).
 
-- [ ] Revolução Industrial, energia, transportes motorizados, redes ferroviárias e aéreas.
-- [ ] Democracia: partidos, eleições calculadas por fatores sociais, parlamentos e votações.
-- [ ] Comércio internacional, blocos econômicos, multinacionais.
-- [ ] **Modo Mundo Moderno**: início em um planeta já povoado por países contemporâneos.
-- [ ] Eventos globais: Copa do Mundo, Olimpíadas, feiras, crises econômicas.
+**Fase 6 — Pessoas e animais**
+- [x] Humanos em pixel art (pele, cabelo, roupas por profissão e época, idade e sexo).
+- [x] 20 espécies de animais como indivíduos, domésticos e selvagens.
+- [x] Escolaridade, profissões modernas, aposentadoria, empregadores, transição demográfica.
+- [x] Favoritos e personalização (nomes, bandeiras, cores).
 
-## Etapa 5 — Futuro
+**Fase 8/9 — Interface e distribuição**
+- [x] Nova interface com barra inferior de categorias e janelas.
+- [x] Começar em qualquer época (da Antiguidade ao Mundo Moderno).
+- [x] Aplicativo pronto para jogar: executáveis para Windows, macOS e Linux e versão de arquivo único.
 
-- [ ] Era digital, robótica, inteligência artificial.
-- [ ] Programa espacial: foguetes, satélites, estações (sem colonização de outros planetas).
-- [ ] Mudança climática causada pela atividade humana.
+## Ideias para o futuro
 
-## Princípios que valem para todas as etapas
+- Simulação em *Web Worker* (hoje a simulação divide o tempo do quadro com o desenho).
+- Religiões organizadas e idiomas que divergem com o isolamento.
+- Futuro tecnológico: colonização espacial e cidades futuristas.
+- Assinatura digital dos executáveis (exige certificado pago).
+
+## Princípios
 
 1. Nada é sorteado onde deveria haver regra: resultados vêm de condições (recursos, população, técnica).
-2. Nenhum botão sem função: o que não existe aparece identificado como “em desenvolvimento”.
+2. Nenhum botão sem função.
 3. O progresso nunca é garantido: civilizações podem prosperar, estagnar ou desaparecer.
-4. Cada sistema novo chega com testes e com sua forma de ser observado na interface.
+4. Cada sistema chega com testes e com sua forma de ser observado na interface.

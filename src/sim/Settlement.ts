@@ -251,6 +251,8 @@ export class Settlement {
   foodTrade = 0;
   /** Soldiers stationed here (garrison and front-line troops). */
   garrison = 0;
+  /** Day the land survey (catchment) was last made. */
+  catchmentDay = -100000;
 
   aggPop(): number {
     let s = 0;

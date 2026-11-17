@@ -244,6 +244,8 @@ const GRID = 8;
 /** Spatial index rebuilt every ten days: animals sorted by grid cell (counting sort). */
 let cellStart = new Int32Array(1);
 let cellItems = new Int32Array(0);
+let cellOfBuf = new Int32Array(0);
+let fillBuf = new Int32Array(0);
 /** Animals per grid cell and species (for density-limited breeding). */
 let cellSpecies = new Uint16Array(0);
 let gridCw = 1;
@@ -269,8 +271,11 @@ function buildGrid(sim: Simulation): void {
     cellStart.fill(0);
     cellSpecies.fill(0);
   }
-  if (cellItems.length < a.hi) cellItems = new Int32Array(Math.max(1024, a.hi * 2));
-  const cellOfAnimal = new Int32Array(a.hi);
+  if (cellItems.length < a.hi) {
+    cellItems = new Int32Array(Math.max(1024, a.hi * 2));
+    cellOfBuf = new Int32Array(cellItems.length);
+  }
+  const cellOfAnimal = cellOfBuf;
   for (let i = 0; i < a.hi; i++) {
     if (!a.alive[i]) {
       cellOfAnimal[i] = -1;
@@ -283,7 +288,9 @@ function buildGrid(sim: Simulation): void {
     if (cellSpecies[k] < 65535) cellSpecies[k]++;
   }
   for (let c = 0; c < cells; c++) cellStart[c + 1] += cellStart[c];
-  const fill = cellStart.slice(0, cells);
+  if (fillBuf.length !== cells) fillBuf = new Int32Array(cells);
+  const fill = fillBuf;
+  fill.set(cellStart.subarray(0, cells));
   for (let i = 0; i < a.hi; i++) {
     const c = cellOfAnimal[i];
     if (c >= 0) cellItems[fill[c]++] = i;

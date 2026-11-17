@@ -307,12 +307,14 @@ export function worldPanel(sim: Simulation, tab: number): string {
         ['Pausar / continuar', '<kbd>Espaço</kbd>'],
         ['Velocidade', '<kbd>1</kbd> a <kbd>5</kbd>'],
         ['Voltar a observar', '<kbd>Esc</kbd>'],
+        ['Ver de perto', 'aproxime bastante para ver ruas, veículos, pessoas e animais'],
       ])}
       <div class="sec">Como o mundo funciona</div>
       <p class="note">Os primeiros humanos vivem da coleta e da caça e precisam mudar de acampamento quando esgotam a região. Fogo, roupas e abrigos abrem os climas frios; a agricultura só nasce onde existem plantas domesticáveis e depois se espalha por contato. Excedentes de comida liberam artesãos, construtores e sábios, e os povoados crescem até virar vilas e cidades. Nada disso é garantido: secas, epidemias, erupções e a falta de terras podem fazer um povo estagnar ou desaparecer.</p>
-      <p class="note">Aproxime o mapa para ver as construções e as pessoas; clique em qualquer pessoa, povoado ou trecho de terra para abrir suas informações. As ferramentas à esquerda são os seus poderes.</p>
-      <div class="sec">O que ainda não existe nesta versão</div>
-      <p class="note">Modo Mundo Moderno, economia monetária e empresas, eleições e parlamentos, religiões organizadas, diplomacia e guerras, e as eras posteriores à Antiguidade. A arquitetura do projeto já foi preparada para recebê-los.</p>`;
+      <p class="note">Com o tempo surgem Estados com moeda, impostos, províncias e exércitos; depois a imprensa, a ciência, as fábricas, as ferrovias, a democracia, a eletricidade, os carros, os aviões e os computadores. Países fazem eleições, comércio, alianças e guerras; empresas nascem, crescem e quebram; as cidades se tornam metrópoles. No modo Mundo Moderno, tudo isso já começa formado.</p>
+      <p class="note">Aproxime o mapa para ver ruas, prédios, carros e pessoas; clique em qualquer pessoa, animal, cidade, país ou trecho de terra para abrir suas informações. A barra inferior reúne os seus poderes e as janelas de notícias, países, cidades, economia, empresas, eleições, relações internacionais, favoritos e regras do mundo.</p>
+      <div class="sec">O que ainda não existe</div>
+      <p class="note">Religiões organizadas e o futuro tecnológico (colonização espacial).</p>`;
   }
   return html;
 }

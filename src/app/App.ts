@@ -1,6 +1,6 @@
 import { hashString } from '../core/rng';
 import { seedWildlife } from '../sim/animals';
-import { START_ERAS, bootstrapEra } from '../sim/bootstrap';
+import { START_ERAS, bootstrapEraAsync } from '../sim/bootstrap';
 import { loadGame } from '../sim/save';
 import { DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
 import { compact, confirmClick, h, num } from '../ui/dom';
@@ -272,7 +272,7 @@ export class App {
     if (opts.startEra >= 0) {
       onProgress('Povoando o mundo…', 0);
       await new Promise((r) => setTimeout(r, 20));
-      bootstrapEra(sim, opts.startEra, opts.countries, onProgress);
+      await bootstrapEraAsync(sim, opts.startEra, opts.countries, onProgress);
     } else {
       seedWildlife(sim);
       if (opts.bands > 0) sim.seedHumanity(opts.bands);

@@ -530,6 +530,7 @@ export function computeCatchment(sim: Simulation, s: Settlement): Catchment {
     c.cropMix[FoodGroup.FRUIT] = fruitShare;
   }
   s.catchment = c;
+  s.catchmentDay = sim.day;
   return c;
 }
 

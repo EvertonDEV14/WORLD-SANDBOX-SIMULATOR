@@ -95,7 +95,9 @@ function request(sim: Simulation, a: Settlement, b: Settlement, cls: number, rai
   if (cls === RoadClass.NONE && rail === 0) return;
   const key = edgeKey(a.id, b.id);
   const e = sim.roadIndex.get(key);
-  if (e) {
+  // −1: no route could be found (open sea, too many bridges); not worth searching again.
+  if (e === -1) return;
+  if (e !== undefined) {
     const cur = sim.roadEdges[e];
     if (cur && cur.cls >= cls && cur.rail >= rail) return;
   }
@@ -105,19 +107,31 @@ function request(sim: Simulation, a: Settlement, b: Settlement, cls: number, rai
 
 const heap = new MinHeap(4096);
 const MAX_NODES = 60000;
+// Search state reused between calls; `stamp` marks which entries belong to the current search.
+let gCost = new Float32Array(0);
+let cameFrom = new Int32Array(0);
+let seen = new Int32Array(0);
+let stamp = 0;
 
 /** A* over the tile grid from one town to another. */
 function findPath(sim: Simulation, a: Settlement, b: Settlement): number[] | null {
   const world = sim.world;
   const { w, h } = world;
+  if (gCost.length !== w * h) {
+    gCost = new Float32Array(w * h);
+    cameFrom = new Int32Array(w * h);
+    seen = new Int32Array(w * h);
+    stamp = 0;
+  }
+  stamp++;
   const start = Math.round(a.y) * w + mod(Math.round(a.x), w);
   const goal = Math.round(b.y) * w + mod(Math.round(b.x), w);
   const gx = goal % w;
   const gy = (goal / w) | 0;
-  const g = new Map<number, number>();
-  const came = new Map<number, number>();
   heap.clear();
-  g.set(start, 0);
+  seen[start] = stamp;
+  gCost[start] = 0;
+  cameFrom[start] = -1;
   heap.push(0, start);
   let expanded = 0;
   const heur = (i: number): number => {
@@ -128,11 +142,15 @@ function findPath(sim: Simulation, a: Settlement, b: Settlement): number[] | nul
     const dy = Math.abs(y - gy);
     return Math.max(dx, dy) + 0.41 * Math.min(dx, dy);
   };
+  let found = false;
   while (heap.size > 0) {
     const i = heap.pop();
-    if (i === goal) break;
+    if (i === goal) {
+      found = true;
+      break;
+    }
     if (++expanded > MAX_NODES) return null;
-    const gi = g.get(i) as number;
+    const gi = gCost[i];
     const x = i % w;
     const y = (i / w) | 0;
     const ei = Math.max(0, world.elevation[i]);
@@ -151,18 +169,20 @@ function findPath(sim: Simulation, a: Settlement, b: Settlement): number[] | nul
         if (world.roads[j * 4] !== 0) cost *= 0.55; // reuse existing roads
       }
       const ng = gi + cost * DIST8[d];
-      const old = g.get(j);
-      if (old !== undefined && old <= ng) continue;
-      g.set(j, ng);
-      came.set(j, i);
+      if (seen[j] === stamp && gCost[j] <= ng) continue;
+      seen[j] = stamp;
+      gCost[j] = ng;
+      cameFrom[j] = i;
       heap.push(ng + heur(j), j);
     }
   }
-  if (!came.has(goal)) return null;
+  if (!found && seen[goal] !== stamp) return null;
   const path = [goal];
   let cur = goal;
-  while (cur !== start) {
-    cur = came.get(cur) as number;
+  let guard = 0;
+  while (cur !== start && guard++ < 200000) {
+    cur = cameFrom[cur];
+    if (cur < 0) return null;
     path.push(cur);
   }
   path.reverse();
@@ -222,13 +242,21 @@ export function buildNextRoad(sim: Simulation): void {
   if (!a || !b || !a.alive || !b.alive) return;
   const key = edgeKey(a.id, b.id);
   const idx = sim.roadIndex.get(key);
+  if (idx === -1) return;
   let edge = idx !== undefined ? sim.roadEdges[idx] : undefined;
   if (!edge) {
     const path = findPath(sim, a, b);
-    if (!path) return;
+    if (!path) {
+      sim.roadIndex.set(key, -1);
+      return;
+    }
     let bridges = 0;
     for (const i of path) if (sim.world.elevation[i] < 0 || sim.world.cover[i * 4 + 2] > 127) bridges++;
-    if (bridges > 12) return; // too much water to bridge
+    if (bridges > 12) {
+      // Too much water to bridge.
+      sim.roadIndex.set(key, -1);
+      return;
+    }
     edge = { id: sim.roadEdges.length, a: a.id, b: b.id, path, cls: 0, rail: 0, built: sim.day, bridges };
     sim.roadEdges.push(edge);
     sim.roadIndex.set(key, edge.id);
@@ -252,6 +280,7 @@ export function pruneRoads(sim: Simulation): void {
   const before = sim.roadEdges.length;
   sim.roadEdges = sim.roadEdges.filter((e) => sim.settlements[e.a]?.alive && sim.settlements[e.b]?.alive);
   if (sim.roadEdges.length === before) return;
+  // Forget failed searches too: towns change and new routes may open.
   sim.roadIndex.clear();
   sim.roadEdges.forEach((e, k) => {
     e.id = k;
