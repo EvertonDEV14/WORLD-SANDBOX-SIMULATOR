@@ -63,8 +63,38 @@ export interface DirtyRect {
   y1: number;
 }
 
-export type TileLayer = 'elevation' | 'climate' | 'cover' | 'landuse' | 'river' | 'owner' | 'deposit';
-const LAYERS: TileLayer[] = ['elevation', 'climate', 'cover', 'landuse', 'river', 'owner', 'deposit'];
+export type TileLayer = 'elevation' | 'climate' | 'cover' | 'landuse' | 'river' | 'owner' | 'deposit' | 'urban' | 'roads';
+const LAYERS: TileLayer[] = ['elevation', 'climate', 'cover', 'landuse', 'river', 'owner', 'deposit', 'urban', 'roads'];
+
+/** Bits of the per-tile flag layer. */
+export const TileFlag = {
+  /** Nature reserve: no logging, no farming, no building. */
+  PROTECTED: 1,
+  /** The deposit on this tile has been found by some people. */
+  DISCOVERED: 2,
+  /** The deposit on this tile is being mined. */
+  MINE: 4,
+} as const;
+
+/** Urban district codes (red channel of the urban layer). */
+export const District = {
+  NONE: 0,
+  OLD_TOWN: 1,
+  RES_LOW: 2,
+  RES_MID: 3,
+  RES_HIGH: 4,
+  COMMERCIAL: 5,
+  CBD: 6,
+  INDUSTRIAL: 7,
+  PORT: 8,
+  AIRPORT: 9,
+  PARK: 10,
+  SLUM: 11,
+  CIVIC: 12,
+  DEGRADED: 13,
+} as const;
+
+export const DISTRICT_NAMES = ['', 'Centro histórico', 'Bairro residencial', 'Bairro de sobrados', 'Bairro de prédios', 'Bairro comercial', 'Centro financeiro', 'Distrito industrial', 'Porto', 'Aeroporto', 'Parque', 'Favela', 'Campus e serviços públicos', 'Área degradada'];
 
 /** Raw buffers as produced by the generator / stored in a save file. */
 export interface WorldBuffers {
@@ -84,6 +114,12 @@ export interface WorldBuffers {
   seasonC: Float32Array;
   hazard: Uint8Array;
   volcanoes: Volcano[];
+  /** RGBA: district, density, wealth, architectural era. */
+  urban?: Uint8Array;
+  /** RGBA: road links (8-bit mask), road class, rail links, rail class. */
+  roads?: Uint8Array;
+  /** Bit flags per tile (see TileFlag). */
+  tileFlags?: Uint8Array;
 }
 
 // ───────────── climate encodings (shared with the shaders) ─────────────
@@ -142,6 +178,12 @@ export class World {
   fertility: Uint8Array;
   /** Settlement id that works/claims the tile (0 = unclaimed). */
   owner: Uint16Array;
+  /** RGBA: district, density, wealth, architectural era of built-up tiles. */
+  urban: Uint8Array;
+  /** RGBA: road links (bit d = connected towards DX8[d]), road class, rail links, rail class. */
+  roads: Uint8Array;
+  /** Bit flags per tile (see TileFlag). */
+  tileFlags: Uint8Array;
 
   // Coarse climate grid (sea-level normals).
   readonly cw = CLIMATE_W;
@@ -175,6 +217,10 @@ export class World {
     this.deposit = b.deposit;
     this.fertility = b.fertility;
     this.owner = b.owner;
+    // Saves from older versions have no urban, road or flag layers.
+    this.urban = b.urban ?? new Uint8Array(this.n * 4);
+    this.roads = b.roads ?? new Uint8Array(this.n * 4);
+    this.tileFlags = b.tileFlags ?? new Uint8Array(this.n);
     this.cell = this.w / CLIMATE_W;
     this.seaTemp = b.seaTemp;
     this.seaAmp = b.seaAmp;
@@ -203,7 +249,18 @@ export class World {
       seasonC: this.seasonC,
       hazard: this.hazard,
       volcanoes: this.volcanoes,
+      urban: this.urban,
+      roads: this.roads,
+      tileFlags: this.tileFlags,
     };
+  }
+
+  isProtected(i: number): boolean {
+    return (this.tileFlags[i] & TileFlag.PROTECTED) !== 0;
+  }
+
+  district(i: number): number {
+    return this.urban[i * 4];
   }
 
   // ───────────── indexing ─────────────
@@ -400,6 +457,9 @@ export function allocWorldBuffers(params: WorldParams): WorldBuffers {
     seasonC: new Float32Array(cc),
     hazard: new Uint8Array(cc),
     volcanoes: [],
+    urban: new Uint8Array(n * 4),
+    roads: new Uint8Array(n * 4),
+    tileFlags: new Uint8Array(n),
   };
 }
 
@@ -420,5 +480,8 @@ export function worldTransferables(b: WorldBuffers): ArrayBuffer[] {
     b.precipC.buffer,
     b.seasonC.buffer,
     b.hazard.buffer,
+    ...(b.urban ? [b.urban.buffer] : []),
+    ...(b.roads ? [b.roads.buffer] : []),
+    ...(b.tileFlags ? [b.tileFlags.buffer] : []),
   ] as ArrayBuffer[];
 }
