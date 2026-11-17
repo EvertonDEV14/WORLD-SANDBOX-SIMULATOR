@@ -1,9 +1,11 @@
 import { Rng } from '../core/rng';
 import { World, type WorldBuffers } from '../world/World';
+import { Animals } from './animals';
 import { EventLog } from './events';
 import { People } from './People';
-import { Simulation, type SimConfig } from './Simulation';
-import { Settlement } from './Settlement';
+import { migratePolity } from './politics';
+import { Simulation, normalizeConfig, type SimConfig } from './Simulation';
+import { Settlement, migrateSettlement } from './Settlement';
 
 /**
  * Saving and loading whole worlds.
@@ -16,7 +18,7 @@ import { Settlement } from './Settlement';
  */
 
 const MAGIC = 0x4d495357; // "WSIM"
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 type TypedArray = Float32Array | Float64Array | Int8Array | Uint8Array | Int16Array | Uint16Array | Int32Array | Uint32Array;
 const CTORS: Record<string, { new (n: number): TypedArray; BYTES_PER_ELEMENT: number }> = {
@@ -157,6 +159,28 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       usedStyles: s.usedStyles,
       wild: { plants: sim.wild.plants, game: sim.wild.game, lastDay: sim.wild.lastDay },
       weather: { anomalies: sim.weather.anomalies, globalTemp: sim.weather.globalTemp },
+      // ── version 2: the modern world ──
+      natureRng: sim.natureRng.getState(),
+      provinces: sim.provinces,
+      parties: sim.parties,
+      memberships: sim.memberships,
+      relations: sim.relations,
+      wars: sim.wars,
+      blocs: sim.blocs,
+      countryNeighbors: sim.countryNeighbors,
+      companies: sim.companies,
+      topCompany: sim.topCompany,
+      roadEdges: sim.roadEdges,
+      roadIndex: sim.roadIndex,
+      roadQueue: sim.roadQueue,
+      animals: sim.animals.serialize(),
+      sports: sim.sports,
+      oilShock: sim.oilShock,
+      warming: sim.warming,
+      warmingApplied: sim.warmingApplied,
+      sweepPart: sim.sweepPart,
+      rulersPast: sim.rulersPast,
+      commodityPrice: sim.commodityPrice,
     },
   };
   return pack(state);
@@ -171,20 +195,25 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   };
   const world = new World(state.world);
   const d = state.sim;
-  const sim = new Simulation(world, d.config as SimConfig);
+  const sim = new Simulation(world, normalizeConfig((d.config ?? {}) as Partial<SimConfig>));
   const any = sim as unknown as Record<string, unknown>;
   sim.day = d.day as number;
   sim.rng = new Rng(1);
   sim.rng.setState(d.rng as number[]);
   sim.people = People.deserialize(d.people as ReturnType<People['serialize']>);
-  sim.settlements = (d.settlements as (Record<string, unknown> | null)[]).map((raw) => (raw ? (Object.assign(new Settlement(), raw) as Settlement) : null));
+  sim.settlements = (d.settlements as (Record<string, unknown> | null)[]).map((raw) => {
+    if (!raw) return null;
+    const st = Object.assign(new Settlement(), raw) as Settlement;
+    migrateSettlement(st);
+    return st;
+  });
   any.freeIds = d.freeIds;
   sim.placeNames = d.placeNames as string[];
   sim.polities = d.polities as Simulation['polities'];
   sim.cultures = d.cultures as Simulation['cultures'];
   const ev = d.events as { list: EventLog['list']; nextId: number };
   sim.events = new EventLog();
-  sim.events.list = ev.list;
+  sim.events.list = EventLog.migrate(ev.list);
   sim.events.nextId = ev.nextId;
   sim.travelling = d.travelling as Set<number>;
   sim.ruins = d.ruins as Simulation['ruins'];
@@ -206,6 +235,30 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   const weather = d.weather as { anomalies: Simulation['weather']['anomalies']; globalTemp: number };
   sim.weather.anomalies = weather.anomalies;
   sim.weather.globalTemp = weather.globalTemp;
+  // Version 2 state (older saves start the modern systems empty).
+  if (d.natureRng) sim.natureRng.setState(d.natureRng as number[]);
+  const arr = <T>(k: string): T[] => (Array.isArray(d[k]) ? (d[k] as T[]) : []);
+  sim.provinces = arr('provinces');
+  sim.parties = arr('parties');
+  sim.wars = arr('wars');
+  sim.blocs = arr('blocs');
+  sim.companies = arr('companies');
+  sim.roadEdges = arr('roadEdges');
+  sim.roadQueue = arr('roadQueue');
+  sim.sports = arr('sports');
+  if (d.memberships instanceof Map) sim.memberships = d.memberships as Simulation['memberships'];
+  if (d.relations instanceof Map) sim.relations = d.relations as Simulation['relations'];
+  if (d.countryNeighbors instanceof Map) sim.countryNeighbors = d.countryNeighbors as Simulation['countryNeighbors'];
+  if (d.roadIndex instanceof Map) sim.roadIndex = d.roadIndex as Simulation['roadIndex'];
+  if (d.rulersPast instanceof Map) sim.rulersPast = d.rulersPast as Simulation['rulersPast'];
+  if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);
+  if (d.commodityPrice) sim.commodityPrice = d.commodityPrice as Simulation['commodityPrice'];
+  sim.topCompany = (d.topCompany as number) ?? -1;
+  sim.oilShock = (d.oilShock as number) ?? 0;
+  sim.warming = (d.warming as number) ?? 0;
+  sim.warmingApplied = (d.warmingApplied as number) ?? 0;
+  sim.sweepPart = (d.sweepPart as number) ?? 0;
+  for (const p of sim.polities) migratePolity(sim, p);
   sim.paletteVersion++;
   world.markAllDirty();
   return { sim, meta: state.meta };

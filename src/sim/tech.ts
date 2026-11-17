@@ -297,7 +297,7 @@ export function fortFactor(k: Uint8Array, palisade: boolean): number {
 }
 
 /** Labour productivity of non-farm work (international dollars per worker-year). */
-export const ERA_PRODUCTIVITY = [250, 300, 380, 450, 520, 600, 750, 900, 1300, 3200, 13000, 42000];
+export const ERA_PRODUCTIVITY = [250, 300, 380, 450, 520, 600, 800, 1000, 1600, 5000, 30000, 95000];
 
 /** Tiles of open water a group can cross with the boats it knows how to build. */
 export function waterReachOf(k: Uint8Array): number {

@@ -5,8 +5,9 @@ import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { aggGroups } from './economy';
-import { Tech } from './tech';
+import { Tech, waterReachOf } from './tech';
 import { claimTerritory, releaseTerritory, routeOpen, shrinkTerritory, siteQuality, territoryRadius } from './territory';
+import { clearCity } from './urban';
 import { Building, COHORTS, GOOD_COUNT, Mem, TRAIT_COUNT, Trait } from './types';
 
 /**
@@ -16,9 +17,7 @@ import { Building, COHORTS, GOOD_COUNT, Mem, TRAIT_COUNT, Trait } from './types'
 
 /** Tiles of open water a group can cross with the boats it knows how to build. */
 function waterReach(s: Settlement): number {
-  if (s.tech[Tech.SAILING]) return 60;
-  if (s.tech[Tech.RAFTS]) return 7;
-  return 1;
+  return waterReachOf(s.tech);
 }
 
 /** How cold a winter (°C, coldest month) the group can endure with its technology. */
@@ -152,6 +151,8 @@ export function maybeSettleDown(sim: Simulation, s: Settlement): void {
 /** Largest community that holds together without splitting, given its social tools. */
 function socialLimit(s: Settlement): number {
   if (s.nomadic) return s.tech[Tech.LANGUAGE] ? 62 : 46;
+  // Laws, money and markets hold cities of millions together.
+  if (s.tech[Tech.LAW] || s.tech[Tech.COINAGE]) return Infinity;
   if (s.tech[Tech.WRITING]) return 400000;
   if (s.buildings[Building.HALL] > 0) return s.tech[Tech.MASONRY] ? 40000 : 6000;
   return 700;
@@ -163,6 +164,8 @@ export function maybeSplit(sim: Simulation, s: Settlement): void {
   const pop = s.population();
   const minPop = s.nomadic ? 38 : 110;
   if (pop < minPop) return;
+  // Market towns are fed by trade; new villages are founded from the countryside.
+  if (pop > 20000 && s.tech[Tech.COINAGE]) return;
   const restless = s.members.length > 0 ? s.last.restless / s.members.length : 0;
   const crowded = pop > s.capacity * 0.95 || s.ration < 0.87 || restless > 0.3;
   const tooBig = pop > socialLimit(s);
@@ -367,7 +370,8 @@ export function abandon(sim: Simulation, s: Settlement, reason: string): void {
     }
   }
   s.agg.fill(0);
-  const hadTown = !s.nomadic && s.buildingCount() >= 6;
+  const hadTown = !s.nomadic && (s.buildingCount() >= 6 || s.urbanTiles > 0);
+  if (s.urbanTiles > 0) clearCity(sim, s);
   releaseTerritory(sim, s, hadTown);
   s.alive = false;
   sim.travelling.delete(s.id);

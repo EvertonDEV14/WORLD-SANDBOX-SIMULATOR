@@ -5,7 +5,7 @@ import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { aggGroups } from './economy';
-import { ERA_NAMES, TECHS, TECH_COUNT, Tech, eraOf } from './tech';
+import { ERA_NAMES, TECHS, TECH_COUNT, Tech, eraOf, researchFactor } from './tech';
 import { animalViable, cropViable } from './territory';
 import { Job, Mem, Skill, TRAIT_COUNT, Trait } from './types';
 
@@ -97,24 +97,39 @@ export function techCondition(sim: Simulation, s: Settlement, tech: number, taug
   }
 }
 
-/** Monthly research of a settlement. */
+/** Jobs whose holders advance knowledge (craft, lore, science). */
+const THINKERS = [Job.HEALER, Job.SCHOLAR, Job.ARTISAN, Job.SCIENTIST, Job.TEACHER, Job.DOCTOR, Job.ENGINEER, Job.PROGRAMMER];
+
+/** Monthly research of a settlement. The capital of a state researches for the whole nation. */
 export function researchMonth(sim: Simulation, s: Settlement): void {
   const g = aggGroups(s);
-  const adults = s.last.adults + s.last.elders * 0.5 + g.adults + g.elders * 0.5;
+  let adults = s.last.adults + s.last.elders * 0.5 + g.adults + g.elders * 0.5;
   if (adults < 1) return;
-  let power = Math.pow(adults, 0.75);
-  if (s.tech[Tech.LANGUAGE]) power *= 1.5;
-  if (s.tech[Tech.WRITING]) power *= 1.6;
+  const pol = sim.polities[s.polity];
+  const national = !!pol && pol.alive && pol.stage >= 3 && pol.capital === s.id;
+  if (national) {
+    // Universities, academies and companies of the whole country work on the frontier.
+    let nation = 0;
+    for (const id of pol.settlements) {
+      const o = sim.settlements[id];
+      if (o && o.alive && o.occupiedBy < 0) nation += o.population() * 0.55;
+    }
+    adults = Math.max(adults, nation);
+  }
+  let power = Math.pow(adults, 0.75) * researchFactor(s.tech);
   let workers = 0;
   for (let j = 1; j < s.last.heads.length; j++) workers += s.last.heads[j];
   workers += g.adults * 0.92;
-  const specialists = s.last.heads[Job.HEALER] + s.last.heads[Job.SCHOLAR] + s.last.heads[Job.ARTISAN] + (s.plan[Job.ARTISAN] + s.plan[Job.SCHOLAR] + s.plan[Job.HEALER]) * g.adults * 0.92;
+  let specialists = 0;
+  for (const j of THINKERS) specialists += s.last.heads[j] + s.plan[j] * g.adults * 0.92;
   power *= 1 + 3 * clamp01(specialists / Math.max(1, workers));
+  if (national) power *= 0.6 + 0.8 * pol.eco.humanCapital + 0.4 * pol.eco.literacy;
   // A community's average openness to novelty speeds or slows change.
   const openness = s.last.people > 0 && s.members.length > 0 ? s.last.openSum / Math.max(1, s.members.length) : 0;
   power *= clamp(1 + openness / 250, 0.6, 1.4);
   power *= clamp(0.6 + 0.5 * Math.min(1, s.foodMonths / 4), 0.6, 1.1);
-  power *= sim.config.pace;
+  const speed = sim.config.pace * sim.config.rules.techSpeed;
+  power *= speed;
 
   for (let t = 0; t < TECH_COUNT; t++) {
     if (s.tech[t]) continue;
@@ -122,10 +137,15 @@ export function researchMonth(sim: Simulation, s: Settlement): void {
     let ready = true;
     for (const r of def.requires) if (!s.tech[r]) ready = false;
     if (!ready) continue;
-    const taught = s.neighborTech[t] === 1;
+    const known = s.neighborTech[t];
+    const taught = known > 0;
     const cond = techCondition(sim, s, t, taught);
     if (cond <= 0) continue;
-    s.techProgress[t] += power * cond * (taught ? 10 : 1);
+    let gain = power * cond * (taught ? 10 : 1);
+    // Once there are states, knowledge spreads through schools, trade and the press: within a
+    // country in a few years, from foreign neighbours and trading partners in a few decades.
+    if (taught && def.era >= 6) gain = Math.max(gain, def.cost * cond * speed * (known === 2 ? 1 / 30 : 1 / 240));
+    s.techProgress[t] += gain;
     if (s.techProgress[t] >= def.cost) discover(sim, s, t, taught);
   }
 }

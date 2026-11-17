@@ -290,6 +290,8 @@ export class Simulation {
     }
     this.stepEpidemic(s);
     syncDomestic(this, s);
+    // War and disaster damage is repaired over a few years (faster in rich places).
+    if (s.damage > 0) s.damage = Math.max(0, s.damage - 0.015 - 0.02 * s.econ.wealth);
     if (s.population() < 2) {
       abandon(this, s, s.hungerMonths > 3 ? 'fome' : s.epidemic ? 'epidemia' : 'despovoamento');
     }
@@ -537,8 +539,48 @@ export class Simulation {
       const v = nPar > 0 ? (base / nPar) * 0.55 + rng.gauss() * 34 : rng.gauss() * 42;
       p.traits[tb + k] = clamp(Math.round(v), -100, 100);
     }
+    this.drawLook(s, i, fs, ms);
     this.addMember(s, i);
     return i;
+  }
+
+  /**
+   * Appearance: skin tone and hair follow the parents, or — for people without known parents —
+   * the sunlight of their homeland and their people's heritage.
+   */
+  private drawLook(s: Settlement, i: number, fs: number, ms: number): void {
+    const p = this.people;
+    const rng = this.rng;
+    const L = i * 4;
+    const female = p.sex[i] === Sex.FEMALE;
+    if (fs >= 0 || ms >= 0) {
+      const a = fs >= 0 ? fs : ms;
+      const b = ms >= 0 ? ms : fs;
+      p.look[L] = clamp(Math.round((p.look[a * 4] + p.look[b * 4]) / 2 + rng.gauss() * 0.6), 0, 7);
+      p.look[L + 1] = rng.chance(0.5) ? p.look[a * 4 + 1] : p.look[b * 4 + 1];
+    } else {
+      const lat = Math.abs(90 - ((s.y + 0.5) / this.world.h) * 180);
+      const heritage = ((this.cultures[p.culture[i]]?.style ?? 0) * 37) % 5 - 2;
+      const skin = clamp(Math.round(6.2 - lat / 11 + heritage * 0.5 + rng.gauss() * 0.8), 0, 7);
+      p.look[L] = skin;
+      // Darker skin goes with dark hair; fair skin allows blond and red.
+      let hair = skin >= 4 ? (rng.chance(0.8) ? 0 : 1) : skin >= 2 ? rng.pick([0, 1, 1, 2, 2, 3]) : rng.pick([1, 2, 2, 3, 4, 4, 5]);
+      if (hair > 5) hair = 5;
+      p.look[L + 1] = hair;
+    }
+    p.look[L + 2] = female ? 4 + rng.int(4) : rng.int(4);
+    p.look[L + 3] = rng.int(4);
+  }
+
+  /** Schooling of someone joining the detailed population as an adult, as common as in their town. */
+  private drawEducation(s: Settlement, i: number, age: number): void {
+    const e = s.econ.education;
+    if (!(e > 0.05)) return;
+    const p = this.people;
+    const rng = this.rng;
+    if (age >= 11 && rng.chance(Math.min(1, e * 1.05))) p.edu[i] = 1;
+    if (age >= 18 && p.edu[i] >= 1 && rng.chance(e * 0.85)) p.edu[i] = 2;
+    if (age >= 23 && p.edu[i] >= 2 && s.tech[Tech.UNIVERSITY] && rng.chance(e * e * 0.55)) p.edu[i] = 3;
   }
 
   /** A newborn of an individually simulated mother. */
@@ -587,7 +629,13 @@ export class Simulation {
       p.skills[i * 10 + Skill.HUNT] = 15 + this.rng.int(40);
       p.skills[i * 10 + Skill.LABOR] = 20 + this.rng.int(40);
       if (s.tech[Tech.AGRICULTURE]) p.skills[i * 10 + Skill.FARM] = 25 + this.rng.int(45);
+      if (s.tech[Tech.WRITING]) {
+        p.skills[i * 10 + Skill.CRAFT] = 15 + this.rng.int(45);
+        p.skills[i * 10 + Skill.LORE] = 5 + this.rng.int(40);
+        p.skills[i * 10 + Skill.BUILD] = 10 + this.rng.int(40);
+      }
     }
+    this.drawEducation(s, i, age);
     return i;
   }
 
@@ -801,7 +849,10 @@ export class Simulation {
     computeCatchment(this, s);
   }
 
-  /** What the neighbours know (so research can tell invention from learning). */
+  /**
+   * What others already know, so research can tell invention from learning:
+   * 1 = neighbours or trading partners, 2 = the institutions of one's own country.
+   */
   private updateNeighborTech(s: Settlement): void {
     const nt = s.neighborTech;
     nt.fill(0);
@@ -811,6 +862,21 @@ export class Simulation {
       const ot = o.tech;
       for (let t = 0; t < TECH_COUNT; t++) if (ot[t]) nt[t] = 1;
     }
+    const pol = this.polities[s.polity];
+    if (!pol || !pol.alive || pol.stage < 2) return;
+    // Trade carries ideas between distant countries.
+    for (const [key, r] of this.relations) {
+      if (!r.trade) continue;
+      const a = Math.floor(key / 65536);
+      const b = key % 65536;
+      const other = a === pol.id ? b : b === pol.id ? a : -1;
+      if (other < 0) continue;
+      const oc = this.settlements[this.polities[other]?.capital ?? -1];
+      if (!oc || !oc.alive) continue;
+      for (let t = 0; t < TECH_COUNT; t++) if (oc.tech[t]) nt[t] = 1;
+    }
+    const cap = this.settlements[pol.capital];
+    if (cap && cap.alive && cap !== s) for (let t = 0; t < TECH_COUNT; t++) if (cap.tech[t]) nt[t] = 2;
   }
 
   /** Metals a settlement can obtain: its own ore, or ore traded from a neighbour that has it. */
@@ -838,14 +904,14 @@ export class Simulation {
 
   /** Crowded, sedentary communities living with their animals breed new diseases. */
   private maybeEpidemic(s: Settlement): void {
-    if (s.epidemic || s.nomadic || this.day < s.immuneUntil) return;
+    if (s.epidemic || s.nomadic || this.day < s.immuneUntil || !this.config.rules.epidemics) return;
     const pop = s.population();
     if (pop < 200) return;
-    const risk = 0.003 + 0.03 * s.crowding + (s.tech[Tech.HERDING] ? 0.005 : 0);
+    const risk = (0.003 + 0.03 * s.crowding + (s.tech[Tech.HERDING] ? 0.005 : 0)) * (1 - 0.7 * s.econ.medicine);
     if (!this.rng.chance(risk)) return;
     // Most outbreaks are mild; a few are plagues that empty towns.
     const r = this.rng.float();
-    this.startEpidemic(s, 0.12 + r * r * r * 2.4, false);
+    this.startEpidemic(s, (0.12 + r * r * r * 2.4) * (1 - 0.8 * s.econ.medicine), false);
   }
 
   startEpidemic(s: Settlement, lethality: number, divine: boolean): void {

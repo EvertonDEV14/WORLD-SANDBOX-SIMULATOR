@@ -81,6 +81,16 @@ function eraScale(era: number): number {
   return ERA_PRODUCTIVITY[era] / ERA_PRODUCTIVITY[11];
 }
 
+/**
+ * Output per worker-year (Int$) of a country: the frontier of its era, reached only by countries
+ * with educated workers and good infrastructure — the main reason some nations are rich.
+ */
+export function countryProductivity(p: Polity, era: number): number {
+  const e = p.eco;
+  const capital = 0.55 * e.humanCapital + 0.45 * e.infrastructure;
+  return ERA_PRODUCTIVITY[era] * (0.1 + 0.9 * Math.pow(clamp01(capital), 1.6)) * (e.crisis > 0 ? 0.93 : 1);
+}
+
 /** Value of minerals a settlement extracts per year; marks mines and announces discoveries. */
 function settlementMining(sim: Simulation, p: Polity, s: Settlement, era: number): number {
   const c = s.catchment;
@@ -137,7 +147,7 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const era = eraOf(cap.tech);
   const e = p.eco;
   const pol = p.policy;
-  const P = ERA_PRODUCTIVITY[era] * (0.6 + 0.5 * e.humanCapital + 0.4 * e.infrastructure) * (e.crisis > 0 ? 0.93 : 1);
+  const P = countryProductivity(p, era);
 
   // ── gather the cities ──
   const cities: Settlement[] = [];
@@ -195,37 +205,44 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   p.army.soldiers += (soldiersWanted - p.army.soldiers) * (atWar ? 0.25 : 0.08);
   p.army.soldiers = Math.max(0, Math.min(p.army.soldiers, pop * 0.12));
 
-  // ── companies, services and jobs ──
+  // ── companies, public sector, local services and jobs ──
+  // Formal jobs come from companies, the state and the mines; most of the remaining workforce
+  // makes a living in local services and small businesses — fewer where the economy is weak.
   const comp = corp ? corp.production : 0;
   const compJobs = corp ? corp.jobs : 0;
-  const base = agri + mining + comp + govVA;
-  const services = base * (0.22 + 0.4 * urbanShare) * (era >= 7 ? 1 : 0.6);
-  const servicesJobs = services / Math.max(1, P * 0.75);
   const miningJobs = mining / Math.max(1, P * 1.6);
-  const jobs = compJobs + govJobs + servicesJobs + miningJobs;
+  const atWarNow = sim.warStatus(p.id) !== 0;
+  // Before mass industry nearly everyone works for themselves (crafts, trade, odd jobs).
+  const selfEmployed = era < 10 ? 0.14 : 0;
+  const absorb = clamp((0.62 + 0.36 * e.dev + 0.08 * urbanShare + selfEmployed - (e.crisis > 0 ? 0.14 : 0) - (atWarNow ? 0.05 : 0)) * (era >= 7 ? 1 : 0.75), 0.3, 0.985);
+  const svcProductivity = P * (0.35 + 0.45 * e.dev);
+  const formalJobs = compJobs + govJobs + miningJobs;
   let scale = 1;
-  let unemployment: number;
+  let servicesJobs = 0;
   let informal = 0;
-  const dev = e.dev;
-  if (jobs >= labor) {
-    scale = labor / Math.max(1, jobs);
-    unemployment = 0.02;
-  } else {
-    const open = labor - jobs;
-    const informality = clamp(0.8 - dev, 0.05, 0.8);
+  let unemployed = 0;
+  if (formalJobs >= labor) scale = labor / Math.max(1, formalJobs);
+  else {
+    const rest = labor - formalJobs;
+    servicesJobs = rest * absorb;
+    const open = rest - servicesJobs;
+    const informality = clamp(0.8 - e.dev, 0.05, 0.8);
     informal = open * informality;
-    unemployment = Math.max(0.015, (open - informal) / Math.max(1, labor));
+    unemployed = open - informal;
   }
-  const informalOut = informal * P * 0.3;
-  let gdp = agri + (mining + comp + govVA + services) * scale + informalOut;
+  const frictional = 0.025 + 0.03 * (1 - e.dev);
+  const unemployment = clamp(unemployed / Math.max(1, labor) + frictional, 0.015, 0.9);
+  const services = servicesJobs * svcProductivity;
+  const informalOut = informal * P * 0.25;
+  let gdp = agri + (mining + comp + govVA) * scale + services + informalOut;
   gdp *= 1 - 0.4 * damage;
   e.agri = agri;
   e.mining = mining * scale;
   e.industry = comp * scale;
   e.government = govVA * scale;
-  e.services = services * scale + informalOut;
+  e.services = services + informalOut;
   e.labor = labor;
-  e.employed = Math.min(labor, jobs) + informal;
+  e.employed = Math.min(labor, formalJobs) + servicesJobs + informal;
   e.unemployment += (unemployment - e.unemployment) * 0.5;
   if (e.gdp > 0) {
     const monthly = gdp / e.gdp;
@@ -234,6 +251,7 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   }
   e.gdp = e.gdp > 0 ? e.gdp + (gdp - e.gdp) * 0.5 : gdp;
   e.gdpPc = e.gdp / pop;
+  const dev = e.dev;
 
   // ── trade ──
   e.exports = (corp ? corp.exports : 0) + e.mining * 0.35 + Math.max(0, e.foodBalance) * FOOD_PRICE;
@@ -260,11 +278,12 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   economicCycle(sim, p, debtRatio);
 
   // ── long-run capital: schools, hospitals, infrastructure ──
-  const perCapita = productive / pop;
-  const norm = ERA_PRODUCTIVITY[era];
-  const eduTarget = clamp01(((perCapita * pol.spend[Spend.EDUCATION]) / (norm * 0.035)) * schoolingCeiling(cap));
-  const healthTarget = clamp01((perCapita * pol.spend[Spend.HEALTH]) / (norm * 0.04));
-  const infraTarget = clamp01((perCapita * pol.spend[Spend.INFRA]) / (norm * 0.05));
+  // What the state spends on schools, hospitals and roads, as a share of national income:
+  // about 4% of GDP pays for universal schooling, 6% for a full health system.
+  const gdpNow = Math.max(1, e.gdp);
+  const eduTarget = clamp01(((productive * pol.spend[Spend.EDUCATION]) / gdpNow / 0.04) * schoolingCeiling(cap));
+  const healthTarget = clamp01(((productive * pol.spend[Spend.HEALTH]) / gdpNow / 0.06) * (era >= 9 ? 1 : 0.5));
+  const infraTarget = clamp01((productive * pol.spend[Spend.INFRA]) / gdpNow / 0.035);
   e.humanCapital += (eduTarget - e.humanCapital) * 0.004;
   e.healthcare += (healthTarget - e.healthcare) * 0.01;
   e.infrastructure += (infraTarget * (1 - damage) - e.infrastructure) * 0.006;
@@ -274,7 +293,7 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   // ── development and life expectancy ──
   const incomeIdx = clamp01((Math.log(Math.max(100, e.gdpPc)) - Math.log(300)) / (Math.log(80000) - Math.log(300)));
   const med = medicineIndex(cap, e.healthcare);
-  e.lifeExp = 25 + 55 * med * (1 - 0.3 * hungry / pop);
+  e.lifeExp = (27 + 57 * med) * (1 - 0.3 * hungry / pop);
   const lifeIdx = clamp01((e.lifeExp - 20) / 65);
   e.dev = Math.cbrt(Math.max(0.001, incomeIdx) * Math.max(0.001, lifeIdx) * Math.max(0.001, e.literacy));
 
@@ -289,43 +308,48 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   }
   const security = pol.spend[Spend.SECURITY];
   const welfarePc = (productive * pol.spend[Spend.WELFARE]) / pop;
+  void weightSvc;
   for (const s of cities) {
     const n = s.population();
     const ce = s.econ;
     const cj = corp ? (corp.cityJobs.get(s.id) ?? 0) : 0;
     const gj = (govJobs * n * (s.id === p.capital ? capitalBonus : 1)) / Math.max(1, weightGov);
-    const sj = (servicesJobs * n * (n >= 5000 ? 1.5 : n >= 1000 ? 1 : 0.5)) / Math.max(1, weightSvc);
     const mj = ce.mining / Math.max(1, P * 1.6);
-    const jobsHere = (cj + gj + sj + mj) * scale;
+    const formalHere = (cj + gj + mj) * scale;
+    // Big cities offer more chances than small towns.
+    const localAbsorb = clamp(absorb + (n >= 100000 ? 0.03 : n < 5000 ? -0.05 : 0), 0.2, 0.99);
+    const sj = Math.max(0, ce.workers - formalHere) * localAbsorb;
+    const jobsHere = formalHere + sj;
     ce.jobs = jobsHere;
     ce.companyJobs = cj * scale;
     ce.govJobs = gj * scale;
     ce.labor = ce.workers;
-    let u = 0.015;
+    let u = frictional;
     let inf = 0;
     if (ce.workers > jobsHere) {
       const open = ce.workers - jobsHere;
       const informality = clamp(0.8 - dev, 0.05, 0.8);
       inf = open * informality;
-      u = Math.max(0.015, (open - inf) / Math.max(1, ce.workers));
+      u = Math.max(frictional, (open - inf) / Math.max(1, ce.workers) + frictional);
     }
     ce.unemployment += (u - ce.unemployment) * 0.5;
     ce.informal = ce.workers > 0 ? inf / ce.workers : 0;
     const farmIncome = ce.foodOut * 12 * FOOD_PRICE * eraScaleFood(era);
-    const wages = Math.min(jobsHere, ce.workers) * P * 0.62 + inf * P * 0.3;
+    const wages = formalHere * P * 0.62 + sj * svcProductivity * 0.7 + inf * P * 0.2;
     ce.income = (farmIncome + wages + welfarePc * n * 0.6) / Math.max(1, n);
-    ce.gdp = farmIncome + jobsHere * P + inf * P * 0.3;
+    ce.gdp = farmIncome + formalHere * P + sj * svcProductivity + inf * P * 0.25;
     const wealthRaw = clamp01((Math.log(Math.max(100, ce.income)) - Math.log(300)) / (Math.log(60000) - Math.log(300)));
     ce.wealth += (wealthRaw - ce.wealth) * 0.2;
     ce.slum = clamp01((0.45 - ce.wealth) * 1.6 * clamp01((n - 20000) / 200000) + ce.unemployment * 0.5) * (era >= 9 ? 1 : 0.3);
     ce.crime = clamp01(0.08 + ce.unemployment * 1.2 + (1 - ce.wealth) * 0.15 + ce.slum * 0.3 - security * 0.6 - e.infrastructure * 0.1);
     ce.safety = 1 - ce.crime;
     ce.health = clamp01(e.healthcare * 0.7 + med * 0.3 - s.crowding * 0.2);
+    ce.medicine = med * (1 - 0.5 * s.damage);
     ce.education = clamp01(e.literacy * 0.6 + e.humanCapital * 0.4);
     ce.quality = clamp01((e.infrastructure * 0.4 + ce.health * 0.3 + ce.education * 0.3) * (1 - s.damage * 0.6));
     ce.happiness = clamp01(0.3 + 0.25 * ce.wealth + 0.15 * ce.safety + 0.15 * ce.quality - 0.6 * Math.max(0, 0.9 - s.ration) - ce.unemployment * 0.8 - s.damage * 0.3 + (s.epidemic ? -0.1 : 0));
     ce.attract = (0.2 + ce.income / Math.max(100, e.gdpPc)) * Math.pow(1 - ce.unemployment, 2) * (0.5 + ce.quality) * (0.6 + 0.4 * ce.safety) * (1 - s.damage * 0.7);
-    buildJobMix(sim, p, s, era, cj * scale, corp, gj * scale, sj * scale, mj * scale, inf, ce.workers);
+    buildJobMix(sim, p, s, era, cj * scale, corp, gj * scale, sj, mj * scale, inf, ce.workers);
   }
   migrate(sim, p, cities, era);
   e.foodBalance = 0;
@@ -356,11 +380,11 @@ export function medicineIndex(cap: Settlement, healthcare: number): number {
   if (k[Tech.WRITING]) m += 0.03;
   if (k[Tech.UNIVERSITY]) m += 0.04;
   if (k[Tech.SCIENCE]) m += 0.05;
-  if (k[Tech.VACCINES]) m += 0.25;
-  if (k[Tech.ANTIBIOTICS]) m += 0.25;
+  if (k[Tech.VACCINES]) m += 0.3;
+  if (k[Tech.ANTIBIOTICS]) m += 0.3;
   if (k[Tech.GREEN_REVOLUTION]) m += 0.05;
   if (k[Tech.COMPUTERS]) m += 0.05;
-  return clamp01(m * (0.55 + 0.45 * healthcare) + 0.1 * healthcare);
+  return clamp01(m * (0.6 + 0.4 * healthcare) + 0.12 * healthcare);
 }
 
 /** What the non-farm workers of a city do (the plan individuals follow when choosing a job). */
@@ -615,7 +639,7 @@ function nationalFoodMarket(sim: Simulation, p: Polity, cap: Settlement): number
   const efficiency = 0.72 + (k[Tech.WHEEL] ? 0.05 : 0) + (k[Tech.RAILWAY] ? 0.08 : 0) + (k[Tech.COMBUSTION] ? 0.06 : 0) + (k[Tech.NAVIGATION] ? 0.03 : 0);
   const moved = Math.min(surplus, deficit / efficiency);
   // Scarcity signal: farmers plant more when the cities go hungry.
-  const index = clamp((deficit + 1) / (surplus + 1), 0.5, 3);
+  const index = clamp((deficit + 1) / (surplus + 1), 0.5, 8);
   p.eco.foodIndex += (index - p.eco.foodIndex) * 0.25;
   if (moved > 0) {
     for (const sl of sellers) {

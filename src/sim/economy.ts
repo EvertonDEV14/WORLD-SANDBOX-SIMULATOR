@@ -2,12 +2,14 @@ import { clamp, clamp01, mod } from '../core/math';
 import { ANIMALS, ANIMAL_COUNT, Deposit, FOOD_GROUP_COUNT, FOOD_SPOILAGE, FoodGroup, animalSuitability } from '../world/resources';
 import { monthOf, yearFrac } from './Clock';
 import type { Simulation } from './Simulation';
-import type { Settlement } from './Settlement';
+import type { Catchment, Settlement } from './Settlement';
 import { emptyTally } from './Settlement';
 import { commonRisk } from './life';
-import { Tech, toolTier } from './tech';
+import { Tech, eraOf, farmLaborPerTile, farmYieldFactor, toolTier } from './tech';
 import { computeCatchment } from './territory';
-import { BUILDINGS, Building, COHORTS, Good, Job, JOB_COUNT } from './types';
+import { BUILDINGS, Building, COHORTS, Good, Job, JOB_COUNT, isFoodJob } from './types';
+import { urbanHousing, urbanMode } from './urban';
+import { TileFlag } from '../world/World';
 
 /**
  * The monthly economic turn of a settlement: who works at what, what the land gives back,
@@ -19,8 +21,6 @@ import { BUILDINGS, Building, COHORTS, Good, Job, JOB_COUNT } from './types';
 const FORAGE_RATE = 2.4;
 const HUNT_RATE = 2.6;
 const FISH_RATE = 3.0;
-/** Workers needed to cultivate one tile by hand; a plough team halves it. */
-const FARM_WORKERS_PER_TILE = 40;
 /** Share of an arable tile actually under crops (the rest is fallow, paths, hedges). */
 const CULTIVABLE = 0.7;
 /** Wood units held by one fully forested tile, per byte of cover. */
@@ -33,6 +33,47 @@ const EATEN = new Float32Array(FOOD_GROUP_COUNT);
 const HERD_W = new Float32Array(ANIMAL_COUNT);
 const ASSIGN = new Float32Array(JOB_COUNT);
 const HERD_GROWTH = [0.25, 0.45, 0.45, 0.9, 1.5, 0.2];
+
+/** Yearly harvest (rations) of `area` cultivated tile-equivalents, best land first. */
+function cultivatedYield(c: Catchment, area: number): number {
+  let left = area / CULTIVABLE;
+  let annual = 0;
+  for (let j = 0; j < c.arable.length && left > 0; j++) {
+    const take = Math.min(c.arableWeight[j], left);
+    annual += c.arableYield[j] * CULTIVABLE * take;
+    left -= take;
+  }
+  return annual;
+}
+
+/** Harvest multiplier from agricultural knowledge, draught animals and iron tools. */
+function farmTechYield(s: Settlement, draft: boolean): number {
+  let f = 0.88 * farmYieldFactor(s.tech); // 0.88: seed corn and pests
+  if (s.tech[Tech.PLOUGH] && draft) f *= 1.1;
+  if (s.tech[Tech.IRON] && s.metalAccess[2]) f *= 1.12;
+  return f;
+}
+
+/**
+ * People the land of a settlement can feed with its present knowledge (rations per month):
+ * fields at full cultivation, fisheries and pastures. Used to size worlds that start late.
+ */
+export function foodCapacity(s: Settlement): number {
+  const c = s.catchment;
+  if (!c) return 0;
+  let farm = 0;
+  if (s.tech[Tech.AGRICULTURE]) {
+    for (let j = 0; j < c.arable.length; j++) farm += c.arableYield[j] * c.arableWeight[j];
+    farm *= CULTIVABLE * farmTechYield(s, s.tech[Tech.PLOUGH] === 1);
+  }
+  const fish = c.fishMSY * (s.tech[Tech.SAILING] ? 1.7 : s.tech[Tech.FISHING] ? 1 : 0.25);
+  const herd = s.tech[Tech.HERDING] ? c.pasture * 1.2 : 0;
+  return (farm + fish + herd) / 12;
+}
+
+function hasDraft(s: Settlement): boolean {
+  return s.tech[Tech.PLOUGH] === 1 && (s.livestock[0] + s.livestock[5] >= 2 || s.tech[Tech.MECHANIZATION] === 1);
+}
 
 function saturating(potential: number, labor: number, rate: number): number {
   if (potential <= 1e-6 || labor <= 0) return 0;
@@ -67,9 +108,13 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   }
 
   // ── people and labour ──
-  const aggWorkers = g.adults * 0.92 + g.elders * 0.35 + g.teens * 0.3;
+  // Schooling keeps teenagers (and some young adults) out of work; pensions retire the old.
+  const school = s.econ.education;
+  const pensions = school > 0.3 && s.tech[Tech.STEAM] ? 0.75 : 0;
+  const aggWorkers = g.adults * 0.92 * (1 - 0.08 * school) + g.elders * 0.35 * (1 - pensions) + g.teens * 0.3 * (1 - school);
   let need = t.need + g.children * 0.6 + g.adults + g.elders * 0.85;
   if (s.tech[Tech.FIRE]) need *= 0.9; // cooked food yields more
+  s.econ.need = need;
   let indWorkers = 0;
   for (let j = 1; j < JOB_COUNT; j++) indWorkers += t.heads[j];
   const workers = indWorkers + aggWorkers;
@@ -157,19 +202,11 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
     // ── farming ──
     let area = 0;
     if (s.tech[Tech.AGRICULTURE] && c.arable.length > 0 && labor[Job.FARMER] > 0) {
-      const draft = s.tech[Tech.PLOUGH] === 1 && s.livestock[0] + s.livestock[5] >= 2;
-      const perTile = draft ? FARM_WORKERS_PER_TILE / 2 : FARM_WORKERS_PER_TILE;
-      area = Math.min((labor[Job.FARMER] * toolF) / perTile, c.arable.length * CULTIVABLE);
-      const full = area / CULTIVABLE;
-      let annual = 0;
-      const nFull = Math.floor(full);
-      for (let j = 0; j < nFull && j < c.arable.length; j++) annual += c.arableYield[j] * CULTIVABLE;
-      if (nFull < c.arable.length) annual += c.arableYield[nFull] * CULTIVABLE * (full - nFull);
-      let techYield = 0.88; // seed corn and pests
-      if (s.tech[Tech.CALENDAR]) techYield *= 1.1;
-      if (s.tech[Tech.PLOUGH] && draft) techYield *= 1.1;
-      if (s.tech[Tech.IRON] && s.metalAccess[2]) techYield *= 1.12;
-      const harvest = annual * techYield * share;
+      const draft = hasDraft(s);
+      const perTile = farmLaborPerTile(s.tech, draft);
+      area = Math.min((labor[Job.FARMER] * toolF) / perTile, c.arableTiles * CULTIVABLE);
+      const annual = cultivatedYield(c, area);
+      const harvest = annual * farmTechYield(s, draft) * share;
       for (let fg = 0; fg < FOOD_GROUP_COUNT; fg++) food[fg] += harvest * c.cropMix[fg];
       prod[Job.FARMER] = harvest;
     }
@@ -217,7 +254,9 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
 
     // ── wood ──
     if (labor[Job.WOODCUTTER] > 0 && c.woodTiles.length > 0) {
-      const out = labor[Job.WOODCUTTER] * 5 * toolF * (s.tech[Tech.WHEEL] ? 1.3 : 1);
+      // Logging never exceeds what the forests regrow (about a tenth of their wood a year).
+      const sustainable = (c.wood * WOOD_PER_BYTE * 255 * 0.1) / 12;
+      const out = Math.min(labor[Job.WOODCUTTER] * 5 * toolF * (s.tech[Tech.WHEEL] ? 1.3 : 1), sustainable + 1);
       s.goods[Good.WOOD] += out;
       s.woodDebt += out;
       prod[Job.WOODCUTTER] = out;
@@ -344,9 +383,11 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   s.foodMonths = need > 0 ? s.totalFood() / need : 0;
 
   // ── shelter, cold and crowding ──
-  s.housed = Math.min(1, s.housingCapacity() / Math.max(1, pop));
+  s.housed = urbanMode(s) ? Math.max(urbanHousing(s), Math.min(1, s.housingCapacity() / Math.max(1, pop))) : Math.min(1, s.housingCapacity() / Math.max(1, pop));
   let protection = 0;
   if (s.tech[Tech.FIRE]) protection += 8;
+  if (s.tech[Tech.INDUSTRY]) protection += 6; // coal stoves and central heating
+  if (s.tech[Tech.ELECTRICITY]) protection += 8;
   if (s.tech[Tech.CLOTHING]) protection += s.tech[Tech.WEAVING] ? 13 : 10;
   protection += s.housed * (s.tech[Tech.SHELTER] ? 10 : 4);
   const comfort = 14 - protection;
@@ -354,10 +395,26 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   let crowd = s.nomadic ? 0 : clamp01(Math.log10(Math.max(1, pop / 400)) / 2.4);
   if (!s.nomadic && s.tech[Tech.HERDING]) crowd = Math.min(1, crowd + 0.05);
   crowd *= 1 - 0.25 * Math.min(1, (s.buildings[Building.WELL] * 400) / Math.max(1, pop));
+  // Aqueducts, sewers and clean water tame the diseases of crowded cities.
+  if (s.tech[Tech.SCIENCE]) crowd *= 0.75;
+  if (s.tech[Tech.VACCINES]) crowd *= 0.6;
+  if (s.tech[Tech.ANTIBIOTICS]) crowd *= 0.6;
   s.crowding = crowd;
   s.last = t;
   s.last.people = pop;
   s.riskCommon = commonRisk(s);
+
+  // ── what this place contributes to the national economy ──
+  let foodOut = 0;
+  let farmers = 0;
+  for (let j = 1; j < JOB_COUNT; j++) {
+    if (!isFoodJob(j)) continue;
+    foodOut += prod[j];
+    farmers += t.heads[j] + aggWorkers * s.plan[j];
+  }
+  s.econ.foodOut = foodOut;
+  s.econ.farmers = farmers;
+  s.econ.workers = Math.max(0, workers - farmers);
 
   // ── plan next month's work ──
   planLabor(sim, s, pop, need, workers, indWorkers, toolF);
@@ -374,11 +431,17 @@ function fellTrees(sim: Simulation, s: Settlement): void {
   let bytes = Math.floor(s.woodDebt / WOOD_PER_BYTE);
   if (bytes <= 0) return;
   s.woodDebt -= bytes * WOOD_PER_BYTE;
-  for (let k = 0; k < c.woodTiles.length && bytes > 0; k++) {
-    const i = c.woodTiles[k];
+  // Wood cut long ago is not owed forever.
+  s.woodDebt = Math.min(s.woodDebt, 200);
+  const n = c.woodTiles.length;
+  // Loggers move on through the woods (rotation) instead of clear-cutting the nearest stand.
+  const k0 = s.nomadic ? 0 : (Math.floor(sim.day / 90) * 7) % Math.max(1, Math.min(n, 40));
+  for (let kk = 0; kk < n && bytes > 0; kk++) {
+    const i = c.woodTiles[(k0 + kk) % n];
+    if ((world.tileFlags[i] & TileFlag.PROTECTED) !== 0) continue;
     const have = world.cover[i * 4];
-    // Leave a remnant so the stand can regrow.
-    const take = Math.min(bytes, Math.max(0, have - 30));
+    // Leave a remnant so the stand can regrow; take at most a third at a time.
+    const take = Math.min(bytes, Math.max(0, have - 60), Math.ceil(have / 3));
     if (take <= 0) continue;
     sim.noteDisturbed(i);
     world.cover[i * 4] = have - take;
@@ -403,8 +466,11 @@ function chooseProject(s: Settlement, pop: number): number {
   const b = s.buildings;
   const cap = s.housingCapacity();
   const dwelling = bestDwelling(s);
-  if (cap < pop * 1.03) return dwelling;
-  if (s.nomadic) return -1;
+  // Towns are housed by their neighbourhoods (see urban.ts); villages build house by house.
+  const town = urbanMode(s);
+  if (!town && cap < pop * 1.03) return dwelling;
+  // The workshops, granaries and wells of a town are part of its neighbourhoods.
+  if (s.nomadic || town) return -1;
   const c = s.catchment;
   if ((s.tech[Tech.AGRICULTURE] || s.tech[Tech.POTTERY]) && b[Building.GRANARY] < Math.ceil(pop / 260)) return Building.GRANARY;
   if (s.tech[Tech.STONE_TOOLS] && b[Building.WORKSHOP] < Math.ceil(pop / 320)) return Building.WORKSHOP;
@@ -418,8 +484,10 @@ function chooseProject(s: Settlement, pop: number): number {
   if (s.tech[Tech.COPPER] && (s.metalAccess[0] || s.metalAccess[2]) && b[Building.SMITHY] < 1 + Math.floor(pop / 1800)) return Building.SMITHY;
   if (pop >= 320 && s.tech[Tech.POLISHED_STONE] && b[Building.PALISADE] < 1) return Building.PALISADE;
   // Replace old dwellings with better ones once everyone is housed.
-  for (let old = Building.SHELTER; old < dwelling; old++) {
-    if (b[old] > 0) return dwelling;
+  if (!town) {
+    for (let old = Building.SHELTER; old < dwelling; old++) {
+      if (b[old] > 0) return dwelling;
+    }
   }
   return -1;
 }
@@ -490,24 +558,29 @@ function planLabor(sim: Simulation, s: Settlement, pop: number, need: number, wo
     potGame += c.cellGame[k] * 2 * wild.game[cell];
   }
   const sources: { job: number; pot: number; rate: number }[] = [];
-  sources.push({ job: Job.FORAGER, pot: potPlants / 12, rate: FORAGE_RATE * toolF });
   const huntF = (s.tech[Tech.BOW] ? 1.5 : s.tech[Tech.STONE_TOOLS] ? 1 : 0.6) * toolF;
-  sources.push({ job: Job.HUNTER, pot: potGame / 12, rate: HUNT_RATE * huntF });
+  // Industrial societies no longer live from gathering and hunting.
+  const wildFood = !s.tech[Tech.INDUSTRY];
+  if (wildFood) {
+    sources.push({ job: Job.FORAGER, pot: potPlants / 12, rate: FORAGE_RATE * toolF });
+    sources.push({ job: Job.HUNTER, pot: potGame / 12, rate: HUNT_RATE * huntF });
+  }
   if (c.fishMSY > 0) {
     const access = s.tech[Tech.SAILING] ? 1.7 : s.tech[Tech.RAFTS] ? 1.4 : s.tech[Tech.FISHING] ? 1 : 0.25;
     sources.push({ job: Job.FISHER, pot: (2 * s.fishStock * c.fishMSY * access) / 12, rate: FISH_RATE * toolF });
   }
   if (s.tech[Tech.AGRICULTURE] && c.arable.length > 0) {
-    const draft = s.tech[Tech.PLOUGH] === 1 && s.livestock[0] + s.livestock[5] >= 2;
-    const perTile = (draft ? FARM_WORKERS_PER_TILE / 2 : FARM_WORKERS_PER_TILE) / toolF;
+    const draft = hasDraft(s);
+    const perTile = farmLaborPerTile(s.tech, draft) / toolF;
+    const ty = farmTechYield(s, draft);
     const n = Math.min(c.arable.length, 24);
     let avg = 0;
     for (let j = 0; j < n; j++) avg += c.arableYield[j];
-    avg = (avg / Math.max(1, n)) * CULTIVABLE * 0.88;
+    avg = (avg / Math.max(1, n)) * CULTIVABLE * ty;
     let total = 0;
-    for (let j = 0; j < c.arable.length; j++) total += c.arableYield[j];
+    for (let j = 0; j < c.arable.length; j++) total += c.arableYield[j] * c.arableWeight[j];
     // A farmer's yearly crop spread over twelve months; farming is linear in labour until land runs out.
-    sources.push({ job: Job.FARMER, pot: (total * CULTIVABLE * 0.88) / 12 / 0.8, rate: (avg / perTile / 12) * 1.25 });
+    sources.push({ job: Job.FARMER, pot: (total * CULTIVABLE * ty) / 12 / 0.8, rate: (avg / perTile / 12) * 1.25 });
   }
   let herdPot = 0;
   let herdLabor = 0;
@@ -525,7 +598,10 @@ function planLabor(sim: Simulation, s: Settlement, pop: number, need: number, wo
 
   // How much food to aim for: rebuild reserves when they are low.
   const reserveGoal = clamp(3 + (12 - c.growSum) * 0.9, 3, 11);
-  const target = need * (s.foodMonths < reserveGoal ? 1.4 : 1.12);
+  // Farmers in a market economy also grow for the country's hungry cities.
+  const pol = sim.polities[s.polity];
+  const market = pol && pol.alive && pol.stage >= 2 && !s.nomadic ? clamp(pol.eco.foodIndex, 0.9, 8) : 1;
+  const target = need * (s.foodMonths < reserveGoal ? 1.4 : 1.12) * market;
   const maxFood = workers * 0.94;
 
   sources.sort((a, b) => b.rate - a.rate);
@@ -563,7 +639,8 @@ function planLabor(sim: Simulation, s: Settlement, pop: number, need: number, wo
   const project = s.buildTarget >= 0 ? BUILDINGS[s.buildTarget] : null;
   if (project) {
     give(Job.BUILDER, workers * clamp(0.03 + housingDeficit * 0.25, 0.03, 0.22));
-    if (c.woodTiles.length > 0 && s.goods[Good.WOOD] < project.wood * 3 + 4) give(Job.WOODCUTTER, workers * 0.05 + 0.5);
+    const woodShort = project.wood * 3 + 4 - s.goods[Good.WOOD];
+    if (c.woodTiles.length > 0 && woodShort > 0) give(Job.WOODCUTTER, Math.min(workers * 0.05 + 0.5, woodShort / (5 * toolF) + 0.5));
     if (s.goods[Good.STONE] < project.stone * 3 || s.goods[Good.CLAY] < project.clay * 3) give(Job.MINER, workers * 0.04 + 0.5);
   }
   if (s.tech[Tech.STONE_TOOLS]) {
@@ -574,8 +651,22 @@ function planLabor(sim: Simulation, s: Settlement, pop: number, need: number, wo
     give(Job.MINER, workers * 0.03 + 0.5);
   }
   if (s.tech[Tech.COPPER] && s.buildings[Building.SMITHY] > 0 && s.goods[Good.COPPER] + s.goods[Good.IRON] > 1) give(Job.SMITH, workers * 0.02 + 0.5);
-  if (pop >= 25) give(Job.HEALER, Math.max(1, pop / 90));
-  if (s.tech[Tech.WRITING]) give(Job.SCHOLAR, workers * 0.015 + 0.5);
+  // In a market economy the rest of the workforce does what the national economy offers:
+  // shops, offices, factories, schools, hospitals, the army — or nothing (unemployment).
+  const mix = s.econ.jobMix;
+  let mixSum = 0;
+  for (let j = 1; j < JOB_COUNT; j++) mixSum += mix[j];
+  const marketEconomy = mixSum > 0.5 && !s.nomadic;
+  if (!marketEconomy) {
+    if (pop >= 25) give(Job.HEALER, Math.max(1, pop / 90));
+    if (s.tech[Tech.WRITING]) give(Job.SCHOLAR, workers * 0.015 + 0.5);
+  } else if (free > 0) {
+    if (s.tech[Tech.SCIENCE]) give(Job.SCIENTIST, workers * (eraOf(s.tech) >= 10 ? 0.006 : 0.003));
+    else if (s.tech[Tech.WRITING]) give(Job.SCHOLAR, workers * 0.006 + 0.5);
+    const rest = free;
+    for (let j = 1; j < JOB_COUNT; j++) if (mix[j] > 0 && !isFoodJob(j)) assign[j] += rest * mix[j];
+    free = 0;
+  }
   // Spare hands go back to getting food (never wasted when people are hungry).
   if (free > 0) {
     let unsat = 0;

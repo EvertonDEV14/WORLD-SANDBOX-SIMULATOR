@@ -398,13 +398,15 @@ export interface CityEconomy {
   mining: number;
   /** Crime rate 0..1. */
   crime: number;
+  /** 0..1: how much medicine has tamed death here (vaccines, antibiotics, hospitals). */
+  medicine: number;
 }
 
 export function emptyCityEconomy(): CityEconomy {
   return {
     labor: 0, jobs: 0, unemployment: 0, income: 300, gdp: 0, wealth: 0.2, quality: 0.1, safety: 0.6, health: 0.2, education: 0,
     happiness: 0.5, attract: 1, growth: 0, jobMix: new Float32Array(JOB_COUNT), companyJobs: 0, govJobs: 0, slum: 0, informal: 0,
-    need: 0, foodOut: 0, farmers: 0, workers: 0, mining: 0, crime: 0.1,
+    need: 0, foodOut: 0, farmers: 0, workers: 0, mining: 0, crime: 0.1, medicine: 0,
   };
 }
 
@@ -430,6 +432,7 @@ export function migrateSettlement(s: Settlement): void {
   s.resAccess = grow(s.resAccess, DEPOSIT_COUNT, Uint8Array);
   s.landmarks = grow(s.landmarks, LANDMARK_COUNT, Uint16Array);
   if (!s.econ) s.econ = emptyCityEconomy();
+  s.econ = { ...emptyCityEconomy(), ...s.econ };
   s.econ.jobMix = grow(s.econ.jobMix, JOB_COUNT, Float32Array);
   if (s.province === undefined) s.province = 0;
   if (s.occupiedBy === undefined) s.occupiedBy = -1;

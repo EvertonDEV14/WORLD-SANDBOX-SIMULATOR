@@ -6,6 +6,7 @@ import { CLIMATE_W, DX8, DY8 } from '../world/World';
 import { yearFrac } from './Clock';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
+import { animalsDisaster } from './animals';
 import { releaseTerritory } from './territory';
 import { BUILDING_COUNT, Building, COHORTS, Death, Mem } from './types';
 
@@ -18,7 +19,9 @@ import { BUILDING_COUNT, Building, COHORTS, Death, Mem } from './types';
 /** Kills a share of a settlement's people (individuals by chance, the crowd in proportion). */
 export function strike(sim: Simulation, s: Settlement, share: number, cause: number): number {
   if (share <= 0) return 0;
-  share = Math.min(1, share);
+  // Warnings, solid buildings and emergency services save lives in modern cities.
+  share = Math.min(1, share * (1 - 0.7 * s.econ.medicine));
+  s.damage = Math.min(1, s.damage + share * 3);
   const p = sim.people;
   let dead = 0;
   for (const i of s.members.slice()) {
@@ -75,6 +78,7 @@ export function earthquake(sim: Simulation, x: number, y: number, magnitude: num
   y = clamp(Math.round(y), 0, world.h - 1);
   const radius = 6 * Math.pow(Math.max(0.2, magnitude - 4.5), 1.3);
   sim.addEffect('quake', x, y, radius);
+  animalsDisaster(sim, x, y, radius * 0.5, 0.1, 'terremoto');
   let dead = 0;
   let wrecked = 0;
   const hit: string[] = [];
@@ -144,6 +148,7 @@ export function eruption(sim: Simulation, x: number, y: number, power: number, d
   const lavaR = 2 + 2.5 * power;
   const ashR = 14 + 22 * power;
   sim.addEffect('eruption', x, y, ashR);
+  animalsDisaster(sim, x, y, ashR * 0.6, 0.5, 'erupção vulcânica');
 
   // Lava and ash on the land.
   const r = Math.ceil(ashR);
@@ -213,6 +218,7 @@ export function meteor(sim: Simulation, x: number, y: number, size: number): voi
   const craterR = 2 + size * 2.2;
   const blastR = 7 + size * 9;
   sim.addEffect('meteor', x, y, blastR);
+  animalsDisaster(sim, x, y, blastR, 0.8, 'impacto de meteoro');
   const i0 = y * world.w + x;
   const sea = world.elevation[i0] < 0;
   const r = Math.ceil(blastR);
@@ -375,6 +381,7 @@ export function stepFires(sim: Simulation): void {
 
 export function flood(sim: Simulation, x: number, y: number, radius: number, divine: boolean): void {
   sim.addEffect('flood', x, y, radius);
+  animalsDisaster(sim, x, y, radius, 0.3, 'enchente');
   let dead = 0;
   const hit: string[] = [];
   for (const { s, d } of settlementsNear(sim, x, y, radius)) {
@@ -396,6 +403,7 @@ export function flood(sim: Simulation, x: number, y: number, radius: number, div
 export function storm(sim: Simulation, x: number, y: number, radius: number, divine: boolean): void {
   const world = sim.world;
   sim.addEffect('storm', x, y, radius);
+  animalsDisaster(sim, x, y, radius, 0.15, 'tempestade');
   let dead = 0;
   const hit: string[] = [];
   for (const { s, d } of settlementsNear(sim, x, y, radius)) {
@@ -454,7 +462,10 @@ export function drownIfSubmerged(sim: Simulation, s: Settlement): boolean {
 export function naturalHazards(sim: Simulation): void {
   const world = sim.world;
   const rng = sim.rng;
-  const scale = world.w / 2048;
+  const freq = sim.config.rules.disasters;
+  const scale = (world.w / 2048) * freq;
+  // A warmer planet has more extreme weather.
+  const extreme = 1 + Math.min(2, sim.warming * 0.6);
 
   // Earthquakes: where plates grind.
   if (rng.chance(0.02 * scale)) {
@@ -471,13 +482,13 @@ export function naturalHazards(sim: Simulation): void {
   }
   // Volcanoes.
   for (const v of world.volcanoes) {
-    if (rng.chance(v.activity * 0.00014)) {
+    if (rng.chance(v.activity * 0.00014 * freq)) {
       eruption(sim, v.x, v.y, 0.2 + rng.float() * 0.8, false);
       break;
     }
   }
   // Lightning fires in the dry season.
-  if (rng.chance(0.05 * scale)) {
+  if (rng.chance(0.05 * scale * extreme)) {
     for (let tries = 0; tries < 25; tries++) {
       const x = rng.int(world.w);
       const y = rng.int(world.h);
@@ -486,7 +497,7 @@ export function naturalHazards(sim: Simulation): void {
     }
   }
   // Tropical cyclones hit warm coasts in the warm season.
-  if (rng.chance(0.03 * scale)) {
+  if (rng.chance(0.03 * scale * extreme)) {
     const candidates: Settlement[] = [];
     for (const s of sim.settlements) {
       if (!s || !s.alive || !s.catchment || !s.catchment.coastal) continue;
@@ -500,8 +511,31 @@ export function naturalHazards(sim: Simulation): void {
       storm(sim, s.x + rng.range(-5, 5), s.y + rng.range(-5, 5), 10 + rng.float() * 8, false);
     }
   }
+  // Droughts, heat waves, cold snaps and seasons of heavy rain over whole regions.
+  if (rng.chance(0.045 * scale * extreme)) {
+    for (let tries = 0; tries < 20; tries++) {
+      const x = rng.float() * world.w;
+      const y = world.h * (0.12 + rng.float() * 0.76);
+      const i = Math.floor(y) * world.w + Math.floor(x);
+      if (world.isWater(i)) continue;
+      const t = world.tempMean(i);
+      const p = world.precip(i);
+      const roll = rng.float();
+      const kind = roll < 0.38 ? (p < 1500 ? 'drought' : 'rain') : roll < 0.62 ? 'heat' : roll < 0.8 ? (t < 18 ? 'cold' : 'heat') : 'rain';
+      climateSpell(sim, kind, x, y, 25 + rng.float() * 45, 2 + rng.float() * (kind === 'drought' ? 10 : 3), 0.5 + rng.float() * 0.45);
+      if (kind === 'heat' && rng.chance(0.5)) {
+        // Heat dries the forests: fires follow.
+        for (let k = 0; k < 6; k++) {
+          const fx = mod(Math.round(x + rng.range(-20, 20)), world.w);
+          const fy = clamp(Math.round(y + rng.range(-20, 20)), 1, world.h - 2);
+          if (world.cover[(fy * world.w + fx) * 4] > 110 && ignite(sim, fx, fy)) break;
+        }
+      }
+      break;
+    }
+  }
   // River floods after exceptionally wet months.
-  if (rng.chance(0.03 * scale)) {
+  if (rng.chance(0.03 * scale * extreme)) {
     const candidates: Settlement[] = [];
     for (const s of sim.settlements) {
       if (!s || !s.alive || s.nomadic || !s.catchment || s.catchment.river < 60) continue;

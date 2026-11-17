@@ -1,10 +1,11 @@
-import { clamp } from '../core/math';
+import { clamp, clamp01 } from '../core/math';
 import { DAYS_PER_YEAR } from './Clock';
+import { hire, pickEmployer } from './companies';
 import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
-import { Tech } from './tech';
-import { COHORTS, COHORT_YEARS, Death, Goal, JOB_COUNT, JOB_SKILL, Job, Mem, SKILL_COUNT, Sex, Skill, TRAIT_COUNT, Trait } from './types';
+import { Tech, eraOf } from './tech';
+import { COHORTS, COHORT_YEARS, Death, Goal, JOB_COUNT, JOB_EDUCATION, JOB_SKILL, Job, Mem, SKILL_COUNT, Sex, Skill, TRAIT_COUNT, Trait, isFoodJob } from './types';
 
 /**
  * The life of individuals: every person takes one "turn" a month in which they eat, work, age,
@@ -16,7 +17,8 @@ import { COHORTS, COHORT_YEARS, Death, Goal, JOB_COUNT, JOB_SKILL, Job, Mem, SKI
 const MONTH = 30 / DAYS_PER_YEAR;
 
 /** Baseline yearly probability of dying at a given age in a pre-modern society. */
-export function baseMortality(age: number): number {
+export function baseMortality(age: number, aging = true): number {
+  if (!aging && age > 50) age = 50;
   if (age < 1) return 0.2;
   if (age < 5) return 0.045;
   if (age < 15) return 0.008;
@@ -35,16 +37,36 @@ export function commonRisk(s: Settlement): number {
 }
 
 /** Mortality multiplier from living conditions (shared by individuals and the statistical crowd). */
-export function conditionRisk(s: Settlement, nutrition: number, age: number): number {
+export function conditionRisk(s: Settlement, nutrition: number, age: number, famine = true): number {
   let m = s.riskCommon;
-  if (nutrition < 0.8) {
+  if (nutrition < 0.8 && famine) {
     const d = 0.8 - nutrition;
     m *= 1 + 9 * d * Math.sqrt(d);
   }
   const fragile = age < 5 || age >= 55;
   if (s.coldStress > 0) m *= 1 + 2.5 * s.coldStress * (fragile ? 1.5 : 1);
   if (s.crowding > 0) m *= 1 + 0.9 * s.crowding * (age < 5 ? 1.4 : 1);
-  return m;
+  return m * medicineFactor(s, age);
+}
+
+/** How much modern medicine cuts the risk of dying at a given age (children gain the most). */
+export function medicineFactor(s: Settlement, age: number): number {
+  const med = s.econ.medicine;
+  if (!(med > 0)) return 1;
+  const f = 1 - Math.min(1, med);
+  if (age < 5) return 0.03 + 0.97 * f * f;
+  if (age < 55) return 0.08 + 0.92 * Math.pow(f, 1.5);
+  return 0.35 + 0.65 * f;
+}
+
+/**
+ * Children a couple wants. Natural fertility (no limit) until modern medicine and contraception
+ * arrive; then families shrink as schooling and incomes rise — the demographic transition.
+ */
+export function desiredChildren(s: Settlement): number {
+  if (!s.tech[Tech.VACCINES]) return 99;
+  const x = clamp01(0.5 * s.econ.education + 0.5 * s.econ.wealth);
+  return 1.5 + 4.4 * Math.pow(1 - x, 1.3);
 }
 
 /** Monthly chance of conception for a fertile woman in good health. */
@@ -93,7 +115,41 @@ function aptitude(sim: Simulation, i: number, job: number): number {
       a += tr[tb + Trait.INTELLECT] / 250 + tr[tb + Trait.FAITH] / 250 + tr[tb + Trait.ALTRUISM] / 350;
       break;
     case Job.SCHOLAR:
-      a += tr[tb + Trait.INTELLECT] / 120;
+    case Job.SCIENTIST:
+      a += tr[tb + Trait.INTELLECT] / 120 + tr[tb + Trait.OPENNESS] / 400;
+      break;
+    case Job.TEACHER:
+      a += tr[tb + Trait.INTELLECT] / 300 + tr[tb + Trait.SOCIABILITY] / 250 + tr[tb + Trait.ALTRUISM] / 400;
+      break;
+    case Job.DOCTOR:
+      a += tr[tb + Trait.INTELLECT] / 200 + tr[tb + Trait.ALTRUISM] / 300 + tr[tb + Trait.DILIGENCE] / 400;
+      break;
+    case Job.ENGINEER:
+    case Job.PROGRAMMER:
+      a += tr[tb + Trait.INTELLECT] / 150 + tr[tb + Trait.DILIGENCE] / 400;
+      break;
+    case Job.POLICE:
+    case Job.SOLDIER:
+      a += tr[tb + Trait.COURAGE] / 200 + tr[tb + Trait.AGGRESSION] / 400 + (male ? 0.25 : 0);
+      break;
+    case Job.BUSINESS:
+      a += tr[tb + Trait.AMBITION] / 150 + tr[tb + Trait.SOCIABILITY] / 400;
+      break;
+    case Job.MERCHANT:
+      a += tr[tb + Trait.SOCIABILITY] / 250 + tr[tb + Trait.AMBITION] / 400;
+      break;
+    case Job.POLITICIAN:
+      a += tr[tb + Trait.AMBITION] / 150 + tr[tb + Trait.SOCIABILITY] / 250;
+      break;
+    case Job.ARTIST:
+      a += tr[tb + Trait.OPENNESS] / 150;
+      break;
+    case Job.CLERK:
+      a += tr[tb + Trait.DILIGENCE] / 200 - tr[tb + Trait.IMPULSE] / 500;
+      break;
+    case Job.WORKER:
+    case Job.DRIVER:
+      a += tr[tb + Trait.DILIGENCE] / 300;
       break;
     default:
       break;
@@ -101,15 +157,37 @@ function aptitude(sim: Simulation, i: number, job: number): number {
   return a < 0.2 ? 0.2 : a;
 }
 
+/** Whether a person has the schooling a job needs (only enforced once schools exist). */
+function qualified(sim: Simulation, s: Settlement, i: number, job: number): boolean {
+  const need = JOB_EDUCATION[job];
+  if (need === 0 || s.econ.education < 0.05) return true;
+  return sim.people.edu[i] >= need;
+}
+
+/** Jobs with no output that do not count as working. */
+function idle(job: number): boolean {
+  return job === Job.STUDENT || job === Job.RETIRED || job === Job.UNEMPLOYED;
+}
+
+/** Jobs that companies hire for. */
+function companyJob(job: number): boolean {
+  return (
+    job === Job.WORKER || job === Job.ENGINEER || job === Job.PROGRAMMER || job === Job.BUSINESS || job === Job.MERCHANT || job === Job.DRIVER ||
+    job === Job.SCIENTIST || job === Job.CLERK || job === Job.ARTIST || job === Job.MINER || job === Job.FARMER || job === Job.BUILDER
+  );
+}
+
 /** Picks the occupation where this person is most wanted and most able. */
 function chooseJob(sim: Simulation, s: Settlement, i: number): number {
   let best: number = Job.FORAGER;
   let bestScore = -Infinity;
   for (let j = 1; j < JOB_COUNT; j++) {
-    if (j === Job.LEADER) continue;
+    if (j === Job.LEADER || j === Job.STUDENT || j === Job.RETIRED) continue;
     const gap = s.gap[j];
     if (gap <= 0 && s.plan[j] <= 0) continue;
-    const score = (gap + 0.4) * aptitude(sim, i, j) + sim.rng.float() * 0.3;
+    if (!qualified(sim, s, i, j)) continue;
+    // Being out of work is what is left when nothing else is wanted.
+    const score = j === Job.UNEMPLOYED ? gap * 0.3 - 0.5 : (gap + 0.4) * aptitude(sim, i, j) + sim.rng.float() * 0.3;
     if (score > bestScore) {
       bestScore = score;
       best = j;
@@ -125,9 +203,70 @@ function setJob(sim: Simulation, s: Settlement, i: number, job: number): void {
   if (old !== Job.NONE) s.gap[old] += 1;
   s.gap[job] -= 1;
   // Changing trades after years in one is a life event worth remembering.
-  if (old !== Job.NONE && old !== Job.LEADER && sim.day - p.jobSince[i] > 3 * DAYS_PER_YEAR) p.remember(i, Mem.JOB_CHANGED, sim.day, job);
+  if (job === Job.UNEMPLOYED && old !== Job.NONE && old !== Job.STUDENT) p.remember(i, Mem.LOST_JOB, sim.day, old);
+  else if (job === Job.RETIRED) p.remember(i, Mem.RETIRED, sim.day, old);
+  else if (old !== Job.NONE && old !== Job.LEADER && !idle(old) && sim.day - p.jobSince[i] > 3 * DAYS_PER_YEAR) p.remember(i, Mem.JOB_CHANGED, sim.day, job);
   p.job[i] = job;
   p.jobSince[i] = sim.day;
+  // Who pays the salary.
+  p.employer[i] = 0;
+  if (companyJob(job) && sim.companies.length > 0) {
+    const c = pickEmployer(sim, s, job);
+    if (c >= 0) hire(sim, i, c);
+  }
+}
+
+/** School, university and retirement: sets the person's status for this stage of life. Returns true if not working. */
+function lifeStage(sim: Simulation, s: Settlement, i: number, age: number): boolean {
+  const p = sim.people;
+  const edu = s.econ.education;
+  const job = p.job[i];
+  if (edu >= 0.05 && age >= 6 && age < 18) {
+    // Basic school from 6, secondary from 14, as far as the country offers it.
+    const enrolled = job === Job.STUDENT;
+    if (!enrolled && (job === Job.NONE || age < 13) && sim.rng.chance(edu)) setJob(sim, s, i, Job.STUDENT);
+    if (p.job[i] === Job.STUDENT) {
+      if (age >= 11 && p.edu[i] < 1) p.edu[i] = 1;
+      if (age >= 17.5 && p.edu[i] < 2) p.edu[i] = 2;
+      if (age >= 14 && p.edu[i] < 1) p.edu[i] = 1;
+      // Some leave school for work in poorer places.
+      if (age >= 14 && sim.rng.chance((1 - edu) * 0.04)) {
+        setJob(sim, s, i, Job.NONE);
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+  if (job === Job.STUDENT) {
+    // University: the able and the well-off continue to a degree.
+    if (age < 18.5 && p.edu[i] < 2 && edu >= 0.05) p.edu[i] = 2;
+    if (p.edu[i] >= 2 && age < 24 && s.tech[Tech.UNIVERSITY]) {
+      if (age >= 22.5) {
+        p.edu[i] = 3;
+        p.remember(i, Mem.GRADUATED, sim.day, s.placeId);
+        setJob(sim, s, i, Job.NONE);
+        return false;
+      }
+      return true;
+    }
+    setJob(sim, s, i, Job.NONE);
+    return false;
+  }
+  if (age >= 17.5 && age < 18.5 && p.edu[i] === 2 && s.tech[Tech.UNIVERSITY] && job === Job.NONE) {
+    const tb = i * TRAIT_COUNT;
+    const chance = clamp01(0.08 + 0.5 * edu * edu + p.traits[tb + Trait.INTELLECT] / 250 + s.econ.wealth * 0.2);
+    if (sim.rng.chance(chance)) {
+      setJob(sim, s, i, Job.STUDENT);
+      return true;
+    }
+  }
+  // Pensions: people retire where the state can pay for it.
+  if (age >= 65 && job !== Job.RETIRED && job !== Job.LEADER && (p.flags[i] & PFlag.RULER) === 0 && eraOf(s.tech) >= 9 && s.econ.education > 0.3) {
+    setJob(sim, s, i, Job.RETIRED);
+    return true;
+  }
+  return job === Job.RETIRED;
 }
 
 /** One monthly turn of person `i`. */
@@ -141,6 +280,8 @@ export function updatePerson(sim: Simulation, i: number): void {
   const tb = i * TRAIT_COUNT;
   const t = s.tally;
 
+  const rules = sim.config.rules;
+
   // ── eat ──
   const n0 = p.nutrition[i];
   let n = n0 + (s.ration * 100 - n0) * 0.5;
@@ -149,25 +290,25 @@ export function updatePerson(sim: Simulation, i: number): void {
   const nf = n / 100;
 
   // ── health ──
-  const ageWear = age < 45 ? 1 : Math.max(0.45, 1 - (age - 45) * 0.012);
+  const ageWear = age < 45 || !rules.aging ? 1 : Math.max(0.45, 1 - (age - 45) * 0.012 * (1 - 0.4 * s.econ.medicine));
   const targetHealth = 100 * clamp(0.3 + 0.7 * nf, 0, 1) * (0.85 + 0.15 * s.diet) * (1 - 0.3 * s.coldStress) * ageWear;
   let health = p.health[i] + (targetHealth - p.health[i]) * 0.35;
   if (s.epidemic && rng.float() < s.epidemic.infected * 0.5) health *= 0.8;
   p.health[i] = clamp(health, 1, 100);
 
   // ── death ──
-  let hazard = baseMortality(age) * conditionRisk(s, nf, age) * (1.6 - 0.6 * (p.health[i] / 100));
+  let hazard = baseMortality(age, rules.aging) * conditionRisk(s, nf, age, rules.famine) * (1.6 - 0.6 * (p.health[i] / 100)) * rules.mortality;
   let epidemicHazard = 0;
   if (s.epidemic) {
-    epidemicHazard = s.epidemic.infected * s.epidemic.lethality * (age < 5 || age > 55 ? 1.6 : 1);
+    epidemicHazard = s.epidemic.infected * s.epidemic.lethality * (age < 5 || age > 55 ? 1.6 : 1) * medicineFactor(s, age) * rules.mortality;
     hazard += epidemicHazard;
   }
-  if (nf < 0.25) hazard += 0.6;
+  if (nf < 0.25 && rules.famine) hazard += 0.6;
   const pDie = hazard * MONTH;
   if (rng.float() < pDie / (1 + 0.5 * pDie)) {
     let cause: number = Death.ILLNESS;
     if (epidemicHazard > hazard * 0.45) cause = Death.EPIDEMIC;
-    else if (nf < 0.4) cause = Death.STARVATION;
+    else if (nf < 0.4 && rules.famine) cause = Death.STARVATION;
     else if (age < 5) cause = Death.INFANT;
     else if (s.coldStress > 0.45 && rng.chance(0.5)) cause = Death.EXPOSURE;
     else if (age >= 55) cause = Death.OLD_AGE;
@@ -188,7 +329,11 @@ export function updatePerson(sim: Simulation, i: number): void {
       if (husband >= 0 && p.settlement[husband] === p.settlement[i]) {
         const sinceBirth = p.lastBirth[i] > 0 ? (day - p.lastBirth[i]) / 30 : 999;
         if (sinceBirth >= birthSpacingMonths(s)) {
-          let chance = conceptionChance(age) * clamp((nf - 0.6) / 0.3, 0, 1);
+          let chance = conceptionChance(age) * clamp((nf - 0.6) / 0.3, 0, 1) * rules.fertility;
+          // Family planning: couples that have the children they want stop (mostly).
+          const want = desiredChildren(s) + ((p.traits[tb + Trait.FAITH] + p.traits[tb + Trait.SOCIABILITY]) / 200);
+          if (p.childCount[i] >= want) chance *= 0.04;
+          else if (want < 10 && (p.job[i] === Job.STUDENT || age < 21)) chance *= 0.3;
           if (s.housed < 0.6) chance *= 0.75;
           if (p.goal[i] === Goal.FAMILY || p.goal[i] === Goal.PROVIDE) chance *= 1.1;
           if (rng.float() < chance) {
@@ -202,13 +347,15 @@ export function updatePerson(sim: Simulation, i: number): void {
 
   // ── work ──
   let job = p.job[i];
-  if (age >= 13) {
-    if (job === Job.NONE) {
+  const notWorking = age >= 6 && lifeStage(sim, s, i, age);
+  job = p.job[i];
+  if (age >= 13 && !notWorking) {
+    if (job === Job.NONE || job === Job.STUDENT || job === Job.RETIRED) {
       job = chooseJob(sim, s, i);
       setJob(sim, s, i, job);
-    } else if (job !== Job.LEADER && s.gap[job] < -0.8 && rng.chance(0.35)) {
+    } else if (job !== Job.LEADER && (p.flags[i] & PFlag.RULER) === 0 && (s.gap[job] < -0.8 || (job === Job.UNEMPLOYED && rng.chance(0.5))) && rng.chance(0.35)) {
       const nj = chooseJob(sim, s, i);
-      if (nj !== job && s.gap[nj] > 0.3) {
+      if (nj !== job && (s.gap[nj] > 0.3 || job === Job.UNEMPLOYED)) {
         setJob(sim, s, i, nj);
         job = nj;
       }
@@ -218,12 +365,16 @@ export function updatePerson(sim: Simulation, i: number): void {
     const ageF = age < 16 ? 0.6 : age < 58 ? 1 : Math.max(0.3, 1 - (age - 58) * 0.035);
     const dil = 1 + tr8(p.traits[tb + Trait.DILIGENCE]) * 0.15;
     const output = (0.55 + (0.9 * skill) / 100) * (0.5 + 0.5 * (p.health[i] / 100)) * (0.6 + 0.4 * nf) * dil * ageF;
-    t.labor[job] += output;
-    t.heads[job] += 1;
-    // Practice makes perfect, faster for the bright.
-    if (skill < 100 && rng.float() < 0.5) p.addSkill(i, sk, 1 + (p.traits[tb + Trait.INTELLECT] > 40 && rng.chance(0.4) ? 1 : 0));
-    if (job === Job.LEADER && rng.chance(0.3)) p.addSkill(i, Skill.LEAD, 1);
-    p.wealth[i] = p.wealth[i] * 0.995 + 0.03 * (0.5 + skill / 100) * s.ration * (job === Job.LEADER ? 3 : 1);
+    if (job !== Job.UNEMPLOYED) {
+      t.labor[job] += output;
+      t.heads[job] += 1;
+      // Practice makes perfect, faster for the bright.
+      if (skill < 100 && rng.float() < 0.5) p.addSkill(i, sk, 1 + (p.traits[tb + Trait.INTELLECT] > 40 && rng.chance(0.4) ? 1 : 0));
+      if ((job === Job.LEADER || job === Job.POLITICIAN || job === Job.BUSINESS) && rng.chance(0.3)) p.addSkill(i, Skill.LEAD, 1);
+    } else t.heads[job] += 1;
+    p.wealth[i] = p.wealth[i] * 0.995 + 0.03 * (0.5 + skill / 100) * s.ration * JOB_PAY[job] * (0.6 + 0.8 * s.econ.wealth);
+  } else if (notWorking) {
+    p.wealth[i] *= 0.998;
   }
 
   // ── tallies for the settlement ──
@@ -250,10 +401,12 @@ export function updatePerson(sim: Simulation, i: number): void {
   let mood = 50 + clamp(((nf - 0.7) / 0.3) * 25, -40, 25) + 8 * s.housed - 15 * s.coldStress - grief * 0.6;
   if (p.spouse[i] !== 0) mood += 6;
   if (p.friends[i * 3] !== 0) mood += 4;
+  if (p.job[i] === Job.UNEMPLOYED) mood -= 14;
+  if (s.econ.education > 0.05) mood += (s.econ.happiness - 0.5) * 20;
   mood += p.traits[tb + Trait.SOCIABILITY] > 30 && s.last.people > 20 ? 3 : 0;
   p.mood[i] = clamp(mood, 0, 100);
   t.moodSum += p.mood[i];
-  if (age >= 16 && age < 50 && (p.mood[i] < 36 || s.ration < 0.82)) {
+  if (age >= 16 && age < 50 && (p.mood[i] < 36 || s.ration < 0.82 || p.job[i] === Job.UNEMPLOYED)) {
     const drive = p.traits[tb + Trait.OPENNESS] + p.traits[tb + Trait.AMBITION] + p.traits[tb + Trait.COURAGE];
     if (drive > -60) t.restless++;
   }
@@ -265,6 +418,27 @@ export function updatePerson(sim: Simulation, i: number): void {
 function tr8(v: number): number {
   return v / 100;
 }
+
+/** Relative earnings of each occupation (savings and inheritance follow them). */
+const JOB_PAY = (() => {
+  const pay = new Float32Array(JOB_COUNT).fill(1);
+  pay[Job.LEADER] = 3;
+  pay[Job.BUSINESS] = 4;
+  pay[Job.POLITICIAN] = 3;
+  pay[Job.DOCTOR] = 2.6;
+  pay[Job.ENGINEER] = 2.2;
+  pay[Job.PROGRAMMER] = 2.4;
+  pay[Job.SCIENTIST] = 1.8;
+  pay[Job.TEACHER] = 1.3;
+  pay[Job.MERCHANT] = 1.4;
+  pay[Job.CLERK] = 1.2;
+  pay[Job.POLICE] = 1.2;
+  pay[Job.SOLDIER] = 1;
+  pay[Job.UNEMPLOYED] = 0.15;
+  pay[Job.STUDENT] = 0.2;
+  pay[Job.RETIRED] = 0.6;
+  return pay;
+})();
 
 function chooseGoal(sim: Simulation, i: number, age: number, nf: number): number {
   const p = sim.people;
@@ -312,7 +486,7 @@ function giveBirth(sim: Simulation, s: Settlement, mother: number): void {
     sim.stats.births++;
   }
   // Childbirth was dangerous.
-  const risk = 0.012 * (healers > 0 ? 0.8 : 1) * (p.nutrition[mother] < 60 ? 1.6 : 1);
+  const risk = 0.012 * (healers > 0 ? 0.8 : 1) * (p.nutrition[mother] < 60 ? 1.6 : 1) * medicineFactor(s, 4) * sim.config.rules.mortality;
   if (rng.chance(risk)) sim.killPerson(mother, Death.CHILDBIRTH);
 }
 
@@ -326,6 +500,7 @@ export function updateCrowd(sim: Simulation, s: Settlement): void {
   for (let b = 0; b < COHORTS; b++) total += agg[b];
   if (total <= 0) return;
   const nf = s.ration;
+  const rules = sim.config.rules;
   let deaths = 0;
   for (let b = 0; b < COHORTS; b++) {
     const v = agg[b];
@@ -333,10 +508,10 @@ export function updateCrowd(sim: Simulation, s: Settlement): void {
     const age = b * COHORT_YEARS + 2.5;
     let hazard: number;
     if (b === 0) hazard = (0.2 + 0.045 * 4) / 5; // infants and toddlers share the band
-    else hazard = baseMortality(age);
-    hazard *= conditionRisk(s, nf, age);
-    if (s.epidemic) hazard += s.epidemic.infected * s.epidemic.lethality * (b === 0 || b >= 11 ? 1.6 : 1);
-    if (nf < 0.25) hazard += 0.6;
+    else hazard = baseMortality(age, rules.aging);
+    hazard *= conditionRisk(s, nf, age, rules.famine) * rules.mortality;
+    if (s.epidemic) hazard += s.epidemic.infected * s.epidemic.lethality * (b === 0 || b >= 11 ? 1.6 : 1) * medicineFactor(s, age) * rules.mortality;
+    if (nf < 0.25 && rules.famine) hazard += 0.6;
     const d = v * (1 - Math.exp(-hazard * MONTH));
     agg[b] = v - d;
     deaths += d;
@@ -348,7 +523,9 @@ export function updateCrowd(sim: Simulation, s: Settlement): void {
   if (women > 0) {
     const interval = 9 + birthSpacingMonths(s) + 17;
     const fed = clamp((nf - 0.6) / 0.3, 0, 1);
-    const births = (women * 0.8 * fed * (s.housed < 0.6 ? 0.75 : 1) * 0.97) / interval;
+    // Natural fertility gives about six children per woman; planned families have fewer.
+    const planned = Math.min(1, desiredChildren(s) / 6);
+    const births = (women * 0.8 * fed * (s.housed < 0.6 ? 0.75 : 1) * 0.97 * planned * rules.fertility) / interval;
     agg[0] += births;
     sim.stats.births += births;
   }
@@ -363,7 +540,7 @@ export function ageCrowd(s: Settlement): void {
     agg[b + 1] += move;
   }
   // Nobody lives forever in the open-ended last band (75+).
-  agg[COHORTS - 1] *= 0.86;
+  agg[COHORTS - 1] *= 0.86 + 0.08 * s.econ.medicine;
 }
 
 /** Marks a person as worth remembering after death. */

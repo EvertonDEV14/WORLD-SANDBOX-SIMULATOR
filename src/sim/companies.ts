@@ -5,7 +5,8 @@ import { NAME_STYLES, familyNameFor, makePlaceName } from './names';
 import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
-import { ERA_PRODUCTIVITY, Tech, eraOf } from './tech';
+import { Tech, eraOf } from './tech';
+import { countryProductivity } from './econ';
 import { Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
 
 /**
@@ -327,7 +328,7 @@ export function companiesMonthly(sim: Simulation): Map<number, CompanyTotals> {
       demand[def.id] = consumption * sectorWeight(def, income);
       formal[def.id] = demand[def.id] * penetration(era, def.id);
     }
-    markets.push({ p, era, income, prod: ERA_PRODUCTIVITY[era] * (0.6 + 0.5 * p.eco.humanCapital + 0.4 * p.eco.infrastructure), demand, formal });
+    markets.push({ p, era, income, prod: countryProductivity(p, era), demand, formal });
     totals.set(p.id, { production: 0, exports: 0, imports: 0, jobs: 0, cityJobs: new Map(), cityMix: new Map() });
   }
   const byId = new Map<number, CountryMarket>();
