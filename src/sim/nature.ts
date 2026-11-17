@@ -118,6 +118,7 @@ export function natureYearly(sim: Simulation): void {
         }
       }
     }
+    if (protectedNow > 0) world.markAllDirty('deposit');
     if (protectedNow > 200 && sim.rng.chance(0.3)) {
       sim.events.news(sim.day, 'weather', `${polityDisplayName(p)} cria novos parques nacionais e protege ${protectedNow.toLocaleString('pt-BR')} km² de florestas.`, cap.x, cap.y, 1, {
         country: p.id,

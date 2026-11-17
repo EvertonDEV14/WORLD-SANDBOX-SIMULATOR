@@ -440,6 +440,9 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
   }
   for (const s of all) syncDomestic(sim, s);
   seedWildlife(sim);
+  // A first year of life lets markets, jobs, schools and politics settle before the player arrives.
+  onProgress('Primeiro ano de história…', 0.9);
+  for (let d = 0; d < DAYS_PER_YEAR; d++) sim.stepDay();
 
   // ── the record of the world so far ──
   for (let t = 0; t < TECH_COUNT; t++) {

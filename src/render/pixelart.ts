@@ -1,0 +1,875 @@
+/**
+ * Pixel art, drawn by code.
+ *
+ * Every sprite of people, animals and vehicles is painted here into two 512×512 atlases at start-up
+ * (no image files): a colour atlas with the fixed colours (eyes, shoes, glass, tools…) and a
+ * material atlas telling the shader which pixels take a per-instance colour — skin, hair,
+ * clothes, an animal's coat, a car's paint. One sprite therefore serves every skin tone, hair
+ * colour, uniform and paint job.
+ */
+
+export const ATLAS = 512;
+export const CELL = 16;
+
+/** Materials (R channel of the material atlas). 0 = fixed colour from the colour atlas. */
+export const Mat = { FIXED: 0, SKIN: 1, HAIR: 2, PRIMARY: 3, SECONDARY: 4, EMISSIVE: 5 } as const;
+
+/** Outfits: what people wear, by occupation and era. */
+export const Outfit = {
+  PRIMITIVE: 0,
+  TUNIC: 1,
+  FARMER: 2,
+  WORKER: 3,
+  BUILDER: 4,
+  DOCTOR: 5,
+  TEACHER: 6,
+  POLICE: 7,
+  SOLDIER: 8,
+  SUIT: 9,
+  SCIENTIST: 10,
+  STUDENT: 11,
+  DRIVER: 12,
+  MERCHANT: 13,
+  CASUAL: 14,
+  ELDER: 15,
+  NOBLE: 16,
+  ARMOR: 17,
+} as const;
+export const OUTFIT_COUNT = 18;
+export const FRAMES = 3;
+/** Age classes of human sprites. */
+export const AgeClass = { CHILD: 0, MAN: 1, WOMAN: 2, ELDER: 3 } as const;
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PixelAtlas {
+  color: Uint8Array;
+  material: Uint8Array;
+  /** Cell rectangles (atlas pixels) by sprite name. */
+  rects: Map<string, Rect>;
+}
+
+type RGB = [number, number, number];
+
+const SHOE: RGB = [52, 40, 32];
+const EYE: RGB = [24, 22, 26];
+const WHITE: RGB = [236, 236, 230];
+const WOOD: RGB = [120, 84, 50];
+const METAL: RGB = [150, 154, 160];
+const GLASS: RGB = [120, 170, 205];
+const DARK: RGB = [40, 40, 44];
+const RED: RGB = [200, 40, 36];
+const YELLOW: RGB = [236, 196, 48];
+const GOLD: RGB = [232, 188, 60];
+
+class Painter {
+  color = new Uint8Array(ATLAS * ATLAS * 4);
+  material = new Uint8Array(ATLAS * ATLAS * 4);
+  rects = new Map<string, Rect>();
+  private nextX = 0;
+  private nextY = 0;
+  private rowH = 0;
+  ox = 0;
+  oy = 0;
+  flip = false;
+  w = CELL;
+
+  /** Reserves a w×h cell and makes it the drawing target. */
+  begin(name: string, w = CELL, h = CELL): void {
+    if (this.nextX + w > ATLAS) {
+      this.nextX = 0;
+      this.nextY += this.rowH;
+      this.rowH = 0;
+    }
+    this.ox = this.nextX;
+    this.oy = this.nextY;
+    this.w = w;
+    this.rects.set(name, { x: this.nextX, y: this.nextY, w, h });
+    this.nextX += w;
+    this.rowH = Math.max(this.rowH, h);
+  }
+
+  /** Paints a pixel with a material (shade 0..255, 200 = base) or a fixed colour. */
+  px(x: number, y: number, mat: number, shade = 200, rgb: RGB = [0, 0, 0]): void {
+    if (x < 0 || y < 0 || x >= this.w) return;
+    const ax = this.ox + (this.flip ? this.w - 1 - x : x);
+    const ay = this.oy + y;
+    if (ax >= ATLAS || ay >= ATLAS) return;
+    const o = (ay * ATLAS + ax) * 4;
+    this.material[o] = mat;
+    this.material[o + 1] = shade;
+    this.material[o + 3] = 255;
+    this.color[o] = rgb[0];
+    this.color[o + 1] = rgb[1];
+    this.color[o + 2] = rgb[2];
+    this.color[o + 3] = 255;
+  }
+
+  rect(x: number, y: number, w: number, h: number, mat: number, shade = 200, rgb?: RGB): void {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.px(x + i, y + j, mat, shade, rgb);
+  }
+
+  fixed(x: number, y: number, rgb: RGB): void {
+    this.px(x, y, Mat.FIXED, 200, rgb);
+  }
+
+  fixedRect(x: number, y: number, w: number, h: number, rgb: RGB): void {
+    this.rect(x, y, w, h, Mat.FIXED, 200, rgb);
+  }
+
+  clear(x: number, y: number): void {
+    const ax = this.ox + (this.flip ? this.w - 1 - x : x);
+    const ay = this.oy + y;
+    const o = (ay * ATLAS + ax) * 4;
+    this.material[o + 3] = 0;
+    this.color[o + 3] = 0;
+  }
+}
+
+// ───────────────────────────── people ─────────────────────────────
+
+interface BodyGeo {
+  /** Top row of the head. */
+  head: number;
+  headW: number;
+  torso: number;
+  torsoH: number;
+  legs: number;
+  legH: number;
+  left: number;
+  width: number;
+}
+
+function geometry(age: number): BodyGeo {
+  if (age === AgeClass.CHILD) return { head: 5, headW: 4, torso: 9, torsoH: 3, legs: 12, legH: 3, left: 5, width: 6 };
+  return { head: 1, headW: 5, torso: 6, torsoH: 5, legs: 11, legH: 4, left: 4, width: 8 };
+}
+
+/** One human body (without hair) in an outfit and walking frame. */
+function drawBody(P: Painter, age: number, outfit: number, frame: number): void {
+  const g = geometry(age);
+  const female = age === AgeClass.WOMAN;
+  const cx = 7; // centre column (between 7 and 8)
+  const hx = age === AgeClass.CHILD ? 6 : 5;
+  // ── head ──
+  P.rect(hx, g.head, g.headW, g.head + 4 - g.head + (age === AgeClass.CHILD ? 0 : 0), Mat.SKIN, 205);
+  P.rect(hx, g.head + 3, g.headW, 1, Mat.SKIN, 185);
+  P.fixed(hx + 1, g.head + 2, EYE);
+  P.fixed(hx + g.headW - 2, g.head + 2, EYE);
+  // neck
+  P.px(cx, g.torso - 1 + (age === AgeClass.CHILD ? 0 : 0), Mat.SKIN, 170);
+  // ── torso and arms ──
+  const tL = g.left + 1;
+  const tW = g.width - 2;
+  const top = (shade: number): void => P.rect(tL, g.torso, tW, g.torsoH, Mat.PRIMARY, shade);
+  top(200);
+  P.rect(tL, g.torso + g.torsoH - 1, tW, 1, Mat.PRIMARY, 170);
+  // Arms swing with the walk.
+  const swing = frame === 1 ? 1 : frame === 2 ? -1 : 0;
+  const armH = g.torsoH - 1;
+  P.rect(g.left, g.torso + 1 + Math.max(0, swing), 1, armH, Mat.PRIMARY, 175);
+  P.rect(g.left + g.width - 1, g.torso + 1 + Math.max(0, -swing), 1, armH, Mat.PRIMARY, 175);
+  P.px(g.left, g.torso + 1 + armH + Math.max(0, swing), Mat.SKIN, 190);
+  P.px(g.left + g.width - 1, g.torso + 1 + armH + Math.max(0, -swing), Mat.SKIN, 190);
+  // ── legs ──
+  const lH = g.legH;
+  const lLeg = frame === 1 ? lH - 1 : lH;
+  const rLeg = frame === 2 ? lH - 1 : lH;
+  const legL = cx - 2;
+  const legR = cx + 1;
+  const bottomMat = outfit === Outfit.PRIMITIVE ? Mat.SKIN : Mat.SECONDARY;
+  P.rect(legL, g.legs, 2, lLeg, bottomMat, 195);
+  P.rect(legR, g.legs, 2, rLeg, bottomMat, 180);
+  // Shoes.
+  const shoe = outfit === Outfit.PRIMITIVE ? null : SHOE;
+  if (shoe) {
+    P.fixedRect(legL, g.legs + lLeg, 2, 1, shoe);
+    P.fixedRect(legR, g.legs + rLeg, 2, 1, shoe);
+  } else {
+    P.rect(legL, g.legs + lLeg, 2, 1, Mat.SKIN, 160);
+    P.rect(legR, g.legs + rLeg, 2, 1, Mat.SKIN, 160);
+  }
+  // Skirts and long garments.
+  if ((female && (outfit === Outfit.TEACHER || outfit === Outfit.CASUAL || outfit === Outfit.ELDER || outfit === Outfit.MERCHANT)) || outfit === Outfit.TUNIC || outfit === Outfit.NOBLE) {
+    const mat = outfit === Outfit.TUNIC || outfit === Outfit.NOBLE ? Mat.PRIMARY : Mat.SECONDARY;
+    P.rect(tL - (outfit === Outfit.NOBLE ? 1 : 0), g.legs, tW + (outfit === Outfit.NOBLE ? 2 : 0), outfit === Outfit.NOBLE ? lH : 2, mat, 185);
+  }
+
+  // ── outfit details ──
+  const t = g.torso;
+  switch (outfit) {
+    case Outfit.PRIMITIVE:
+      // Fur wrap: uneven lower edge, one bare shoulder.
+      P.px(tL, t, Mat.SKIN, 190);
+      P.px(tL + tW - 1, t + g.torsoH - 1, Mat.PRIMARY, 150);
+      P.rect(tL, g.legs, tW, 1, Mat.PRIMARY, 160);
+      break;
+    case Outfit.TUNIC:
+      P.rect(tL, t + 2, tW, 1, Mat.FIXED, 200, WOOD); // belt
+      break;
+    case Outfit.FARMER:
+      // Straw hat, overall bib.
+      P.fixedRect(hxHat(age) - 1, g.head - 1, g.headW + 2, 1, [214, 186, 110]);
+      P.fixedRect(hxHat(age), g.head - 2, g.headW, 1, [196, 168, 96]);
+      P.rect(cx - 1, t + 1, 3, g.torsoH - 1, Mat.SECONDARY, 190);
+      break;
+    case Outfit.WORKER:
+      P.rect(cx - 1, t + 1, 3, g.torsoH - 1, Mat.SECONDARY, 190);
+      P.fixedRect(hxHat(age), g.head - 1, g.headW, 1, [70, 90, 130]);
+      break;
+    case Outfit.BUILDER:
+      P.fixedRect(hxHat(age), g.head - 1, g.headW, 2, YELLOW);
+      P.fixedRect(tL, t + 1, tW, 1, [236, 120, 40]);
+      P.fixedRect(tL, t + 3, tW, 1, [236, 120, 40]);
+      break;
+    case Outfit.DOCTOR:
+    case Outfit.SCIENTIST:
+      // White coat open over the clothes.
+      P.fixedRect(tL, t, 2, g.torsoH + 2, WHITE);
+      P.fixedRect(tL + tW - 2, t, 2, g.torsoH + 2, WHITE);
+      P.fixedRect(g.left, t + 1, 1, g.torsoH - 1, WHITE);
+      P.fixedRect(g.left + g.width - 1, t + 1, 1, g.torsoH - 1, WHITE);
+      if (outfit === Outfit.DOCTOR) P.fixed(cx, t + 2, [70, 160, 140]);
+      else {
+        P.fixed(hx + 1, g.head + 2, [180, 200, 220]);
+        P.fixed(hx + g.headW - 2, g.head + 2, [180, 200, 220]);
+      }
+      break;
+    case Outfit.TEACHER:
+      P.fixed(cx - 1, t, [236, 236, 230]);
+      P.fixed(cx + 1, t, [236, 236, 230]);
+      break;
+    case Outfit.POLICE:
+      P.fixedRect(hxHat(age), g.head - 1, g.headW, 1, [30, 40, 70]);
+      P.fixed(hxHat(age) + 2, g.head - 1, GOLD);
+      P.fixed(tL + 1, t + 1, GOLD);
+      P.rect(tL, t + 3, tW, 1, Mat.FIXED, 200, DARK);
+      break;
+    case Outfit.SOLDIER:
+      P.fixedRect(hxHat(age) - 1, g.head - 1, g.headW + 2, 2, [86, 96, 64]);
+      P.fixed(tL + 2, t + 1, [70, 80, 52]);
+      P.fixed(tL + 4, t + 3, [70, 80, 52]);
+      P.rect(tL, t + 3, tW, 1, Mat.FIXED, 200, [60, 50, 40]);
+      break;
+    case Outfit.ARMOR:
+      P.fixedRect(hxHat(age) - 1, g.head - 1, g.headW + 2, 2, METAL);
+      P.fixedRect(tL, t, tW, g.torsoH - 1, METAL);
+      P.fixed(cx, t + 1, [200, 200, 205]);
+      P.fixedRect(g.left + g.width, t, 1, g.torsoH + 3, [190, 190, 196]); // spear
+      break;
+    case Outfit.SUIT:
+      // Shirt and tie.
+      P.fixedRect(cx - 1, t, 3, 2, WHITE);
+      P.fixed(cx, t, RED);
+      P.fixed(cx, t + 1, RED);
+      P.fixed(cx, t + 2, [150, 30, 30]);
+      break;
+    case Outfit.STUDENT:
+      P.fixedRect(g.left + g.width - 1, t, 1, g.torsoH, [60, 110, 170]); // backpack strap
+      P.fixed(cx, t + 1, WHITE);
+      break;
+    case Outfit.DRIVER:
+      P.fixedRect(hxHat(age), g.head - 1, g.headW, 1, [50, 50, 60]);
+      P.fixedRect(hxHat(age) + g.headW, g.head, 1, 1, [50, 50, 60]);
+      break;
+    case Outfit.MERCHANT:
+      P.fixedRect(tL + 1, t + 1, tW - 2, g.torsoH + 1, [230, 226, 210]); // apron
+      break;
+    case Outfit.CASUAL:
+      P.fixed(cx, t + 1, [240, 240, 236]);
+      break;
+    case Outfit.ELDER:
+      if (age === AgeClass.ELDER) P.fixedRect(g.left + g.width, t + 2, 1, g.torsoH + g.legH, WOOD); // cane
+      break;
+    case Outfit.NOBLE:
+      P.fixedRect(hxHat(age), g.head - 2, g.headW, 1, GOLD);
+      P.fixed(hxHat(age), g.head - 3, GOLD);
+      P.fixed(hxHat(age) + 2, g.head - 3, GOLD);
+      P.fixed(hxHat(age) + g.headW - 1, g.head - 3, GOLD);
+      P.fixed(cx, t + 1, GOLD);
+      break;
+  }
+}
+
+function hxHat(age: number): number {
+  return age === AgeClass.CHILD ? 6 : 5;
+}
+
+/** Hair styles: 0 short, 1 buzz, 2 bald, 3 spiky, 4 long, 5 bun, 6 ponytail, 7 curly. */
+function drawHair(P: Painter, age: number, style: number): void {
+  const g = geometry(age);
+  const hx = age === AgeClass.CHILD ? 6 : 5;
+  const w = g.headW;
+  const top = g.head;
+  switch (style) {
+    case 0:
+      P.rect(hx, top, w, 1, Mat.HAIR, 200);
+      P.px(hx, top + 1, Mat.HAIR, 180);
+      P.px(hx + w - 1, top + 1, Mat.HAIR, 180);
+      break;
+    case 1:
+      P.rect(hx, top, w, 1, Mat.HAIR, 170);
+      break;
+    case 2:
+      P.px(hx, top + 1, Mat.HAIR, 170);
+      P.px(hx + w - 1, top + 1, Mat.HAIR, 170);
+      break;
+    case 3:
+      P.rect(hx, top, w, 1, Mat.HAIR, 200);
+      for (let i = 0; i < w; i += 2) P.px(hx + i, top - 1, Mat.HAIR, 220);
+      P.px(hx, top + 1, Mat.HAIR, 180);
+      break;
+    case 4:
+      P.rect(hx - 1, top, w + 2, 1, Mat.HAIR, 205);
+      P.rect(hx - 1, top + 1, 1, 6, Mat.HAIR, 185);
+      P.rect(hx + w, top + 1, 1, 6, Mat.HAIR, 185);
+      P.px(hx, top + 1, Mat.HAIR, 195);
+      break;
+    case 5:
+      P.rect(hx, top, w, 1, Mat.HAIR, 205);
+      P.rect(hx + 1, top - 2, w - 2, 2, Mat.HAIR, 215);
+      P.px(hx, top + 1, Mat.HAIR, 185);
+      P.px(hx + w - 1, top + 1, Mat.HAIR, 185);
+      break;
+    case 6:
+      P.rect(hx, top, w, 1, Mat.HAIR, 205);
+      P.px(hx + w - 1, top + 1, Mat.HAIR, 190);
+      P.rect(hx + w, top + 1, 1, 4, Mat.HAIR, 180);
+      break;
+    default:
+      P.rect(hx - 1, top - 1, w + 2, 2, Mat.HAIR, 200);
+      P.px(hx - 1, top + 1, Mat.HAIR, 180);
+      P.px(hx + w, top + 1, Mat.HAIR, 180);
+      P.px(hx + 1, top - 2, Mat.HAIR, 220);
+      P.px(hx + 3, top - 2, Mat.HAIR, 220);
+      break;
+  }
+}
+
+// ───────────────────────────── animals (side view, facing left) ─────────────────────────────
+
+type AnimalDraw = (P: Painter, frame: number) => void;
+
+function legs(P: Painter, xs: number[], y: number, h: number, frame: number, mat: number = Mat.SECONDARY): void {
+  xs.forEach((x, k) => {
+    const lift = frame === 1 && k % 2 === 0 ? 1 : frame === 2 && k % 2 === 1 ? 1 : 0;
+    P.rect(x, y, 1, h - lift, mat, 160);
+  });
+}
+
+const ANIMAL_ART: AnimalDraw[] = [
+  // 0 cow
+  (P, f) => {
+    P.rect(3, 6, 10, 5, Mat.PRIMARY, 200);
+    P.rect(4, 7, 3, 2, Mat.SECONDARY, 200);
+    P.rect(9, 8, 2, 2, Mat.SECONDARY, 200);
+    P.rect(0, 5, 4, 3, Mat.PRIMARY, 190);
+    P.fixed(0, 7, [230, 170, 160]);
+    P.fixed(1, 5, EYE);
+    P.fixed(2, 4, WHITE);
+    P.fixed(3, 4, WHITE);
+    legs(P, [4, 6, 10, 12], 11, 4, f, Mat.PRIMARY);
+    P.px(13, 6, Mat.PRIMARY, 160);
+    P.px(14, 7, Mat.SECONDARY, 160);
+  },
+  // 1 pig
+  (P, f) => {
+    P.rect(4, 8, 8, 4, Mat.PRIMARY, 205);
+    P.rect(5, 7, 6, 1, Mat.PRIMARY, 220);
+    P.rect(2, 8, 3, 3, Mat.PRIMARY, 195);
+    P.fixedRect(1, 9, 1, 2, [200, 120, 120]);
+    P.fixed(3, 8, EYE);
+    legs(P, [5, 7, 9, 11], 12, 3, f, Mat.PRIMARY);
+    P.px(12, 8, Mat.PRIMARY, 180);
+  },
+  // 2 chicken
+  (P, f) => {
+    P.rect(6, 9, 5, 4, Mat.PRIMARY, 205);
+    P.rect(5, 7, 3, 3, Mat.PRIMARY, 215);
+    P.fixed(5, 6, RED);
+    P.fixed(6, 6, RED);
+    P.fixed(4, 8, [230, 170, 40]);
+    P.fixed(6, 8, EYE);
+    P.rect(10, 8, 2, 2, Mat.SECONDARY, 190);
+    legs(P, [7, 9], 13, 2, f, Mat.FIXED);
+    P.fixed(7, 13, [230, 170, 40]);
+    P.fixed(9, 13, [230, 170, 40]);
+  },
+  // 3 sheep
+  (P, f) => {
+    P.rect(4, 7, 9, 5, Mat.PRIMARY, 215);
+    P.rect(5, 6, 7, 1, Mat.PRIMARY, 230);
+    P.rect(1, 7, 3, 3, Mat.SECONDARY, 150);
+    P.fixed(2, 8, EYE);
+    legs(P, [5, 7, 10, 12], 12, 3, f);
+  },
+  // 4 horse
+  (P, f) => {
+    P.rect(4, 6, 9, 4, Mat.PRIMARY, 200);
+    P.rect(2, 2, 3, 5, Mat.PRIMARY, 195);
+    P.rect(0, 2, 3, 2, Mat.PRIMARY, 190);
+    P.fixed(1, 2, EYE);
+    P.rect(4, 2, 1, 4, Mat.SECONDARY, 150);
+    legs(P, [5, 7, 10, 12], 10, 5, f, Mat.PRIMARY);
+    P.rect(13, 6, 1, 4, Mat.SECONDARY, 150);
+  },
+  // 5 goat
+  (P, f) => {
+    P.rect(4, 7, 8, 4, Mat.PRIMARY, 205);
+    P.rect(2, 5, 3, 3, Mat.PRIMARY, 200);
+    P.fixed(3, 4, [150, 130, 100]);
+    P.fixed(4, 3, [150, 130, 100]);
+    P.fixed(2, 8, Mat.SECONDARY === 4 ? [200, 196, 186] : WHITE);
+    P.fixed(3, 6, EYE);
+    legs(P, [5, 7, 9, 11], 11, 4, f, Mat.PRIMARY);
+  },
+  // 6 dog
+  (P, f) => {
+    P.rect(4, 8, 7, 3, Mat.PRIMARY, 200);
+    P.rect(2, 6, 3, 3, Mat.PRIMARY, 205);
+    P.px(3, 5, Mat.SECONDARY, 170);
+    P.fixed(1, 8, EYE);
+    P.fixed(3, 7, EYE);
+    legs(P, [5, 6, 9, 10], 11, 3, f, Mat.PRIMARY);
+    P.px(11, 7, Mat.PRIMARY, 190);
+    P.px(12, 6, Mat.PRIMARY, 190);
+  },
+  // 7 cat
+  (P, f) => {
+    P.rect(5, 9, 6, 3, Mat.PRIMARY, 205);
+    P.rect(3, 7, 3, 3, Mat.PRIMARY, 210);
+    P.px(3, 6, Mat.PRIMARY, 190);
+    P.px(5, 6, Mat.PRIMARY, 190);
+    P.fixed(4, 8, [120, 200, 80]);
+    legs(P, [6, 7, 9, 10], 12, 2, f, Mat.PRIMARY);
+    P.rect(11, 6, 1, 3, Mat.PRIMARY, 180);
+  },
+  // 8 deer
+  (P, f) => {
+    P.rect(4, 7, 8, 4, Mat.PRIMARY, 200);
+    P.rect(2, 4, 3, 4, Mat.PRIMARY, 195);
+    P.fixed(2, 5, EYE);
+    P.fixedRect(2, 1, 1, 3, [150, 120, 80]);
+    P.fixedRect(4, 1, 1, 3, [150, 120, 80]);
+    P.fixed(1, 1, [150, 120, 80]);
+    P.fixed(5, 1, [150, 120, 80]);
+    P.rect(5, 10, 6, 1, Mat.SECONDARY, 220);
+    legs(P, [5, 7, 10, 11], 11, 4, f, Mat.PRIMARY);
+  },
+  // 9 boar
+  (P, f) => {
+    P.rect(4, 7, 8, 5, Mat.PRIMARY, 190);
+    P.rect(5, 6, 6, 1, Mat.SECONDARY, 170);
+    P.rect(1, 8, 4, 3, Mat.PRIMARY, 185);
+    P.fixed(1, 10, WHITE);
+    P.fixed(3, 8, EYE);
+    legs(P, [5, 7, 9, 11], 12, 3, f, Mat.PRIMARY);
+  },
+  // 10 rabbit
+  (P, f) => {
+    P.rect(6, 10, 5, 3, Mat.PRIMARY, 205);
+    P.rect(4, 9, 3, 3, Mat.PRIMARY, 210);
+    P.rect(5, 6, 1, 3, Mat.PRIMARY, 200);
+    P.rect(6, 6, 1, 3, Mat.PRIMARY, 185);
+    P.fixed(4, 10, EYE);
+    P.px(11, 10, Mat.SECONDARY, 230);
+    legs(P, [7, 10], 13, 1 + (f === 1 ? 1 : 0), 0, Mat.PRIMARY);
+  },
+  // 11 bison
+  (P, f) => {
+    P.rect(5, 5, 9, 6, Mat.PRIMARY, 185);
+    P.rect(4, 4, 5, 3, Mat.SECONDARY, 160);
+    P.rect(1, 6, 4, 4, Mat.SECONDARY, 165);
+    P.fixed(2, 7, EYE);
+    P.fixed(1, 5, [210, 200, 180]);
+    legs(P, [6, 8, 11, 13], 11, 4, f, Mat.SECONDARY);
+  },
+  // 12 antelope
+  (P, f) => {
+    P.rect(5, 7, 7, 3, Mat.PRIMARY, 205);
+    P.rect(5, 9, 7, 1, Mat.SECONDARY, 230);
+    P.rect(3, 4, 2, 4, Mat.PRIMARY, 200);
+    P.fixed(3, 5, EYE);
+    P.fixed(3, 2, DARK);
+    P.fixed(4, 1, DARK);
+    P.fixed(3, 3, DARK);
+    legs(P, [6, 7, 10, 11], 10, 5, f, Mat.PRIMARY);
+  },
+  // 13 reindeer
+  (P, f) => {
+    P.rect(4, 7, 8, 4, Mat.PRIMARY, 200);
+    P.rect(4, 10, 8, 1, Mat.SECONDARY, 225);
+    P.rect(2, 4, 3, 4, Mat.PRIMARY, 195);
+    P.fixed(2, 5, EYE);
+    P.fixedRect(1, 1, 1, 3, [190, 170, 140]);
+    P.fixedRect(4, 1, 1, 3, [190, 170, 140]);
+    P.fixed(0, 1, [190, 170, 140]);
+    P.fixed(5, 0, [190, 170, 140]);
+    legs(P, [5, 7, 10, 11], 11, 4, f, Mat.PRIMARY);
+  },
+  // 14 elephant
+  (P, f) => {
+    P.rect(3, 3, 12, 8, Mat.PRIMARY, 200);
+    P.rect(1, 4, 3, 5, Mat.PRIMARY, 190);
+    P.rect(0, 8, 1, 4, Mat.PRIMARY, 180);
+    P.rect(4, 4, 3, 4, Mat.PRIMARY, 175);
+    P.fixed(2, 5, EYE);
+    P.fixed(1, 9, WHITE);
+    legs(P, [4, 6, 11, 13], 11, 4, f, Mat.PRIMARY);
+    P.rect(5, 11, 1, 4 - (f === 1 ? 1 : 0), Mat.PRIMARY, 170);
+    P.rect(12, 11, 1, 4 - (f === 2 ? 1 : 0), Mat.PRIMARY, 170);
+  },
+  // 15 camel
+  (P, f) => {
+    P.rect(4, 7, 9, 3, Mat.PRIMARY, 200);
+    P.rect(6, 5, 4, 2, Mat.PRIMARY, 215);
+    P.rect(2, 3, 2, 5, Mat.PRIMARY, 195);
+    P.rect(0, 3, 3, 2, Mat.PRIMARY, 195);
+    P.fixed(1, 3, EYE);
+    legs(P, [5, 6, 11, 12], 10, 5, f, Mat.PRIMARY);
+  },
+  // 16 wolf
+  (P, f) => {
+    P.rect(4, 8, 8, 3, Mat.PRIMARY, 200);
+    P.rect(4, 10, 8, 1, Mat.SECONDARY, 225);
+    P.rect(1, 7, 4, 3, Mat.PRIMARY, 205);
+    P.px(2, 6, Mat.PRIMARY, 190);
+    P.px(4, 6, Mat.PRIMARY, 190);
+    P.fixed(2, 8, [220, 200, 80]);
+    P.fixed(0, 9, DARK);
+    legs(P, [5, 6, 10, 11], 11, 3, f, Mat.PRIMARY);
+    P.rect(12, 8, 2, 1, Mat.PRIMARY, 180);
+    P.px(13, 9, Mat.PRIMARY, 170);
+  },
+  // 17 bear
+  (P, f) => {
+    P.rect(3, 6, 10, 6, Mat.PRIMARY, 195);
+    P.rect(4, 5, 7, 1, Mat.PRIMARY, 210);
+    P.rect(0, 7, 4, 4, Mat.PRIMARY, 200);
+    P.px(1, 6, Mat.PRIMARY, 180);
+    P.fixed(1, 8, EYE);
+    P.fixed(0, 9, DARK);
+    legs(P, [4, 6, 10, 12], 12, 3, f, Mat.PRIMARY);
+  },
+  // 18 fox
+  (P, f) => {
+    P.rect(5, 9, 6, 3, Mat.PRIMARY, 205);
+    P.rect(5, 11, 6, 1, Mat.FIXED, 200, WHITE);
+    P.rect(2, 8, 4, 3, Mat.PRIMARY, 210);
+    P.px(3, 7, Mat.PRIMARY, 190);
+    P.px(5, 7, Mat.PRIMARY, 190);
+    P.fixed(3, 9, EYE);
+    P.fixed(1, 10, DARK);
+    legs(P, [6, 7, 9, 10], 12, 2, f, Mat.FIXED);
+    P.rect(11, 9, 3, 2, Mat.PRIMARY, 195);
+    P.fixed(14, 9, WHITE);
+  },
+  // 19 lion
+  (P, f) => {
+    P.rect(5, 7, 9, 4, Mat.PRIMARY, 205);
+    P.rect(1, 5, 5, 6, Mat.SECONDARY, 175);
+    P.rect(2, 6, 3, 4, Mat.PRIMARY, 210);
+    P.fixed(2, 7, EYE);
+    P.fixed(1, 9, DARK);
+    legs(P, [6, 8, 11, 13], 11, 4, f, Mat.PRIMARY);
+    P.rect(14, 6, 1, 3, Mat.PRIMARY, 180);
+    P.px(15, 5, Mat.SECONDARY, 160);
+  },
+];
+
+// ───────────────────────────── vehicles (top view, facing +x) ─────────────────────────────
+
+function drawCar(P: Painter): void {
+  P.rect(2, 5, 12, 6, Mat.PRIMARY, 200);
+  P.rect(3, 4, 10, 1, Mat.PRIMARY, 185);
+  P.rect(3, 11, 10, 1, Mat.PRIMARY, 170);
+  P.fixedRect(9, 5, 2, 6, GLASS);
+  P.fixedRect(4, 5, 2, 6, [90, 130, 160]);
+  P.rect(6, 5, 3, 6, Mat.PRIMARY, 225);
+  P.px(13, 5, Mat.EMISSIVE, 200, [255, 240, 190]);
+  P.px(13, 10, Mat.EMISSIVE, 200, [255, 240, 190]);
+  P.px(2, 5, Mat.EMISSIVE, 200, [220, 40, 30]);
+  P.px(2, 10, Mat.EMISSIVE, 200, [220, 40, 30]);
+}
+
+function drawTruck(P: Painter): void {
+  P.rect(0, 4, 11, 8, Mat.SECONDARY, 200);
+  P.rect(0, 4, 11, 1, Mat.SECONDARY, 225);
+  P.rect(12, 5, 4, 6, Mat.PRIMARY, 200);
+  P.fixedRect(14, 5, 1, 6, GLASS);
+  P.px(15, 5, Mat.EMISSIVE, 200, [255, 240, 190]);
+  P.px(15, 10, Mat.EMISSIVE, 200, [255, 240, 190]);
+}
+
+function drawBus(P: Painter): void {
+  P.rect(0, 4, 16, 8, Mat.PRIMARY, 200);
+  P.fixedRect(1, 4, 14, 1, GLASS);
+  P.fixedRect(1, 11, 14, 1, GLASS);
+  P.fixedRect(14, 5, 1, 6, GLASS);
+  P.rect(3, 6, 10, 4, Mat.PRIMARY, 225);
+  P.px(15, 5, Mat.EMISSIVE, 200, [255, 240, 190]);
+  P.px(15, 10, Mat.EMISSIVE, 200, [255, 240, 190]);
+}
+
+function drawMoto(P: Painter): void {
+  P.fixedRect(4, 7, 8, 2, DARK);
+  P.rect(6, 6, 4, 4, Mat.PRIMARY, 200);
+  P.rect(5, 7, 2, 2, Mat.SECONDARY, 200); // rider
+  P.px(12, 7, Mat.EMISSIVE, 200, [255, 240, 190]);
+}
+
+function drawCart(P: Painter): void {
+  P.fixedRect(1, 4, 8, 8, WOOD);
+  P.fixedRect(2, 5, 6, 6, [150, 110, 70]);
+  P.fixedRect(9, 7, 2, 1, WOOD);
+  P.fixedRect(9, 8, 2, 1, WOOD);
+  P.rect(11, 6, 4, 4, Mat.PRIMARY, 200); // horse
+  P.px(15, 7, Mat.PRIMARY, 180);
+  P.px(15, 8, Mat.PRIMARY, 180);
+}
+
+function drawLoco(P: Painter, steam: boolean): void {
+  P.rect(0, 5, 16, 6, Mat.PRIMARY, 200);
+  P.rect(0, 5, 16, 1, Mat.PRIMARY, 225);
+  if (steam) {
+    P.fixedRect(11, 7, 2, 2, DARK);
+    P.fixedRect(2, 6, 4, 4, [60, 56, 54]);
+  } else {
+    P.fixedRect(13, 6, 2, 4, GLASS);
+    P.rect(4, 7, 7, 2, Mat.SECONDARY, 200);
+  }
+  P.px(15, 6, Mat.EMISSIVE, 200, [255, 240, 190]);
+  P.px(15, 9, Mat.EMISSIVE, 200, [255, 240, 190]);
+}
+
+function drawWagon(P: Painter): void {
+  P.rect(0, 5, 15, 6, Mat.SECONDARY, 200);
+  P.rect(0, 5, 15, 1, Mat.SECONDARY, 225);
+  for (let x = 2; x < 14; x += 3) P.fixed(x, 7, [0, 0, 0].map((v) => v + 40) as RGB);
+}
+
+function drawHighSpeed(P: Painter, head: boolean): void {
+  P.fixedRect(0, 5, 16, 6, [232, 234, 236]);
+  P.rect(0, 9, 16, 1, Mat.PRIMARY, 200);
+  if (head) {
+    P.clear(15, 5);
+    P.clear(15, 10);
+    P.fixedRect(12, 6, 2, 4, GLASS);
+  } else for (let x = 1; x < 15; x += 3) P.fixedRect(x, 6, 2, 1, GLASS);
+}
+
+function drawJet(P: Painter): void {
+  // 32×32 cell: fuselage along x, swept wings, tail.
+  P.rect(3, 15, 26, 3, Mat.PRIMARY, 215);
+  P.rect(29, 16, 2, 1, Mat.PRIMARY, 190);
+  P.rect(5, 16, 22, 1, Mat.SECONDARY, 200);
+  for (let k = 0; k < 9; k++) {
+    P.rect(14 - Math.floor(k * 0.5), 14 - k, 4, 1, Mat.PRIMARY, 200);
+    P.rect(14 - Math.floor(k * 0.5), 18 + k, 4, 1, Mat.PRIMARY, 185);
+  }
+  for (let k = 0; k < 4; k++) {
+    P.rect(3, 14 - k, 3, 1, Mat.PRIMARY, 200);
+    P.rect(3, 18 + k, 3, 1, Mat.PRIMARY, 185);
+  }
+  P.fixedRect(26, 15, 2, 3, GLASS);
+  P.px(11, 6, Mat.EMISSIVE, 200, [255, 60, 60]);
+  P.px(11, 26, Mat.EMISSIVE, 200, [60, 255, 90]);
+}
+
+function drawProp(P: Painter): void {
+  P.rect(3, 7, 11, 2, Mat.PRIMARY, 210);
+  P.rect(7, 2, 3, 12, Mat.PRIMARY, 195);
+  P.rect(3, 5, 2, 6, Mat.PRIMARY, 190);
+  P.fixedRect(14, 5, 1, 6, [80, 80, 80]);
+  P.fixed(11, 7, GLASS);
+}
+
+function drawCargoShip(P: Painter): void {
+  // 32×16: hull, containers, bridge.
+  P.fixedRect(1, 4, 28, 8, [60, 64, 72]);
+  P.clear(1, 4);
+  P.clear(1, 11);
+  for (let x = 30; x < 32; x++) for (let y = 6; y < 10; y++) P.fixed(x - 1, y, [60, 64, 72]);
+  const cols: RGB[] = [[176, 60, 48], [46, 92, 160], [70, 140, 80], [214, 132, 40], [150, 150, 150]];
+  for (let x = 5; x < 24; x += 3) for (let y = 5; y < 11; y += 2) P.fixedRect(x, y, 2, 1, cols[(x * 7 + y * 3) % cols.length]);
+  P.fixedRect(3, 5, 2, 6, WHITE);
+  P.rect(25, 5, 3, 6, Mat.PRIMARY, 200);
+}
+
+function drawFerry(P: Painter): void {
+  P.fixedRect(2, 4, 26, 8, [238, 238, 236]);
+  P.clear(2, 4);
+  P.clear(2, 11);
+  P.fixedRect(28, 6, 2, 4, [238, 238, 236]);
+  P.rect(5, 6, 18, 4, Mat.PRIMARY, 210);
+  for (let x = 6; x < 22; x += 2) P.fixed(x, 5, GLASS);
+  P.fixedRect(11, 7, 3, 2, [200, 60, 50]);
+}
+
+function drawSailboat(P: Painter): void {
+  P.fixedRect(3, 6, 10, 4, WOOD);
+  P.fixedRect(13, 7, 2, 2, WOOD);
+  P.fixedRect(6, 2, 1, 12, [90, 70, 50]);
+  P.rect(7, 3, 2, 10, Mat.PRIMARY, 220);
+}
+
+function drawCanoe(P: Painter): void {
+  P.fixedRect(4, 7, 9, 2, WOOD);
+  P.fixed(13, 7, WOOD);
+  P.rect(7, 6, 2, 1, Mat.SKIN, 200);
+  P.fixedRect(9, 5, 1, 6, [150, 120, 80]);
+}
+
+function drawFishingBoat(P: Painter): void {
+  P.fixedRect(3, 5, 10, 6, [200, 60, 48]);
+  P.fixedRect(13, 6, 2, 4, [200, 60, 48]);
+  P.fixedRect(4, 6, 8, 4, [230, 226, 214]);
+  P.fixedRect(9, 6, 2, 4, [90, 90, 96]);
+  P.fixedRect(4, 7, 1, 2, [60, 60, 60]);
+}
+
+function drawRocket(P: Painter): void {
+  P.fixedRect(6, 1, 4, 13, [236, 236, 236]);
+  P.fixedRect(7, 0, 2, 1, [236, 236, 236]);
+  P.fixedRect(4, 11, 2, 4, [200, 40, 36]);
+  P.fixedRect(10, 11, 2, 4, [200, 40, 36]);
+  P.fixed(7, 4, DARK);
+}
+
+let cached: PixelAtlas | null = null;
+
+/** Builds (once) the atlas of every pixel-art sprite. */
+export function buildPixelAtlas(): PixelAtlas {
+  if (cached) return cached;
+  const P = new Painter();
+  // People: body per age class, outfit and frame; hair per head size and style.
+  for (let age = 0; age < 4; age++) {
+    for (let o = 0; o < OUTFIT_COUNT; o++) {
+      for (let f = 0; f < FRAMES; f++) {
+        P.begin(`body:${age}:${o}:${f}`);
+        drawBody(P, age, o, f);
+      }
+    }
+  }
+  for (let head = 0; head < 2; head++) {
+    for (let st = 0; st < 8; st++) {
+      P.begin(`hair:${head}:${st}`);
+      drawHair(P, head === 0 ? AgeClass.CHILD : AgeClass.MAN, st);
+    }
+  }
+  // Animals: two frames each.
+  for (let a = 0; a < ANIMAL_ART.length; a++) {
+    for (let f = 0; f < 2; f++) {
+      P.begin(`animal:${a}:${f}`);
+      ANIMAL_ART[a](P, f === 0 ? 0 : 1 + (a % 2));
+    }
+  }
+  // Vehicles.
+  P.begin('car');
+  drawCar(P);
+  P.begin('truck');
+  drawTruck(P);
+  P.begin('bus');
+  drawBus(P);
+  P.begin('moto');
+  drawMoto(P);
+  P.begin('cart');
+  drawCart(P);
+  P.begin('loco_steam');
+  drawLoco(P, true);
+  P.begin('loco');
+  drawLoco(P, false);
+  P.begin('wagon');
+  drawWagon(P);
+  P.begin('hsr_head');
+  drawHighSpeed(P, true);
+  P.begin('hsr_car');
+  drawHighSpeed(P, false);
+  P.begin('prop');
+  drawProp(P);
+  P.begin('sailboat');
+  drawSailboat(P);
+  P.begin('canoe');
+  drawCanoe(P);
+  P.begin('fishing');
+  drawFishingBoat(P);
+  P.begin('rocket');
+  drawRocket(P);
+  P.begin('jet', 32, 32);
+  drawJet(P);
+  P.begin('cargo', 32, 16);
+  drawCargoShip(P);
+  P.begin('ferry', 32, 16);
+  drawFerry(P);
+  cached = { color: P.color, material: P.material, rects: P.rects };
+  return cached;
+}
+
+/** Outfit of a person, from occupation, sex, age, era and role. */
+export function outfitFor(job: number, era: number, ruler: boolean, female: boolean): number {
+  if (ruler) return era >= 9 ? Outfit.SUIT : Outfit.NOBLE;
+  if (era <= 2) return Outfit.PRIMITIVE;
+  // Jobs (see sim/types Job): 1 forager … 30 unemployed.
+  switch (job) {
+    case 4:
+    case 5:
+      return era >= 7 ? Outfit.FARMER : Outfit.TUNIC;
+    case 1:
+    case 2:
+    case 3:
+    case 6:
+      return era >= 8 ? Outfit.WORKER : Outfit.TUNIC;
+    case 7:
+    case 14:
+      return era >= 9 ? Outfit.WORKER : Outfit.TUNIC;
+    case 8:
+      return era >= 9 ? Outfit.BUILDER : Outfit.TUNIC;
+    case 11:
+    case 18:
+      return era >= 8 ? Outfit.DOCTOR : Outfit.TUNIC;
+    case 12:
+      return Outfit.NOBLE;
+    case 13:
+    case 20:
+      return era >= 9 ? Outfit.SCIENTIST : Outfit.TUNIC;
+    case 17:
+      return era >= 8 ? Outfit.TEACHER : Outfit.TUNIC;
+    case 21:
+      return era >= 8 ? Outfit.POLICE : Outfit.ARMOR;
+    case 22:
+      return era >= 9 ? Outfit.SOLDIER : Outfit.ARMOR;
+    case 23:
+    case 24:
+      return era >= 9 ? Outfit.SUIT : Outfit.NOBLE;
+    case 16:
+      return era >= 10 ? Outfit.DRIVER : Outfit.TUNIC;
+    case 15:
+    case 9:
+    case 10:
+      return era >= 8 ? Outfit.MERCHANT : Outfit.TUNIC;
+    case 28:
+      return era >= 9 ? Outfit.STUDENT : Outfit.TUNIC;
+    case 29:
+      return Outfit.ELDER;
+    case 25:
+    case 19:
+    case 27:
+      return era >= 10 ? (female ? Outfit.TEACHER : Outfit.SUIT) : Outfit.TUNIC;
+    default:
+      return era >= 10 ? Outfit.CASUAL : Outfit.TUNIC;
+  }
+}
+
+/** Skin tones (0 lightest … 7 darkest), sRGB. */
+export const SKIN_TONES: RGB[] = [
+  [246, 214, 190], [236, 196, 164], [222, 178, 140], [200, 150, 110], [172, 120, 84], [140, 94, 64], [110, 72, 50], [82, 54, 40],
+];
+/** Hair colours: black, dark brown, brown, light brown, blond, red, grey, white. */
+export const HAIR_COLORS: RGB[] = [
+  [28, 24, 24], [60, 40, 30], [96, 64, 40], [140, 100, 64], [214, 180, 110], [170, 74, 40], [150, 150, 150], [226, 226, 222],
+];

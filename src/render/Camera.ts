@@ -12,7 +12,7 @@ export class Camera {
   viewW = 1;
   viewH = 1;
   minZoom = 0.5;
-  maxZoom = 190;
+  maxZoom = 640;
 
   private targetZoom = 1;
   private anchor: { sx: number; sy: number; wx: number; wy: number } | null = null;

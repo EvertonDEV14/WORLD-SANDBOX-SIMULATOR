@@ -1,4 +1,6 @@
 import { hashString } from '../core/rng';
+import { seedWildlife } from '../sim/animals';
+import { START_ERAS, bootstrapEra } from '../sim/bootstrap';
 import { loadGame } from '../sim/save';
 import { DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
 import { compact, confirmClick, h, num } from '../ui/dom';
@@ -8,13 +10,17 @@ import { generateWorldAsync } from '../world/gen/client';
 import { Game } from './Game';
 import { deleteSave, importSave, listSaves, readSave } from './storage';
 
-export const VERSION = '0.1.0';
+export const VERSION = '1.0.0';
 
 interface NewWorldOptions {
   name: string;
   params: WorldParams;
   config: SimConfig;
   bands: number;
+  /** −1: humanity starts as bands of foragers; otherwise the era the world begins in. */
+  startEra: number;
+  /** Countries to create when starting in a later era (0 = automatic). */
+  countries: number;
 }
 
 /** Application shell: start menu → world generation → running game. */
@@ -37,8 +43,10 @@ export class App {
         {
           name: 'Mundo de teste',
           params: { ...DEFAULT_WORLD_PARAMS, seed: n('seed', 777), width: n('w', 1024) },
-          config: { ...DEFAULT_SIM_CONFIG, pace: n('pace', 1) },
+          config: { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace: n('pace', 1) },
           bands: n('bands', 8),
+          startEra: n('era', -1),
+          countries: n('countries', 0),
         },
         n('years', 0),
       );
@@ -65,6 +73,9 @@ export class App {
       bands: 12,
       pace: 1,
       detail: 16000,
+      era: 11,
+      countries: 0,
+      mode: 'era' as 'zero' | 'era',
     };
     const field = (label: string, control: HTMLElement, value?: HTMLElement): HTMLElement => h('div', { class: 'field' }, h('label', null, label, value ?? null), control);
     const range = (label: string, key: keyof typeof state, min: number, max: number, step: number, fmt: (v: number) => string): HTMLElement => {
@@ -94,9 +105,32 @@ export class App {
     const savesEl = h('div', { class: 'saves' });
     const importInput = h('input', { type: 'file', accept: '.wsim', class: 'hidden' });
 
+    const zeroBtn = h('button', { class: 'mode' }, h('b', null, 'Civilização do Zero'), h('span', null, 'A humanidade começa na Idade da Pedra e precisa descobrir tudo: ferramentas, fogo, agricultura, metais.'));
+    const eraBtn = h('button', { class: 'mode' }, h('b', null, 'Mundo Moderno / outras épocas'), h('span', null, 'Países, cidades, governos, empresas e economias já formados — da Antiguidade ao mundo atual.'));
+    const eraSelect = h('select');
+    for (const e of START_ERAS) if (e.id >= 0) eraSelect.appendChild(h('option', { value: e.id }, `${e.name} — ${e.hint}`));
+    eraSelect.value = String(state.era);
+    eraSelect.addEventListener('change', () => (state.era = Number(eraSelect.value)));
+    const eraField = field('Época inicial', eraSelect);
+    const countriesField = range('Países', 'countries', 0, 40, 1, (v) => (v === 0 ? 'automático' : String(v)));
+    const modes = h('div', { class: 'modes' }, eraBtn, zeroBtn);
+    const bandsField = range('Primeiros grupos humanos', 'bands', 0, 30, 1, (v) => (v === 0 ? 'nenhum (planeta vazio)' : `${v} bandos`));
+    const setMode = (m: 'zero' | 'era'): void => {
+      state.mode = m;
+      zeroBtn.classList.toggle('active', m === 'zero');
+      eraBtn.classList.toggle('active', m === 'era');
+      eraField.classList.toggle('hidden', m !== 'era');
+      countriesField.classList.toggle('hidden', m !== 'era');
+      bandsField.classList.toggle('hidden', m !== 'zero');
+    };
+    zeroBtn.addEventListener('click', () => setMode('zero'));
+    eraBtn.addEventListener('click', () => setMode('era'));
+
     const form = h(
       'div',
       { class: 'form' },
+      eraField,
+      countriesField,
       field('Nome do mundo', nameInput),
       field('Semente', seedInput),
       select('Tamanho do planeta', 'width', [
@@ -109,7 +143,7 @@ export class App {
       range('Relevo', 'relief', 60, 150, 5, (v) => (v < 85 ? 'suave' : v > 120 ? 'acidentado' : 'equilibrado')),
       range('Temperatura global', 'temp', -8, 8, 1, (v) => (v === 0 ? 'como a Terra' : `${v > 0 ? '+' : ''}${v} °C`)),
       range('Umidade global', 'humidity', 60, 150, 5, (v) => `${v}%`),
-      range('Primeiros grupos humanos', 'bands', 0, 30, 1, (v) => (v === 0 ? 'nenhum (planeta vazio)' : `${v} bandos`)),
+      bandsField,
       select('Ritmo do progresso', 'pace', [
         [0.5, 'Lento (mais realista)'],
         [1, 'Normal'],
@@ -123,12 +157,7 @@ export class App {
       ]),
     );
 
-    const modes = h(
-      'div',
-      { class: 'modes' },
-      h('button', { class: 'mode active' }, h('b', null, 'Civilização do Zero'), h('span', null, 'A humanidade começa na Idade da Pedra e precisa descobrir tudo: ferramentas, fogo, agricultura, metais.')),
-      h('button', { class: 'mode', disabled: true }, h('b', null, 'Mundo Moderno'), h('span', null, 'Países, cidades, governos e economias contemporâneas.'), h('em', null, 'Em desenvolvimento')),
-    );
+
 
     const card = h(
       'div',
@@ -146,11 +175,12 @@ export class App {
       { class: 'brand' },
       h('div', { class: 'tag' }, 'Simulador de mundos e civilizações'),
       h('h1', null, 'WORLD', h('br'), 'SIMULATOR'),
-      h('p', null, 'Gere um planeta com geologia, clima e biomas reais. Coloque nele os primeiros humanos e acompanhe — ou altere — milhares de anos de história.'),
-      h('div', { class: 'version' }, `Versão ${VERSION} · primeira versão jogável`),
+      h('p', null, 'Gere um planeta com geologia, clima e biomas reais. Comece com os primeiros humanos ou com um mundo moderno de países, metrópoles, empresas e eleições — e acompanhe, ou altere, a história.'),
+      h('div', { class: 'version' }, `Versão ${VERSION}`),
     );
     this.menuEl = h('div', { class: 'menu' }, h('div', { class: 'menu-inner' }, brand, card));
     root.appendChild(this.menuEl);
+    setMode(state.mode);
 
     const setBusy = (busy: boolean): void => {
       createBtn.disabled = busy;
@@ -181,8 +211,10 @@ export class App {
           temperatureBias: state.temp,
           humidity: state.humidity / 100,
         },
-        config: { ...DEFAULT_SIM_CONFIG, pace: state.pace, maxIndividuals: state.detail },
+        config: { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace: state.pace, maxIndividuals: state.detail },
         bands: state.bands,
+        startEra: state.mode === 'era' ? state.era : -1,
+        countries: state.countries,
       };
       this.createWorld(opts, 0, onProgress).catch((e) => showError('Não foi possível criar o mundo: ' + (e as Error).message));
     });
@@ -237,7 +269,14 @@ export class App {
     await new Promise((r) => setTimeout(r, 20));
     const world = new World(buffers);
     const sim = new Simulation(world, opts.config);
-    if (opts.bands > 0) sim.seedHumanity(opts.bands);
+    if (opts.startEra >= 0) {
+      onProgress('Povoando o mundo…', 0);
+      await new Promise((r) => setTimeout(r, 20));
+      bootstrapEra(sim, opts.startEra, opts.countries, onProgress);
+    } else {
+      seedWildlife(sim);
+      if (opts.bands > 0) sim.seedHumanity(opts.bands);
+    }
     for (let d = 0; d < warmupYears * 365; d++) sim.stepDay();
     this.enterGame(sim, opts.name);
   }
@@ -260,9 +299,10 @@ export class App {
       const game = new Game(map, labels, sim.world, sim);
       this.game = game;
       this.hud = new Hud(game, this.gameEl, name, () => this.showMenu());
-      // Open on the cradle of humanity if there is one.
-      const first = sim.settlements.find((s) => s && s.alive);
-      if (first) game.camera.jumpTo(first.x, first.y, Math.max(game.camera.minZoom, 3.2));
+      // Open on the largest city (or the cradle of humanity).
+      let first: (typeof sim.settlements)[number] = null;
+      for (const s of sim.settlements) if (s && s.alive && (!first || s.population() > first.population())) first = s;
+      if (first) game.camera.jumpTo(first.x, first.y, Math.max(game.camera.minZoom, first.urbanTiles > 0 ? 6 : 3.2));
       const q = new URLSearchParams(location.search);
       if (q.has('z')) game.camera.jumpTo(Number(q.get('x') ?? first?.x ?? 0), Number(q.get('y') ?? first?.y ?? 0), Number(q.get('z')));
       if (q.has('speed')) game.setSpeed(Number(q.get('speed')));

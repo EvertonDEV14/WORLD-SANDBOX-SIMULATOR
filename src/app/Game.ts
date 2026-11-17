@@ -7,14 +7,15 @@ import { DEPOSITS } from '../world/resources';
 import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
-import { addSpring, applyBrush, createVillage, nearestSettlement, placeDeposit, rehydrate, type BrushOp } from '../sim/powers';
+import { addSpring, applyBrush, createVillage, nearestSettlement, placeDeposit, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
+import { flagImage } from '../ui/flags';
 import { Scene, type Label } from './Scene';
 
 export type ToolId =
-  | 'inspect' | BrushOp | 'spring' | 'deposit' | 'band' | 'village'
+  | 'inspect' | BrushOp | 'spring' | 'deposit' | 'band' | 'village' | 'protect' | 'unprotect' | 'animal'
   | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave';
 
 const BRUSH_TOOLS = new Set<string>(['raise', 'lower', 'smooth', 'forest', 'clear', 'fertile', 'barren', 'warm', 'cool', 'wet', 'dry']);
@@ -23,7 +24,7 @@ const TERRAIN_TOOLS = new Set<string>(['raise', 'lower', 'smooth']);
 export type LayerId = 'natural' | 'biomes' | 'temperature' | 'precipitation' | 'altitude' | 'political' | 'fertility' | 'resources' | 'population';
 
 export interface Selection {
-  kind: 'person' | 'settlement' | 'polity' | 'tile';
+  kind: 'person' | 'settlement' | 'polity' | 'tile' | 'animal' | 'company';
   id: number;
   x: number;
   y: number;
@@ -52,6 +53,8 @@ export class Game {
   depositType = 1;
   villagePop = 200;
   bandSize = 30;
+  animalSpecies = 0;
+  animalCount = 4;
   layer: LayerId = 'natural';
   showBorders = true;
   showClouds = true;
@@ -252,8 +255,18 @@ export class Game {
         }
       } else if (sel.kind === 'tile') {
         select = { x: sel.x + 0.5, y: sel.y + 0.5, radius: 0.55, alpha: 0.8 };
+      } else if (sel.kind === 'animal') {
+        const a = this.sim.animals;
+        const i = a.slotOf(sel.id);
+        if (i >= 0) {
+          sel.x = a.x[i];
+          sel.y = a.y[i];
+          select = { x: sel.x, y: sel.y, radius: 0.08, alpha: 1 };
+        }
       }
     }
+    const camNight = night(this.camera.x, this.camera.y);
+    const pixLight: [number, number, number] = [1.0 - 0.72 * camNight, 1.0 - 0.68 * camNight, 1.0 - 0.5 * camNight];
     let cursor: { x: number; y: number; radius: number; alpha: number } | null = null;
     if (this.cursor.inside && this.tool !== 'inspect') {
       cursor = { x: this.cursor.x, y: this.cursor.y, radius: this.toolRadius(), alpha: 0.9 };
@@ -266,6 +279,7 @@ export class Game {
       : this.layer === 'precipitation' ? MapMode.PRECIPITATION
       : this.layer === 'altitude' ? MapMode.ALTITUDE
       : this.layer === 'political' ? MapMode.POLITICAL
+      : this.layer === 'resources' ? MapMode.RESOURCES
       : MapMode.OVERLAY;
 
     this.renderer.render(
@@ -282,8 +296,11 @@ export class Game {
         clouds: this.showClouds && this.layer === 'natural' ? 0.75 : 0,
         borders: this.showBorders ? (this.layer === 'political' ? 1 : 0.5) : 0,
         cityLight: this.sim.firstTech[Tech.FIRE] > 0 ? 0.3 + 0.12 * this.sim.worldEra : 0,
+        pixLight: pixLight,
+        pixNight: camNight,
       },
       [this.scene.solid, this.scene.glow],
+      [this.scene.movers.ground, this.scene.movers.upright, this.scene.movers.air],
     );
     this.drawLabels();
   }
@@ -302,6 +319,8 @@ export class Game {
     if (t === 'drought' || t === 'rains' || t === 'coldwave' || t === 'heatwave') return Math.max(14, this.brushRadius * 4);
     if (t === 'band') return 7.5;
     if (t === 'village') return 7;
+    if (t === 'protect' || t === 'unprotect') return this.brushRadius;
+    if (t === 'animal') return 1.2;
     return 1;
   }
 
@@ -328,12 +347,24 @@ export class Game {
       data[o + 3] = 255;
     }
     this.renderer.setPalette(data);
+    // Provinces: a distinct shade per province (used for the dashed inner frontiers).
+    const prov = new Uint8Array(256 * 256 * 4);
+    for (const s of this.sim.settlements) {
+      if (!s || !s.alive || s.province <= 0) continue;
+      const o = s.id * 4;
+      const h = (s.province * 2654435761) >>> 0;
+      prov[o] = h & 255;
+      prov[o + 1] = (h >>> 8) & 255;
+      prov[o + 2] = (h >>> 16) & 255;
+      prov[o + 3] = 255;
+    }
+    this.renderer.setProvincePalette(prov);
   }
 
   /** CPU-built map layers (fertility, resources, population) uploaded as an overlay texture. */
   private syncOverlay(now: number): void {
     const layer = this.layer;
-    if (layer !== 'fertility' && layer !== 'resources' && layer !== 'population') {
+    if (layer !== 'fertility' && layer !== 'population') {
       this.overlayLayer = null;
       return;
     }
@@ -494,6 +525,17 @@ export class Game {
       else ctx.fillStyle = 'rgba(214,206,190,0.85)';
       ctx.strokeText(l.text, cx, cy);
       ctx.fillText(l.text, cx, cy);
+      // Countries carry their flag next to the name.
+      if (l.kind === 'polity') {
+        const pol = this.sim.polities[l.id];
+        const img = pol && pol.stage >= 2 ? flagImage(pol.flag) : null;
+        if (img) {
+          const fh = size * 0.95;
+          const fw = fh * 1.5;
+          ctx.drawImage(img, cx - w / 2 - fw - 8, cy - fh / 2, fw, fh);
+          box.x0 -= fw + 8;
+        }
+      }
       if (l.sub) {
         ctx.font = `400 10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
         ctx.letterSpacing = '0px';
@@ -608,6 +650,15 @@ export class Game {
       const pp = this.scene.people[best];
       return { kind: 'person', id: pp.uid, x: pp.x, y: pp.y };
     }
+    const an = this.scene.movers.animalsDrawn;
+    for (let k = 0; k < an.length; k++) {
+      const d = this.world.dist(w.x, w.y, an[k].x, an[k].y - 0.02);
+      if (d < bd) {
+        bd = d;
+        best = k;
+      }
+    }
+    if (best >= 0) return { kind: 'animal', id: an[best].uid, x: an[best].x, y: an[best].y };
     const s = nearestSettlement(this.sim, w.x, w.y, Math.max(0.8, 16 * px));
     if (s) return { kind: 'settlement', id: s.id, x: s.x, y: s.y };
     return { kind: 'tile', id: Math.floor(w.y) * this.world.w + Math.floor(w.x), x: Math.floor(w.x), y: Math.floor(w.y) };
@@ -671,6 +722,17 @@ export class Game {
         const s = land ? createVillage(sim, x, y, this.villagePop) : null;
         if (s) this.select({ kind: 'settlement', id: s.id, x: s.x, y: s.y });
         else this.onToast('Um povoado precisa de terra firme.');
+        break;
+      }
+      case 'protect':
+      case 'unprotect': {
+        const n = protectArea(sim, x, y, this.toolRadius(), t === 'protect');
+        this.onToast(t === 'protect' ? `Reserva natural criada: ${n.toLocaleString('pt-BR')} km² protegidos.` : `Proteção removida de ${n.toLocaleString('pt-BR')} km².`);
+        break;
+      }
+      case 'animal': {
+        const n = land ? spawnAnimals(sim, this.animalSpecies, x, y, this.animalCount) : 0;
+        if (n === 0) this.onToast('Os animais precisam de terra firme.');
         break;
       }
       case 'quake':

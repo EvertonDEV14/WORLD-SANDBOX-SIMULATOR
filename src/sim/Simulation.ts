@@ -184,6 +184,8 @@ export class Simulation {
   rulersPast = new Map<number, number>();
   /** World price of each mineral relative to its base value. */
   commodityPrice = new Float32Array(DEPOSITS.length).fill(1);
+  /** Names given by the player to people: uid → name. */
+  customNames = new Map<number, string>();
 
   private neighborCache = new Map<number, number[]>();
   private nativeCache = new Map<number, { crops: number[]; animals: number[] }>();
@@ -789,6 +791,8 @@ export class Simulation {
 
   personName(i: number): string {
     const p = this.people;
+    const custom = this.customNames.get(p.uid[i]);
+    if (custom) return custom;
     const style = NAME_STYLES[this.cultures[p.culture[i]].style];
     return composeName(style, p.given[i], p.family[i], p.sex[i] === Sex.FEMALE);
   }
@@ -796,6 +800,8 @@ export class Simulation {
   /** Name of anyone, living or dead (empty string if the record no longer exists). */
   nameOfUid(uid: number): string {
     if (uid === 0) return '';
+    const custom = this.customNames.get(uid);
+    if (custom) return custom;
     const s = this.people.slotOf(uid);
     if (s >= 0) return this.personName(s);
     const d = this.people.dead.get(uid);

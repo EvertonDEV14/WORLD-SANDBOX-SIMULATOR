@@ -7,6 +7,8 @@
  * zoomed in, snow lines and foliage follow the seasons, and night falls with the sun.
  */
 
+import { CITY_GLSL } from './city';
+
 export const TERRAIN_VS = /* glsl */ `#version 300 es
 in vec2 aPos;
 uniform vec2 uHalf;
@@ -163,6 +165,7 @@ vec4 ownerColor(vec2 p) {
   if (id == 0u) return vec4(0.0);
   return texelFetch(uPalette, ivec2(int(id & 255u), int(id >> 8u)), 0);
 }
+${CITY_GLSL}
 
 float cloudField(vec2 p, float humid) {
   vec2 wind = vec2(uTime * 0.9, uTime * 0.3);
@@ -322,9 +325,39 @@ void main() {
     ground = mix(ground, mix(farCol, fieldCol, fd), amount * (1.0 - rocky));
     F *= 1.0 - amount;
   }
+  float cityShade = 0.0;
+  float cityGlow = 0.0;
+  float cityCov = 0.0;
   if (urban > 0.01) {
     vec3 earth = srgb(150., 134., 110.) * (0.88 + 0.24 * n4.a);
-    ground = mix(ground, earth, clamp(urban * 1.2, 0.0, 1.0) * 0.85);
+    vec4 city = cityAt(p, px, T, uSun, cityShade, cityGlow);
+    cityCov = city.a * landCov;
+    // Villages (no urban fabric) keep the trampled earth look; towns get streets and roofs.
+    ground = mix(ground, earth, clamp(urban * 1.2, 0.0, 1.0) * 0.85 * (1.0 - city.a));
+    ground = mix(ground, city.rgb, city.a);
+    F *= 1.0 - city.a * (int(urbanAt(p).r * 255.0 + 0.5) == D_PARK ? 0.3 : 0.92);
+  }
+  // Mines and quarries.
+  if (uZoom > 2.0) {
+    vec4 mine = mineAt(p, px);
+    if (mine.a > 0.0) {
+      ground = mix(ground, mine.rgb, mine.a * smoothstep(2.0, 5.0, uZoom));
+      F *= 1.0 - mine.a;
+    }
+  }
+  // Roads and railways cut through fields and forests.
+  vec4 rd = roadsAt(p, px);
+  if (rd.x > 0.0) {
+    float era = mod(urbanAt(p).a * 255.0 + 0.5, 16.0);
+    vec3 rc = roadColor(rd.y, era) * (0.94 + 0.12 * n4.r);
+    // Lane markings on highways when close.
+    ground = mix(ground, rc, rd.x);
+    F *= 1.0 - rd.x;
+  }
+  if (rd.z > 0.0) {
+    vec3 railCol = mix(srgb(88., 76., 66.), srgb(52., 46., 44.), rd.w * smoothstep(0.08, 0.02, px));
+    ground = mix(ground, railCol, rd.z);
+    F *= 1.0 - rd.z;
   }
   if (burnt > 0.01) {
     ground = mix(ground, srgb(40., 36., 32.) * (0.8 + 0.5 * n3.r), burnt * 0.9);
@@ -453,6 +486,7 @@ void main() {
   float sunVis = smoothstep(0.0, 0.12, L.z);
   vec3 light = uAmbient * (0.62 + 0.38 * N.z) + uSunColor * ndl * shadow * sunVis;
 
+  light *= 1.0 - 0.45 * cityShade * sunVis;
   vec3 col = landCol * light;
 
   // Water shading: diffuse colour + sun glitter + sky reflection.
@@ -465,6 +499,11 @@ void main() {
   wcol = mix(wcol, srgb(232., 240., 248.) * light, floes);
   wcol = mix(wcol, srgb(214., 226., 236.) * (0.92 + 0.12 * n3.r) * light, frozen * 0.9);
   col = mix(col, wcol, waterCov);
+  // Bridges: roads and rails carried over rivers, lakes and straits.
+  if (waterCov > 0.05 && (rd.x > 0.0 || rd.z > 0.0)) {
+    vec3 deck = srgb(150., 148., 142.) * (uAmbient * 0.9 + uSunColor * 0.8 * sunVis);
+    col = mix(col, deck, max(rd.x, rd.z) * waterCov);
+  }
 
   // Lava glows by itself.
   if (lu.a > 0.01) {
@@ -489,8 +528,10 @@ void main() {
   // ── night lights of settlements ──
   if (uNight > 0.01 && urban > 0.01) {
     float sparkle = 0.55 + 0.9 * n4.r * n3.a;
-    col += vec3(1.0, 0.62, 0.26) * urban * uCityLight * uNight * sparkle * landCov;
+    float lamps = cityCov > 0.0 ? cityGlow : urban;
+    col += vec3(1.0, 0.66, 0.3) * lamps * uCityLight * uNight * sparkle * landCov * (cityCov > 0.0 ? 1.4 : 1.0);
   }
+  if (uNight > 0.01 && rd.x > 0.0 && rd.y >= 3.0) col += vec3(1.0, 0.7, 0.35) * rd.x * 0.25 * uNight * uCityLight;
 
   // ── data layers ──
   if (uMode != 0) {
@@ -520,6 +561,18 @@ void main() {
       vec4 ov = texture(uOverlay, uv);
       layer = lin(ov.rgb);
       a *= ov.a;
+    } else if (uMode == 7) {
+      vec4 m = texelFetch(uMinerals, wrapI(ivec2(floor(p))), 0) * 255.0 + 0.5;
+      int dep = int(m.r);
+      if (dep > 0 && dep < 18) {
+        layer = lin(uDepositColors[dep] / 255.0);
+        int fl = int(m.b);
+        a *= ((fl & 2) != 0 ? 0.95 : 0.55) * (0.45 + 0.55 * m.g / 255.0);
+        // Mined tiles get a hatch.
+        if ((fl & 4) != 0) layer *= 0.75 + 0.5 * step(0.5, fract((p.x + p.y) * 4.0));
+      } else {
+        a = 0.0;
+      }
     }
     col = mix(base, layer * (0.45 + 0.55 * lum * 3.0 + 0.25), a);
   }
@@ -537,10 +590,23 @@ void main() {
     }
     // Frontiers are drawn on land only: a coastline is already a visible limit.
     edge *= 1.0 - waterCov;
+    // Province frontiers: thin, inside a country only, once zoomed in a little.
+    float pedge = 0.0;
+    if (c0.a > 0.5 && edge < 0.5 && uZoom > 2.5) {
+      vec4 p0 = provColor(pw);
+      for (int k = 0; k < 4; k++) {
+        vec2 o = (k == 0 ? vec2(d, 0.) : k == 1 ? vec2(-d, 0.) : k == 2 ? vec2(0., d) : vec2(0., -d));
+        vec4 pn = provColor(pw + o);
+        vec3 df = abs(pn.rgb - p0.rgb);
+        if (pn.a > 0.5 && p0.a > 0.5 && df.r + df.g + df.b > 0.004) pedge = 1.0;
+      }
+      pedge *= (1.0 - waterCov) * smoothstep(2.5, 6.0, uZoom) * step(0.5, fract((p.x + p.y) * 2.0));
+    }
     if (c0.a > 0.5) {
       vec3 bc = lin(c0.rgb);
       col = mix(col, bc * 0.8 + 0.03, 0.10 * uBorders * (1.0 - waterCov));
       col = mix(col, bc * 1.15 + 0.05, edge * 0.8 * uBorders);
+      col = mix(col, vec3(0.92, 0.92, 0.88), pedge * 0.45 * uBorders);
     } else if (edge > 0.0) {
       col = mix(col, vec3(0.9), 0.5 * uBorders);
     }

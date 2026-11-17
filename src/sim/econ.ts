@@ -133,6 +133,7 @@ function markMines(sim: Simulation, s: Settlement, dep: number): void {
       world.tileFlags[i] |= TileFlag.DISCOVERED | TileFlag.MINE;
     }
   }
+  world.markDirty('deposit', cx - r, cy - r, cx + r, cy + r);
 }
 
 // ───────────────────────────── the national accounts ─────────────────────────────

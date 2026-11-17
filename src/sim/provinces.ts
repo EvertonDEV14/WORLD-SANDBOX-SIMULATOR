@@ -42,6 +42,7 @@ function attach(sim: Simulation, pr: Province, s: Settlement): void {
   const old = sim.provinces[s.province];
   if (old && old !== pr) old.settlements = old.settlements.filter((id) => id !== s.id);
   if (!pr.settlements.includes(s.id)) pr.settlements.push(s.id);
+  if (s.province !== pr.id) sim.paletteVersion++;
   s.province = pr.id;
 }
 

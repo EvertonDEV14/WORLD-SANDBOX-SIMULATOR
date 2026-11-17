@@ -2,10 +2,12 @@ import { hash3, hashFloat } from '../core/rng';
 import type { Camera } from '../render/Camera';
 import { Sprite, SpriteBuffer } from '../render/SpritePass';
 import { DAYS_PER_YEAR } from '../sim/Clock';
+import { polityDisplayName } from '../sim/country';
 import type { Simulation } from '../sim/Simulation';
 import type { Settlement } from '../sim/Settlement';
 import { Tech, eraOf } from '../sim/tech';
 import { Building, Job, Sex } from '../sim/types';
+import { Movers } from './Movers';
 
 /**
  * Turns the visible part of the simulation into sprites and labels.
@@ -88,12 +90,16 @@ export class Scene {
   drawnPeople = 0;
 
   private layouts = new Map<number, Layout>();
+  readonly movers: Movers;
 
-  constructor(private sim: Simulation) {}
+  constructor(private sim: Simulation) {
+    this.movers = new Movers(sim);
+  }
 
   setSimulation(sim: Simulation): void {
     this.sim = sim;
     this.layouts.clear();
+    this.movers.setSimulation(sim);
   }
 
   /** Village plan: dwellings on a jittered sunflower spiral, communal buildings at the heart. */
@@ -171,6 +177,7 @@ export class Scene {
    * @param nightAt  returns 0..1 darkness at a longitude/latitude (people sleep at night)
    */
   build(cam: Camera, animTime: number, opts: { showLabels: boolean; night: (x: number, y: number) => number }): void {
+    this.movers.build(cam, animTime, cam.zoom, opts.night(cam.x, cam.y));
     const sim = this.sim;
     const world = sim.world;
     this.solid.clear();
@@ -212,6 +219,8 @@ export class Scene {
       }
 
       if (zoom < ZOOM_BUILDINGS) continue;
+      // Towns are drawn by the terrain shader (streets and roofs) and their people by Movers.
+      if (s.urbanTiles > 0) continue;
 
       // ── buildings ──
       const layout = this.layoutFor(s);
@@ -297,6 +306,11 @@ export class Scene {
             y += Math.cos(animTime * 0.7 + uid * 1.3) * 0.03;
           }
         }
+        if (zoom >= 45) {
+          this.movers.pushVillager(x, y, Math.max(0.028, Math.min(0.075, 26 / zoom)), animTime, i, era);
+          this.people.push({ uid, x, y });
+          continue;
+        }
         const child = age < 13;
         const sz = personSize * (child ? 0.7 : 1);
         const tone = hash3(uid, 9, 9) / 4294967296;
@@ -312,6 +326,10 @@ export class Scene {
       }
       this.drawnPeople += members.length;
     }
+
+    // City people drawn by the movers are clickable too.
+    for (const q of this.movers.people) this.people.push(q);
+    this.movers.finish();
 
     // ── ruins ──
     if (zoom >= 4) {
@@ -363,8 +381,7 @@ export class Scene {
           const s = sim.settlements[sid];
           if (s && s.alive) popSum += s.population();
         }
-        const stageName = ['Bando', 'Tribo', 'Chefatura de', 'Reino de'][pol.stage];
-        this.labels.push({ x: cap.x, y: cap.y - 1.6 - 3 / Math.max(1, zoom), text: `${stageName} ${pol.name}`.toUpperCase(), sub: '', rank: 3 + Math.log10(popSum + 10) + pol.stage, kind: 'polity', id: pol.id, color: pol.color });
+        this.labels.push({ x: cap.x, y: cap.y - 1.6 - 3 / Math.max(1, zoom), text: polityDisplayName(pol).toUpperCase(), sub: '', rank: 3 + Math.log10(popSum + 10) + pol.stage, kind: 'polity', id: pol.id, color: pol.color });
       }
     }
   }

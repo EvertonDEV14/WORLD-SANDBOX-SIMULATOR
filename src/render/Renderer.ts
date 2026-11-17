@@ -1,8 +1,10 @@
 import { BIOMES } from '../world/biomes';
+import { DEPOSITS } from '../world/resources';
 import type { TileLayer, World } from '../world/World';
 import type { Camera } from './Camera';
 import { createProgram, createTexture, updateTextureRect, type GL, type Program } from './gl';
 import { TERRAIN_VS, terrainFS } from './shaders/terrain';
+import { PixelPass, type PixelBuffer } from './PixelPass';
 import { SpritePass, type SpriteBatch } from './SpritePass';
 import { CANOPY_SIZE, LUT_SIZE, NOISE_SIZE, makeCanopyTexture, makeGroundLut, makeNoiseTexture } from './textures';
 
@@ -14,6 +16,7 @@ export const MapMode = {
   ALTITUDE: 4,
   POLITICAL: 5,
   OVERLAY: 6,
+  RESOURCES: 7,
 } as const;
 
 export interface FrameParams {
@@ -32,6 +35,9 @@ export interface FrameParams {
   clouds: number;
   borders: number;
   cityLight: number;
+  /** Light on pixel sprites near the camera (sRGB multiplier) and darkness 0..1. */
+  pixLight?: [number, number, number];
+  pixNight?: number;
 }
 
 interface LayerTex {
@@ -48,6 +54,7 @@ interface LayerTex {
 export class Renderer {
   readonly gl: GL;
   readonly sprites: SpritePass;
+  readonly pixels: PixelPass;
   quality = 2;
   /** Fraction of device resolution actually rendered (lower = faster). */
   renderScale = 1;
@@ -61,7 +68,11 @@ export class Renderer {
   private lutTex: WebGLTexture;
   private overlayTex: WebGLTexture;
   private paletteTex: WebGLTexture;
+  private provPaletteTex: WebGLTexture;
+  private mineralTex: WebGLTexture | null = null;
+  private mineralBuf = new Uint8Array(0);
   private biomeColors: Float32Array;
+  private depositColors: Float32Array;
   private pixelRatio = 1;
   private cssW = 1;
   private cssH = 1;
@@ -103,6 +114,15 @@ export class Renderer {
     this.paletteTex = createTexture(gl, 256, 256, new Uint8Array(256 * 256 * 4), {
       ...rgba, filter: gl.NEAREST, wrapS: gl.CLAMP_TO_EDGE, wrapT: gl.CLAMP_TO_EDGE,
     });
+    this.provPaletteTex = createTexture(gl, 256, 256, new Uint8Array(256 * 256 * 4), {
+      ...rgba, filter: gl.NEAREST, wrapS: gl.CLAMP_TO_EDGE, wrapT: gl.CLAMP_TO_EDGE,
+    });
+    this.depositColors = new Float32Array(18 * 3);
+    for (let i = 0; i < DEPOSITS.length && i < 18; i++) {
+      this.depositColors[i * 3] = DEPOSITS[i].color[0];
+      this.depositColors[i * 3 + 1] = DEPOSITS[i].color[1];
+      this.depositColors[i * 3 + 2] = DEPOSITS[i].color[2];
+    }
     this.biomeColors = new Float32Array(20 * 3);
     for (let i = 0; i < BIOMES.length && i < 20; i++) {
       this.biomeColors[i * 3] = BIOMES[i].color[0] / 255;
@@ -110,6 +130,7 @@ export class Renderer {
       this.biomeColors[i * 3 + 2] = BIOMES[i].color[2] / 255;
     }
     this.sprites = new SpritePass(gl);
+    this.pixels = new PixelPass(gl);
   }
 
   private program(q: number): Program {
@@ -140,8 +161,31 @@ export class Renderer {
     mk('landuse', world.landuse, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
     mk('river', world.river, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, gl.NEAREST);
     mk('owner', world.owner, gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, gl.NEAREST);
+    mk('urban', world.urban, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
+    mk('roads', world.roads, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
+    // Minerals: deposit type and richness with the tile flags (discovered, mined, protected).
+    if (this.mineralTex) gl.deleteTexture(this.mineralTex);
+    this.mineralBuf = new Uint8Array(w * h * 4);
+    this.fillMinerals(0, 0, w - 1, h - 1);
+    this.mineralTex = createTexture(gl, w, h, this.mineralBuf, { internalFormat: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE, filter: gl.NEAREST, wrapS: gl.REPEAT, wrapT: gl.CLAMP_TO_EDGE });
+    world.takeDirty('deposit');
     // Everything is on the GPU now; clear pending dirty flags.
     for (const l of this.layers.keys()) world.takeDirty(l);
+  }
+
+  private fillMinerals(x0: number, y0: number, x1: number, y1: number): void {
+    const world = this.world;
+    if (!world) return;
+    const b = this.mineralBuf;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * world.w + x;
+        b[i * 4] = world.deposit[i * 2];
+        b[i * 4 + 1] = world.deposit[i * 2 + 1];
+        b[i * 4 + 2] = world.tileFlags[i];
+        b[i * 4 + 3] = 255;
+      }
+    }
   }
 
   /** Uploads the regions of each layer that changed since the last call. */
@@ -156,12 +200,26 @@ export class Renderer {
       landuse: world.landuse,
       river: world.river,
       owner: world.owner,
+      urban: world.urban,
+      roads: world.roads,
     };
     for (const [layer, lt] of this.layers) {
       const d = world.takeDirty(layer);
       if (!d) continue;
       updateTextureRect(gl, lt.tex, world.w, d.x0, d.y0, d.x1, d.y1, src[layer], lt.format, lt.type);
     }
+    const dm = world.takeDirty('deposit');
+    if (dm && this.mineralTex) {
+      this.fillMinerals(Math.max(0, dm.x0), Math.max(0, dm.y0), Math.min(world.w - 1, dm.x1), Math.min(world.h - 1, dm.y1));
+      updateTextureRect(gl, this.mineralTex, world.w, dm.x0, dm.y0, dm.x1, dm.y1, this.mineralBuf, gl.RGBA, gl.UNSIGNED_BYTE);
+    }
+  }
+
+  /** 256×256 RGBA lookup: settlement id → colour of its province (for the dashed inner frontiers). */
+  setProvincePalette(data: Uint8Array): void {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.provPaletteTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, data);
   }
 
   /** 256×256 RGBA lookup: settlement id → colour of the polity it belongs to (alpha 255 = owned). */
@@ -196,7 +254,7 @@ export class Renderer {
     }
   }
 
-  render(cam: Camera, f: FrameParams, batches: SpriteBatch[] = []): void {
+  render(cam: Camera, f: FrameParams, batches: SpriteBatch[] = [], pixelBatches: PixelBuffer[] = []): void {
     const gl = this.gl;
     const world = this.world;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -235,6 +293,7 @@ export class Renderer {
     gl.uniform1f(u.uBorders, f.borders);
     gl.uniform1f(u.uCityLight, f.cityLight);
     if (u.uBiomeColors) gl.uniform3fv(u.uBiomeColors, this.biomeColors);
+    if (u.uDepositColors) gl.uniform3fv(u.uDepositColors, this.depositColors);
 
     let unit = 0;
     const bind = (name: string, tex: WebGLTexture | undefined): void => {
@@ -255,10 +314,19 @@ export class Renderer {
     bind('uLut', this.lutTex);
     bind('uOverlay', this.overlayTex);
     bind('uPalette', this.paletteTex);
+    bind('uProvPalette', this.provPaletteTex);
+    bind('uUrban', this.layers.get('urban')?.tex);
+    bind('uRoads', this.layers.get('roads')?.tex);
+    bind('uMinerals', this.mineralTex ?? undefined);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
 
-    if (batches.length > 0) this.sprites.draw(cam, world.w, f, batches);
+    // Solid sprites, then pixel art (vehicles, people, animals, planes), then additive lights.
+    const solid = batches.filter((b) => !b.additive);
+    const glow = batches.filter((b) => b.additive);
+    if (solid.length > 0) this.sprites.draw(cam, world.w, f, solid);
+    if (pixelBatches.length > 0) this.pixels.draw(cam, world.w, f.pixLight ?? [1, 1, 1], f.pixNight ?? 0, pixelBatches);
+    if (glow.length > 0) this.sprites.draw(cam, world.w, f, glow);
     gl.activeTexture(gl.TEXTURE0);
   }
 }

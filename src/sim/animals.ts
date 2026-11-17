@@ -326,15 +326,19 @@ export function animalsDaily(sim: Simulation): void {
         continue;
       }
       const pos = home.position(d);
-      const r = sp.id >= 6 ? 0.6 : Math.min(6, 1.5 + home.reach * 0.25);
-      if (world.dist(a.x[i], a.y[i], pos.x, pos.y) > r * 1.3 || rng.chance(0.15)) {
+      // Livestock grazes on the farms around a town; dogs and cats live among the houses.
+      const town = Math.sqrt(home.urbanTiles) * 0.62;
+      const inner = sp.id >= 6 ? 0.1 : 0.8 + town;
+      const r = sp.id >= 6 ? 0.6 + town * 0.8 : Math.min(8, 1.5 + home.reach * 0.25);
+      const dNow = world.dist(a.x[i], a.y[i], pos.x, pos.y);
+      if (dNow > inner + r * 1.3 || (sp.id < 6 && dNow < inner * 0.9) || rng.chance(0.15)) {
         for (let k = 0; k < 5; k++) {
           const ang = rng.float() * Math.PI * 2;
-          const dist = (sp.id >= 6 ? 0.1 : 0.8) + rng.float() * r;
+          const dist = inner + rng.float() * r;
           const nx = pos.x + Math.cos(ang) * dist;
           const ny = pos.y + Math.sin(ang) * dist;
           const ti = clamp(Math.round(ny), 0, world.h - 1) * world.w + mod(Math.round(nx), world.w);
-          if (world.isWater(ti)) continue;
+          if (world.isWater(ti) || world.river[ti * 2 + 1] > 30) continue;
           a.x[i] = mod(nx, world.w);
           a.y[i] = ny;
           break;

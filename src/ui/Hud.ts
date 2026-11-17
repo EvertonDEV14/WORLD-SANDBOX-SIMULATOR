@@ -1,12 +1,21 @@
 import { Game, SPEED_LABELS, type LayerId, type Selection, type ToolId } from '../app/Game';
 import { exportSave, writeSave } from '../app/storage';
+import { SPECIES } from '../sim/animals';
 import { seasonName, yearOf } from '../sim/Clock';
+import { FLAG_EMBLEMS, FLAG_PATTERNS, Gov, type Polity } from '../sim/country';
+import { declareWar, endWarsOf, getRelation } from '../sim/diplomacy';
+import { holdElection } from '../sim/elections';
+import { changeGovernment } from '../sim/politics';
 import { worldSummary } from '../sim/queries';
+import { RULE_DEFS, RULE_PRESETS, type WorldRules } from '../sim/rules';
 import { ERA_NAMES } from '../sim/tech';
+import { PFlag } from '../sim/People';
 import { BIOMES } from '../world/biomes';
 import { DEPOSITS } from '../world/resources';
 import { compact, confirmClick, esc, h, isSandboxed, num } from './dom';
-import { WORLD_TABS, personPanel, polityPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
+import { flagSvg } from './flags';
+import { WINDOWS, animalPanel, cityEconomyHtml, companyPanel, countryPanel, personModernHtml, windowHtml, type WindowState } from './modern';
+import { WORLD_TABS, personPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
 
 interface ToolDef {
   id: ToolId;
@@ -14,7 +23,15 @@ interface ToolDef {
   hint: string;
   radius?: boolean;
   strength?: string;
-  extra?: 'deposit' | 'village' | 'band';
+  extra?: 'deposit' | 'village' | 'band' | 'animal';
+}
+
+/** An entry of a dock tray: a power (tool), a window or a map layer. */
+interface TrayItem {
+  tool?: ToolDef;
+  win?: string;
+  layer?: LayerId;
+  label?: string;
 }
 
 const ICON: Record<string, string> = {
@@ -24,6 +41,20 @@ const ICON: Record<string, string> = {
   cloud: '<path d="M4.5 12a3 3 0 010-6 4 4 0 017.6 1A2.5 2.5 0 0112 12z"/>',
   people: '<circle cx="5.5" cy="5.5" r="2"/><circle cx="11" cy="6.5" r="1.6"/><path d="M1.5 13c0-2.5 2-4 4-4s4 1.5 4 4M9.5 13c0-1.8 1-3 2.3-3 1.4 0 2.7 1.2 2.7 3"/>',
   bolt: '<path d="M9 1L3 9h4l-1 6 6-8H8z"/>',
+  water: '<path d="M8 1.5C8 1.5 3 7 3 10a5 5 0 0010 0c0-3-5-8.5-5-8.5z"/>',
+  tree: '<path d="M8 1L3.5 8h2L3 12h10l-2.5-4h2z"/><path d="M8 12v3"/>',
+  paw: '<circle cx="4" cy="7" r="1.4"/><circle cx="12" cy="7" r="1.4"/><circle cx="6.2" cy="4" r="1.3"/><circle cx="9.8" cy="4" r="1.3"/><path d="M5 12.5c0-2 1.4-3.5 3-3.5s3 1.5 3 3.5c0 1-1 1.5-3 1.5s-3-.5-3-1.5z"/>',
+  temple: '<path d="M2 6l6-4 6 4M3 6v7M13 6v7M6 7v5M10 7v5M1.5 13.5h13"/>',
+  flag: '<path d="M3 15V1.5M3 2h9l-2 3 2 3H3"/>',
+  city: '<path d="M1.5 14.5h13M2.5 14.5V8h3v6.5M5.5 14.5V3h4v11.5M9.5 14.5V6h4v8.5"/>',
+  gem: '<path d="M4 2h8l3 4-7 8-7-8z"/><path d="M1 6h14M6 2L5 6l3 8M10 2l1 4-3 8"/>',
+  coin: '<circle cx="8" cy="8" r="6.2"/><path d="M10 5.5C9.5 4.8 8.8 4.5 8 4.5c-1.3 0-2.2.7-2.2 1.7 0 2.4 4.6 1.2 4.6 3.6 0 1-.9 1.7-2.4 1.7-.9 0-1.7-.4-2.2-1M8 3v1.5M8 11.5V13"/>',
+  vote: '<path d="M2 9h12v5H2z"/><path d="M5 9l1-6h5l-1 6M7 6l1.5 1.5L11 4"/>',
+  swords: '<path d="M2 2l9 9M14 2L5 11M10.5 12.5l2-2 2 2-2 2zM5.5 12.5l-2-2-2 2 2 2z"/>',
+  news: '<path d="M2 3h10v10H3a1 1 0 01-1-1z"/><path d="M12 6h2v6a1 1 0 01-2 0M4.5 5.5h5M4.5 8h5M4.5 10.5h3"/>',
+  brush: '<path d="M14 2L7 9M7 9c-1.5-.5-3 .5-3 2 0 1-1 2-2.5 2.5C3 15 6 15 7 13c.8-1.4 1.2-2.6 0-4z"/>',
+  rules: '<path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="8" r="1.5"/><circle cx="7" cy="12" r="1.5"/>',
+  star: '<path d="M8 1.5l1.9 4.1 4.5.5-3.4 3 1 4.4L8 11.2l-4 2.3 1-4.4-3.4-3 4.5-.5z"/>',
 };
 
 function icon(name: string): string {
@@ -47,6 +78,9 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
       { id: 'fertile', label: 'Fertilizar solo', hint: 'Enriquece o solo: lavouras futuras renderão mais.', radius: true, strength: 'Intensidade' },
       { id: 'barren', label: 'Empobrecer solo', hint: 'Esgota o solo.', radius: true, strength: 'Intensidade' },
       { id: 'deposit', label: 'Criar jazida mineral', hint: 'Coloca um depósito mineral no subsolo. Só será útil a quem souber explorá-lo.', radius: true, extra: 'deposit' },
+      { id: 'protect', label: 'Criar reserva natural', hint: 'Protege a área: nada de lavouras, cidades ou corte de árvores. A floresta se recupera mais depressa.', radius: true },
+      { id: 'unprotect', label: 'Remover proteção', hint: 'Libera a área para uso humano.', radius: true },
+      { id: 'animal', label: 'Criar animais', hint: 'Faz surgir animais da espécie escolhida. Animais domésticos passam a pertencer ao povoado mais próximo.', extra: 'animal' },
     ],
   },
   {
@@ -80,6 +114,32 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
   },
 ];
 
+const T = (id: ToolId): ToolDef => {
+  for (const g of TOOL_GROUPS) for (const t of g.tools) if (t.id === id) return t;
+  throw new Error(`tool ${id}`);
+};
+
+/** The bottom dock: every category of power and information, as in a god game's toolbar. */
+const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
+  { name: 'Observar', icon: 'eye', items: [{ tool: T('inspect') }] },
+  { name: 'Terreno', icon: 'mountain', items: [{ tool: T('raise') }, { tool: T('lower') }, { tool: T('smooth') }, { layer: 'altitude' }] },
+  { name: 'Água', icon: 'water', items: [{ tool: T('spring') }, { tool: T('flood') }, { tool: T('rains') }, { layer: 'precipitation' }] },
+  { name: 'Vegetação', icon: 'tree', items: [{ tool: T('forest') }, { tool: T('clear') }, { tool: T('protect') }, { tool: T('unprotect') }, { tool: T('fertile') }, { tool: T('barren') }, { layer: 'biomes' }, { layer: 'fertility' }] },
+  { name: 'Animais', icon: 'paw', items: [{ tool: T('animal') }, { win: 'favorites' }] },
+  { name: 'Humanos', icon: 'people', items: [{ tool: T('band') }, { win: 'favorites' }, { layer: 'population' }] },
+  { name: 'Civilizações', icon: 'temple', items: [{ tool: T('village') }, { win: 'countries' }, { win: 'stats' }] },
+  { name: 'Países', icon: 'flag', items: [{ win: 'countries' }, { layer: 'political' }, { win: 'relations' }] },
+  { name: 'Cidades', icon: 'city', items: [{ win: 'cities' }, { layer: 'natural' }] },
+  { name: 'Recursos', icon: 'gem', items: [{ tool: T('deposit') }, { layer: 'resources' }] },
+  { name: 'Clima', icon: 'cloud', items: [{ tool: T('warm') }, { tool: T('cool') }, { tool: T('wet') }, { tool: T('dry') }, { tool: T('drought') }, { tool: T('coldwave') }, { tool: T('heatwave') }, { layer: 'temperature' }] },
+  { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'companies' }] },
+  { name: 'Política', icon: 'vote', items: [{ win: 'elections' }, { win: 'countries' }] },
+  { name: 'Guerras', icon: 'swords', items: [{ win: 'relations' }] },
+  { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('epidemic') }] },
+  { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
+  { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }] },
+];
+
 const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'natural', label: 'Natural (satélite)' },
   { id: 'biomes', label: 'Biomas' },
@@ -89,9 +149,9 @@ const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'fertility', label: 'Fertilidade do solo' },
   { id: 'resources', label: 'Recursos minerais' },
   { id: 'population', label: 'Densidade populacional' },
-  { id: 'political', label: 'Povos e territórios' },
+  { id: 'political', label: 'Países e territórios' },
 ];
-const FUTURE_LAYERS = ['Economia', 'Religiões', 'Infraestrutura'];
+const FUTURE_LAYERS = ['Religiões'];
 
 /** In-game interface: everything drawn on top of the map. */
 export class Hud {
@@ -103,7 +163,8 @@ export class Hud {
   private statPop!: HTMLElement;
   private statSet!: HTMLElement;
   private statPol!: HTMLElement;
-  private toolsEl!: HTMLElement;
+  private dockEl!: HTMLElement;
+  private trayEl!: HTMLElement;
   private optsEl!: HTMLElement;
   private panelEl!: HTMLElement;
   private feedEl!: HTMLElement;
@@ -112,6 +173,9 @@ export class Hud {
   private mainMenu!: HTMLElement;
   private minimap!: HTMLCanvasElement;
   private modalBack: HTMLElement | null = null;
+  private modalKind: 'world' | 'window' | 'dialog' = 'world';
+  private winId = '';
+  private winState: WindowState = { sub: 0, filter: '' };
 
   private panelTab = 0;
   private panelKey = '';
@@ -121,7 +185,7 @@ export class Hud {
   private feedVersion = -1;
   private timer = 0;
   private toastTimer = 0;
-  private openGroup = 0;
+  private openCat = -1;
   private lastUi = '';
 
   constructor(
@@ -136,7 +200,7 @@ export class Hud {
     game.onSelect = (sel) => this.onSelection(sel);
     game.onToast = (msg) => this.toast(msg);
     game.onToolUsed = () => this.syncTools();
-    this.timer = window.setInterval(() => this.refresh(), 220);
+    this.timer = window.setInterval(() => this.refresh(), 250);
     this.refresh();
   }
 
@@ -172,34 +236,33 @@ export class Hud {
         'div',
         { class: 'tb-group glass' },
         h('div', { class: 'stat' }, h('small', null, 'População'), this.statPop),
-        h('div', { class: 'stat opt' }, h('small', null, 'Povoados'), this.statSet),
-        h('div', { class: 'stat opt' }, h('small', null, 'Povos'), this.statPol),
+        h('div', { class: 'stat opt' }, h('small', null, 'Cidades'), this.statSet),
+        h('div', { class: 'stat opt' }, h('small', null, 'Países'), this.statPol),
       ),
       h('div', { class: 'spacer' }),
       h(
         'div',
         { class: 'tb-group glass' },
-        h('button', { class: 'tb-btn', onclick: () => this.toggleMenu(this.layerMenu) }, 'Camadas'),
+        h('button', { class: 'tb-btn', onclick: () => this.openWindow('news') }, 'Notícias'),
+        h('button', { class: 'tb-btn opt', onclick: () => this.openWindow('countries') }, 'Países'),
         h('button', { class: 'tb-btn', onclick: () => this.openWorld(0) }, 'Mundo'),
+        h('button', { class: 'tb-btn', onclick: () => this.toggleMenu(this.layerMenu) }, 'Camadas'),
         h('button', { class: 'tb-btn', onclick: () => this.toggleMenu(this.mainMenu) }, 'Menu'),
       ),
     );
 
-    // Tools.
-    this.toolsEl = h('div', { class: 'tools glass' });
-    TOOL_GROUPS.forEach((grp, gi) => {
-      const listEl = h('div', { class: 'tool-list' });
-      for (const t of grp.tools) {
-        listEl.appendChild(h('button', { class: 'tool', 'data-tool': t.id, onclick: () => { g.setTool(t.id); this.syncTools(); } }, t.label));
-      }
-      const head = h('button', { html: `${icon(grp.icon)}<span>${esc(grp.name)}</span>`, onclick: () => { this.openGroup = this.openGroup === gi ? -1 : gi; this.syncTools(); } });
-      this.toolsEl.appendChild(h('div', { class: 'tool-group', 'data-group': gi }, head, listEl));
+    // Bottom dock with its tray.
+    this.dockEl = h('div', { class: 'dock glass' });
+    DOCK.forEach((cat, ci) => {
+      this.dockEl.appendChild(h('button', { class: 'dock-btn', 'data-cat': ci, title: cat.name, html: `${icon(cat.icon)}<span>${esc(cat.name)}</span>`, onclick: () => this.openCategory(ci) }));
     });
+    this.trayEl = h('div', { class: 'tray glass hidden' });
     this.optsEl = h('div', { class: 'toolopts glass hidden' });
 
     // Info panel.
     this.panelEl = h('div', { class: 'panel glass hidden' });
     this.panelEl.addEventListener('click', (e) => this.onPanelClick(e));
+    this.panelEl.addEventListener('change', (e) => this.onPanelChange(e));
 
     // Event feed, minimap, toast.
     this.feedEl = h('div', { class: 'feed' });
@@ -226,11 +289,12 @@ export class Hud {
       // File downloads are blocked inside sandboxed hosts, so the option is only offered where it works.
       isSandboxed() ? null : h('button', { class: 'opt', onclick: () => this.save(true) }, 'Exportar para arquivo'),
       h('hr'),
+      h('button', { class: 'opt', onclick: () => this.openWindow('rules') }, 'Regras do mundo'),
       h('button', { class: 'opt', onclick: () => this.openWorld(5) }, 'Ajuda e controles'),
       exitBtn,
     );
 
-    this.root.append(top, this.toolsEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.layerMenu, this.mainMenu);
+    this.root.append(top, this.dockEl, this.trayEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.layerMenu, this.mainMenu);
     this.buildLayerMenu();
     this.syncTools();
   }
@@ -247,7 +311,7 @@ export class Hud {
     m.textContent = '';
     m.appendChild(h('h4', null, 'Camada do mapa'));
     for (const l of LAYERS) {
-      m.appendChild(h('button', { class: 'opt' + (g.layer === l.id ? ' active' : ''), onclick: () => { g.layer = l.id; this.buildLayerMenu(); } }, l.label));
+      m.appendChild(h('button', { class: 'opt' + (g.layer === l.id ? ' active' : ''), onclick: () => { g.layer = l.id; this.buildLayerMenu(); this.lastUi = ''; this.syncTools(); } }, l.label));
     }
     for (const name of FUTURE_LAYERS) m.appendChild(h('button', { class: 'opt', disabled: true, title: 'Ainda não implementado' }, name, h('small', null, 'em breve')));
     // Legend of the active layer.
@@ -259,6 +323,7 @@ export class Hud {
       const lg = h('div', { class: 'legend' });
       for (const d of DEPOSITS) if (d.id > 0) lg.appendChild(h('span', { html: `<i style="background:rgb(${d.color.join(',')})"></i>${esc(d.name)}` }));
       m.appendChild(lg);
+      m.appendChild(h('p', { class: 'note', style: 'padding:0 6px' }, 'Cores fortes: jazidas já descobertas; listradas: em exploração.'));
     }
     m.appendChild(h('hr'));
     const chk = (label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement => {
@@ -282,7 +347,47 @@ export class Hud {
     m.appendChild(q);
   }
 
-  // ───────────────────────────── tools ─────────────────────────────
+  // ───────────────────────────── dock and tools ─────────────────────────────
+
+  private openCategory(ci: number): void {
+    this.openCat = this.openCat === ci ? -1 : ci;
+    if (ci === 0) {
+      this.game.setTool('inspect');
+      this.openCat = -1;
+    }
+    this.lastUi = '';
+    this.syncTools();
+  }
+
+  private renderTray(): void {
+    const t = this.trayEl;
+    t.textContent = '';
+    if (this.openCat < 0) {
+      t.classList.add('hidden');
+      return;
+    }
+    const cat = DOCK[this.openCat];
+    t.classList.remove('hidden');
+    t.appendChild(h('div', { class: 'tray-title' }, cat.name));
+    const g = this.game;
+    for (const item of cat.items) {
+      if (item.tool) {
+        const def = item.tool;
+        t.appendChild(h('button', { class: 'tray-btn' + (g.tool === def.id ? ' active' : ''), title: def.hint, onclick: () => { g.setTool(def.id); this.lastUi = ''; this.syncTools(); } }, def.label));
+      } else if (item.win) {
+        const w = item.win === 'stats' ? { label: 'Estatísticas mundiais' } : WINDOWS.find((x) => x.id === item.win);
+        t.appendChild(h('button', { class: 'tray-btn win', onclick: () => (item.win === 'stats' ? this.openWorld(0) : this.openWindow(item.win as string)) }, `▤ ${w?.label ?? ''}`));
+      } else if (item.layer) {
+        const l = LAYERS.find((x) => x.id === item.layer);
+        t.appendChild(h('button', { class: 'tray-btn layer' + (g.layer === item.layer ? ' active' : ''), onclick: () => { g.layer = g.layer === item.layer ? 'natural' : (item.layer as LayerId); this.buildLayerMenu(); this.lastUi = ''; this.syncTools(); } }, `◫ ${l?.label ?? ''}`));
+      } else if (item.label === 'Renomear seleção') {
+        t.appendChild(h('button', { class: 'tray-btn', onclick: () => this.renameSelection() }, 'Renomear seleção'));
+      } else if (item.label === 'Bandeira do país') {
+        t.appendChild(h('button', { class: 'tray-btn', onclick: () => this.flagOfSelection() }, 'Bandeira do país selecionado'));
+      }
+    }
+    if (this.openCat === 15) t.appendChild(h('p', { class: 'note tray-note' }, 'Selecione uma pessoa, animal, cidade, estado, país ou empresa no mapa ou nas listas: os botões de personalização aparecem no painel dela.'));
+  }
 
   private findTool(id: ToolId): { def: ToolDef; group: number } | null {
     for (let gi = 0; gi < TOOL_GROUPS.length; gi++) for (const t of TOOL_GROUPS[gi].tools) if (t.id === id) return { def: t, group: gi };
@@ -291,11 +396,15 @@ export class Hud {
 
   private syncTools(): void {
     const g = this.game;
-    const key = `${g.tool}|${this.openGroup}`;
-    for (const el of Array.from(this.toolsEl.querySelectorAll<HTMLElement>('.tool'))) el.classList.toggle('active', el.dataset.tool === g.tool);
-    for (const el of Array.from(this.toolsEl.querySelectorAll<HTMLElement>('.tool-group'))) el.classList.toggle('open', Number(el.dataset.group) === this.openGroup);
+    const key = `${g.tool}|${this.openCat}|${g.layer}`;
+    for (const el of Array.from(this.dockEl.querySelectorAll<HTMLElement>('.dock-btn'))) {
+      const ci = Number(el.dataset.cat);
+      const hasTool = DOCK[ci].items.some((it) => it.tool && it.tool.id === g.tool);
+      el.classList.toggle('active', ci === this.openCat || (hasTool && g.tool !== 'inspect') || (ci === 0 && g.tool === 'inspect' && this.openCat < 0));
+    }
     if (key === this.lastUi) return;
     this.lastUi = key;
+    this.renderTray();
     const found = this.findTool(g.tool);
     const o = this.optsEl;
     o.textContent = '';
@@ -338,6 +447,13 @@ export class Hud {
       o.appendChild(slider('Habitantes', 50, 3000, 50, g.villagePop, (v) => num(v), (v) => (g.villagePop = v)));
     } else if (t.extra === 'band') {
       o.appendChild(slider('Pessoas', 12, 60, 1, g.bandSize, (v) => num(v), (v) => (g.bandSize = v)));
+    } else if (t.extra === 'animal') {
+      const sel = h('select');
+      for (const sp of SPECIES) sel.appendChild(h('option', { value: sp.id }, `${sp.name}${sp.domestic ? ' (doméstico)' : sp.predator ? ' (predador)' : ''}`));
+      sel.value = String(g.animalSpecies);
+      sel.addEventListener('change', () => (g.animalSpecies = Number(sel.value)));
+      o.appendChild(h('div', { class: 'field' }, h('label', null, 'Espécie'), sel));
+      o.appendChild(slider('Quantidade', 1, 20, 1, g.animalCount, (v) => num(v), (v) => (g.animalCount = v)));
     }
     o.appendChild(h('p', { style: 'margin:10px 0 0' }, t.radius ? 'Clique ou arraste sobre o mapa.' : 'Clique no mapa para aplicar.', ' ', h('span', { class: 'note' }, 'Esc volta a observar.')));
   }
@@ -356,9 +472,29 @@ export class Hud {
     const sel = this.game.selection;
     const sim = this.game.sim;
     if (!sel) return null;
-    if (sel.kind === 'person') return personPanel(sim, sel.id, this.panelTab);
-    if (sel.kind === 'settlement') return settlementPanel(sim, sel.id, this.panelTab);
-    if (sel.kind === 'polity') return polityPanel(sim, sel.id, this.panelTab);
+    if (sel.kind === 'person') {
+      const v = personPanel(sim, sel.id, this.panelTab);
+      if (v && this.panelTab === 0) v.html = personModernHtml(sim, sel.id) + v.html;
+      return v;
+    }
+    if (sel.kind === 'settlement') {
+      const s = sim.settlements[sel.id];
+      if (!s || !s.alive) return null;
+      const modern = sim.polities[s.polity]?.stage >= 3;
+      if (modern && this.panelTab === 5) {
+        const base = settlementPanel(sim, sel.id, 0);
+        if (!base) return null;
+        return { ...base, tabs: [...base.tabs, 'Cidade'], html: cityEconomyHtml(sim, s) };
+      }
+      const v = settlementPanel(sim, sel.id, this.panelTab);
+      if (!v) return null;
+      if (modern) v.tabs = [...v.tabs, 'Cidade'];
+      if (this.panelTab === 0) v.html += `<div class="actions"><button class="btn small" data-act="rename-city">Renomear cidade</button></div>`;
+      return v;
+    }
+    if (sel.kind === 'polity') return countryPanel(sim, sel.id, this.panelTab);
+    if (sel.kind === 'company') return companyPanel(sim, sel.id);
+    if (sel.kind === 'animal') return animalPanel(sim, sel.id);
     return tilePanel(sim, sel.x, sel.y);
   }
 
@@ -382,6 +518,9 @@ export class Hud {
     el.classList.remove('hidden');
     gameEl.classList.add('has-panel');
     if (html === this.panelHtml) return;
+    // Do not rebuild while the player is using a control inside the panel.
+    const active = document.activeElement;
+    if (active && el.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) return;
     this.panelHtml = html;
     const body = el.querySelector('.panel-body');
     const scroll = body ? body.scrollTop : 0;
@@ -391,12 +530,160 @@ export class Hud {
   }
 
   private onPanelClick(e: Event): void {
-    const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-tab],[data-act],[data-goto]');
-    if (!target) return;
+    const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-tab],[data-act],[data-goto]');
+    if (!target || target.tagName === 'SELECT') return;
     this.follow(target);
   }
 
-  /** Resolves a cross-reference link from any panel or the world window. */
+  private onPanelChange(e: Event): void {
+    const t = e.target as HTMLSelectElement;
+    if (t.dataset.act === 'gov') {
+      const p = this.selectedPolity();
+      if (p) {
+        changeGovernment(this.game.sim, p, Number(t.value), 'intervenção divina');
+        this.toast('A forma de governo mudou.');
+        this.panelHtml = '';
+      }
+    }
+  }
+
+  private selectedPolity(): Polity | null {
+    const sel = this.game.selection;
+    if (!sel) return null;
+    const sim = this.game.sim;
+    if (sel.kind === 'polity') return sim.polities[sel.id] ?? null;
+    if (sel.kind === 'settlement') return sim.polities[sim.settlements[sel.id]?.polity ?? -1] ?? null;
+    return null;
+  }
+
+  /** God actions and personalisation from the panels. */
+  private async act(name: string, target: HTMLElement): Promise<void> {
+    const g = this.game;
+    const sim = g.sim;
+    const sel = g.selection;
+    const p = this.selectedPolity();
+    switch (name) {
+      case 'rename-person':
+        if (sel?.kind === 'person') {
+          const v = await this.askText('Novo nome da pessoa', sim.nameOfUid(sel.id));
+          if (v) sim.customNames.set(sel.id, v);
+        }
+        break;
+      case 'fav-person':
+        if (sel?.kind === 'person') {
+          const i = sim.people.slotOf(sel.id);
+          if (i >= 0) sim.people.flags[i] ^= PFlag.FAVORITE;
+          if (i >= 0 && sim.people.flags[i] & PFlag.FAVORITE) sim.people.flags[i] |= PFlag.NOTABLE;
+        }
+        break;
+      case 'fav-animal':
+        if (sel?.kind === 'animal') {
+          const i = sim.animals.slotOf(sel.id);
+          if (i >= 0) sim.animals.flags[i] ^= 1;
+        }
+        break;
+      case 'rename-animal':
+        if (sel?.kind === 'animal') {
+          const v = await this.askText('Nome do animal', sim.animals.names.get(sel.id) ?? '');
+          const i = sim.animals.slotOf(sel.id);
+          if (v && i >= 0) {
+            sim.animals.names.set(sel.id, v);
+            sim.animals.flags[i] |= 2;
+          }
+        }
+        break;
+      case 'rename-city':
+        if (sel?.kind === 'settlement') {
+          const s = sim.settlements[sel.id];
+          const v = s ? await this.askText('Novo nome da cidade', s.name) : null;
+          if (s && v) {
+            s.name = v;
+            sim.placeNames[s.placeId] = v;
+          }
+        }
+        break;
+      case 'rename-polity':
+        if (p) {
+          const v = await this.askText('Novo nome do país (ou nome completo, como “Reino Unido de …”)', p.customTitle || p.name);
+          if (v) {
+            if (/^(Reino|República|Império|Federação|Estados|Principado|Sultanato|Emirado|Confederação|União|Comunidade)\b/i.test(v)) p.customTitle = v;
+            else {
+              p.name = v;
+              p.customTitle = '';
+            }
+            sim.paletteVersion++;
+          }
+        }
+        break;
+      case 'rename-province': {
+        const pr = sim.provinces[Number(target.dataset.id)];
+        const v = pr ? await this.askText('Novo nome do estado/província', pr.name) : null;
+        if (pr && v) pr.name = v;
+        break;
+      }
+      case 'rename-company': {
+        const c = sim.companies[Number(target.dataset.id)];
+        const v = c ? await this.askText('Novo nome da empresa', c.name) : null;
+        if (c && v) {
+          c.name = v;
+          c.renamed = true;
+        }
+        break;
+      }
+      case 'flag':
+        if (p) this.flagEditor(p);
+        break;
+      case 'color':
+        if (p) {
+          const v = await this.askText('Cor no mapa (hexadecimal, ex.: #c0392b)', `#${p.color.map((c) => c.toString(16).padStart(2, '0')).join('')}`);
+          const m = v ? /^#?([0-9a-f]{6})$/i.exec(v.trim()) : null;
+          if (m) {
+            const n = parseInt(m[1], 16);
+            p.color = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+            sim.paletteVersion++;
+          }
+        }
+        break;
+      case 'election':
+        if (p) {
+          if (p.gov !== Gov.CONST_MONARCHY && p.gov !== Gov.PRES_REPUBLIC && p.gov !== Gov.PARL_REPUBLIC) changeGovernment(sim, p, Gov.PRES_REPUBLIC, 'intervenção divina');
+          holdElection(sim, p, true);
+          this.toast('Eleições realizadas — veja o resultado nas notícias.');
+        }
+        break;
+      case 'war':
+      case 'ally':
+      case 'peace': {
+        if (!p) break;
+        const sel2 = this.panelEl.querySelector<HTMLSelectElement>('select[data-act="war-target"]');
+        const other = sel2 ? sim.polities[Number(sel2.value)] : null;
+        if (name === 'peace') {
+          endWarsOf(sim, p.id);
+          this.toast('A paz foi imposta.');
+        } else if (other) {
+          if (name === 'war') {
+            const w = declareWar(sim, p, other, 'vontade divina');
+            this.toast(w ? `Guerra declarada contra ${other.name}.` : 'Os dois países já estão em guerra.');
+          } else {
+            const r = getRelation(sim, p.id, other.id);
+            if (!r.war) {
+              r.alliance = true;
+              r.trade = true;
+              r.opinion = Math.max(r.opinion, 70);
+              this.toast(`${p.name} e ${other.name} agora são aliados.`);
+            }
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    this.panelHtml = '';
+    this.renderPanel();
+  }
+
+  /** Resolves a cross-reference link from any panel or window. */
   private follow(target: HTMLElement): void {
     const g = this.game;
     const d = target.dataset;
@@ -414,7 +701,11 @@ export class Hud {
     }
     if (d.act === 'goto') {
       const sel = g.selection;
-      if (sel) g.goTo(sel.x, sel.y, Math.max(g.camera.zoom, sel.kind === 'person' ? 60 : sel.kind === 'settlement' ? 26 : sel.kind === 'polity' ? 6 : 14));
+      if (sel) g.goTo(sel.x, sel.y, Math.max(g.camera.zoom, sel.kind === 'person' || sel.kind === 'animal' ? 120 : sel.kind === 'settlement' ? 26 : sel.kind === 'polity' ? 6 : 14));
+      return;
+    }
+    if (d.act) {
+      void this.act(d.act, target);
       return;
     }
     if (d.person) {
@@ -435,11 +726,193 @@ export class Hud {
       const pol = g.sim.polities[Number(d.polity)];
       const cap = pol ? g.sim.settlements[pol.capital] : null;
       if (pol) g.select({ kind: 'polity', id: pol.id, x: cap ? cap.x : 0, y: cap ? cap.y : 0 });
+      if (cap && this.modalBack) g.goTo(cap.x, cap.y, Math.max(g.camera.zoom, 4));
+    } else if (d.company) {
+      const c = g.sim.companies[Number(d.company)];
+      const hq = c ? g.sim.settlements[c.hq] : null;
+      if (c) g.select({ kind: 'company', id: c.id, x: hq ? hq.x : 0, y: hq ? hq.y : 0 });
+    } else if (d.animal) {
+      const a = g.sim.animals;
+      const i = a.slotOf(Number(d.animal));
+      g.select({ kind: 'animal', id: Number(d.animal), x: i >= 0 ? a.x[i] : 0, y: i >= 0 ? a.y[i] : 0 });
+      if (i >= 0) g.goTo(a.x[i], a.y[i], Math.max(g.camera.zoom, 160));
     } else if (d.goto) {
       const [x, y] = d.goto.split(',').map(Number);
       g.goTo(x, y, Math.max(g.camera.zoom, 12));
     }
-    if (this.modalBack && (d.person || d.settlement || d.polity || d.goto)) this.closeModal();
+    if (this.modalBack && this.modalKind !== 'dialog' && (d.person || d.settlement || d.polity || d.goto || d.company || d.animal)) this.closeModal();
+  }
+
+  private renameSelection(): void {
+    const sel = this.game.selection;
+    if (!sel) {
+      this.toast('Selecione primeiro uma pessoa, animal, cidade, país ou empresa.');
+      return;
+    }
+    const map: Record<string, string> = { person: 'rename-person', animal: 'rename-animal', settlement: 'rename-city', polity: 'rename-polity' };
+    const act = map[sel.kind];
+    if (act) void this.act(act, this.panelEl);
+    else if (sel.kind === 'company') {
+      const el = h('span', { 'data-id': sel.id });
+      void this.act('rename-company', el);
+    }
+  }
+
+  private flagOfSelection(): void {
+    const p = this.selectedPolity();
+    if (p && p.stage >= 1) this.flagEditor(p);
+    else this.toast('Selecione um país (ou uma de suas cidades) para editar a bandeira.');
+  }
+
+  // ───────────────────────────── dialogs ─────────────────────────────
+
+  private askText(title: string, initial: string): Promise<string | null> {
+    return new Promise((resolve) => {
+      this.closeModal();
+      const input = h('input', { type: 'text', value: initial, maxlength: 60 });
+      const done = (v: string | null): void => {
+        this.closeModal();
+        resolve(v && v.trim() ? v.trim() : null);
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') done(input.value);
+        if (e.key === 'Escape') done(null);
+        e.stopPropagation();
+      });
+      const box = h(
+        'div',
+        { class: 'modal dialog' },
+        h('h3', null, title),
+        input,
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => done(input.value) }, 'Confirmar'), h('button', { class: 'btn', onclick: () => done(null) }, 'Cancelar')),
+      );
+      this.modalKind = 'dialog';
+      this.modalBack = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === this.modalBack) done(null); } }, box);
+      this.root.appendChild(this.modalBack);
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 20);
+    });
+  }
+
+  private flagEditor(p: Polity): void {
+    this.closeModal();
+    const f = p.flag;
+    const preview = h('div', { class: 'flag-preview', html: flagSvg(f, 180, 120) });
+    const redraw = (): void => {
+      preview.innerHTML = flagSvg(f, 180, 120);
+      this.game.sim.paletteVersion++;
+    };
+    const hex = (c: number[]): string => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    const parse = (v: string): [number, number, number] => {
+      const n = parseInt(v.slice(1), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const pattern = h('select');
+    FLAG_PATTERNS.forEach((n, k) => pattern.appendChild(h('option', { value: k }, n)));
+    pattern.value = String(f.pattern);
+    pattern.addEventListener('change', () => { f.pattern = Number(pattern.value); redraw(); });
+    const emblem = h('select');
+    FLAG_EMBLEMS.forEach((n, k) => emblem.appendChild(h('option', { value: k }, n)));
+    emblem.value = String(f.emblem);
+    emblem.addEventListener('change', () => { f.emblem = Number(emblem.value); redraw(); });
+    const colors = h('div', { class: 'colors' });
+    for (let k = 0; k < 3; k++) {
+      const c = h('input', { type: 'color', value: hex(f.colors[k] ?? [255, 255, 255]) });
+      c.addEventListener('input', () => { f.colors[k] = parse(c.value); redraw(); });
+      colors.appendChild(c);
+    }
+    const ec = h('input', { type: 'color', value: hex(f.emblemColor) });
+    ec.addEventListener('input', () => { f.emblemColor = parse(ec.value); redraw(); });
+    const box = h(
+      'div',
+      { class: 'modal dialog' },
+      h('h3', null, `Bandeira — ${p.name}`),
+      preview,
+      h('div', { class: 'field' }, h('label', null, 'Desenho'), pattern),
+      h('div', { class: 'field' }, h('label', null, 'Cores'), colors),
+      h('div', { class: 'field' }, h('label', null, 'Emblema'), emblem),
+      h('div', { class: 'field' }, h('label', null, 'Cor do emblema'), ec),
+      h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => this.closeModal() }, 'Pronto')),
+    );
+    this.modalKind = 'dialog';
+    this.modalBack = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === this.modalBack) this.closeModal(); } }, box);
+    this.root.appendChild(this.modalBack);
+  }
+
+  // ───────────────────────────── windows ─────────────────────────────
+
+  private openWindow(id: string): void {
+    this.layerMenu.classList.add('hidden');
+    this.mainMenu.classList.add('hidden');
+    this.closeModal();
+    const def = WINDOWS.find((w) => w.id === id);
+    if (!def) return;
+    this.winId = id;
+    this.winState = { sub: 0, filter: '' };
+    const body = h('div', { class: 'panel-body' });
+    const tabs = h('div', { class: 'tabs' });
+    const modal = h(
+      'div',
+      { class: 'modal wide' },
+      h('div', { class: 'panel-head' }, h('div', { class: 'grow' }, h('h3', null, def.label), h('small', null, def.subtitle)), h('button', { class: 'x', onclick: () => this.closeModal() }, '×')),
+      tabs,
+      body,
+    );
+    body.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-goto],[data-preset]');
+      if (!target) return;
+      if (target.dataset.preset !== undefined) {
+        const preset = RULE_PRESETS[Number(target.dataset.preset)];
+        Object.assign(this.game.sim.config.rules, preset.rules);
+        this.worldHtml = '';
+        this.toast(`Regras: ${preset.name}.`);
+        this.refreshWindow(true);
+        return;
+      }
+      this.follow(target);
+    });
+    body.addEventListener('input', (e) => {
+      const t = e.target as HTMLInputElement;
+      const key = t.dataset.rule as keyof WorldRules | undefined;
+      if (!key) return;
+      const rules = this.game.sim.config.rules as unknown as Record<string, number | boolean>;
+      const d = RULE_DEFS.find((r) => r.key === key);
+      if (!d) return;
+      rules[key] = d.kind === 'bool' ? t.checked : Number(t.value);
+      const val = body.querySelector<HTMLElement>(`[data-val="${key}"]`);
+      if (val && d.format) val.textContent = d.format(Number(t.value));
+    });
+    this.modalKind = 'window';
+    this.modalBack = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === this.modalBack) this.closeModal(); } }, modal);
+    this.root.appendChild(this.modalBack);
+    this.worldHtml = '';
+    this.refreshWindow(true);
+  }
+
+  private refreshWindow(force = false): void {
+    if (!this.modalBack || this.modalKind !== 'window') return;
+    const body = this.modalBack.querySelector<HTMLElement>('.panel-body');
+    const tabsEl = this.modalBack.querySelector<HTMLElement>('.tabs');
+    if (!body || !tabsEl) return;
+    // Controls of the rules window are live: rebuild only on demand.
+    if (this.winId === 'rules' && !force) return;
+    const { tabs, html } = windowHtml(this.game.sim, this.winId, this.winState);
+    let full = html;
+    if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;
+    const tabKey = tabs.join('|') + this.winState.sub;
+    if (tabsEl.dataset.key !== tabKey) {
+      tabsEl.dataset.key = tabKey;
+      tabsEl.textContent = '';
+      tabs.forEach((t, i) => tabsEl.appendChild(h('button', { class: i === this.winState.sub ? 'active' : '', onclick: () => { this.winState.sub = i; this.worldHtml = ''; this.refreshWindow(true); body.scrollTop = 0; } }, t)));
+      tabsEl.classList.toggle('hidden', tabs.length === 0);
+    }
+    if (full === this.worldHtml && !force) return;
+    this.worldHtml = full;
+    const scroll = body.scrollTop;
+    body.innerHTML = full;
+    body.scrollTop = scroll;
   }
 
   // ───────────────────────────── world window ─────────────────────────────
@@ -467,6 +940,7 @@ export class Hud {
       const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-goto]');
       if (target) this.follow(target);
     });
+    this.modalKind = 'world';
     this.modalBack = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === this.modalBack) this.closeModal(); } }, modal);
     this.root.appendChild(this.modalBack);
     this.worldHtml = '';
@@ -474,7 +948,7 @@ export class Hud {
   }
 
   private refreshWorld(): void {
-    if (!this.modalBack) return;
+    if (!this.modalBack || this.modalKind !== 'world') return;
     const body = this.modalBack.querySelector('.panel-body');
     if (!body) return;
     const html = worldPanel(this.game.sim, this.worldTab);
@@ -536,22 +1010,25 @@ export class Hud {
     }
     this.speedInfo.innerHTML = info;
     this.statPop.textContent = compact(w.population);
-    this.statSet.textContent = `${num(w.settlements)} + ${num(w.camps)} bandos`;
-    this.statPol.textContent = num(w.polities);
+    this.statSet.textContent = `${num(w.settlements)}${w.camps > 0 ? ` + ${num(w.camps)} bandos` : ''}`;
+    this.statPol.textContent = num(sim.polities.filter((p) => p.alive && p.stage >= 3).length || w.polities);
     if (this.game.selection) this.renderPanel();
     this.refreshWorld();
+    this.refreshWindow();
+    this.syncTools();
     g.drawMinimap(this.minimap);
-    // Event feed.
+    // Headlines feed.
     if (sim.events.version !== this.feedVersion) {
       this.feedVersion = sim.events.version;
-      const evs = sim.events.recent(5, 1).reverse();
+      const evs = sim.events.recent(4, 1).reverse();
       this.feedEl.textContent = '';
       for (const e of evs) {
-        const row = h('div', { class: `ev glass i${e.importance}`, html: `<small>Ano ${num(yearOf(e.day))}</small>${esc(e.text)}` });
+        const row = h('div', { class: `ev glass i${e.importance}`, html: `<small>Ano ${num(yearOf(e.day))}</small>${esc(e.headline || e.text)}` });
         row.addEventListener('click', () => {
           g.goTo(e.x, e.y, Math.max(g.camera.zoom, 14));
           const s = e.settlement ? sim.settlements[e.settlement] : null;
           if (s && s.alive) g.select({ kind: 'settlement', id: s.id, x: s.x, y: s.y });
+          else if (e.country >= 0 && sim.polities[e.country]) g.select({ kind: 'polity', id: e.country, x: e.x, y: e.y });
         });
         this.feedEl.appendChild(row);
       }

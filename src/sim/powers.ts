@@ -9,6 +9,8 @@ import { drownIfSubmerged } from './disasters';
 import { abandon } from './migration';
 import type { Simulation } from './Simulation';
 import { applyLanduse } from './Simulation';
+import { SPECIES } from './animals';
+import { DAYS_PER_YEAR } from './Clock';
 import type { Settlement } from './Settlement';
 import { Tech } from './tech';
 import { claimTerritory, territoryRadius } from './territory';
@@ -365,4 +367,56 @@ export function createVillage(sim: Simulation, x: number, y: number, pop: number
   s.note(sim.day, `Povoado criado por vontade divina com ${Math.round(total)} habitantes.`);
   sim.events.add(sim.day, 'god', `Um novo povoado surge por vontade divina: ${s.name} (${Math.round(total)} habitantes).`, s.x, s.y, 2, s.id);
   return s;
+}
+
+// ───────────────────────────── the modern god's powers ─────────────────────────────
+
+/** Declares a nature reserve: no logging, farming or building; forests recover faster. */
+export function protectArea(sim: Simulation, x: number, y: number, radius: number, on: boolean): number {
+  const world = sim.world;
+  const r = Math.ceil(radius);
+  const cx = Math.round(x);
+  const cy = Math.round(y);
+  let n = 0;
+  for (let dy = -r; dy <= r; dy++) {
+    const yy = cy + dy;
+    if (yy < 0 || yy >= world.h) continue;
+    for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > radius * radius) continue;
+      const i = yy * world.w + (((cx + dx) % world.w) + world.w) % world.w;
+      if (world.elevation[i] < 0) continue;
+      if (on) {
+        if (world.urban[i * 4] !== 0) continue;
+        world.tileFlags[i] |= 1;
+        world.landuse[i * 4] = 0;
+      } else world.tileFlags[i] &= ~1;
+      n++;
+    }
+  }
+  world.markDirty('deposit', cx - r, cy - r, cx + r, cy + r);
+  world.markDirty('landuse', cx - r, cy - r, cx + r, cy + r);
+  for (const s of sim.settlements) if (s && s.alive && world.dist(s.x, s.y, x, y) < radius + s.reach) s.catchment = null;
+  return n;
+}
+
+/** Brings animals of a species into being (wild, or the livestock of the nearest settlement). */
+export function spawnAnimals(sim: Simulation, species: number, x: number, y: number, count: number): number {
+  const world = sim.world;
+  const def = SPECIES[species];
+  if (!def) return 0;
+  let home = 0;
+  if (def.domestic) {
+    const s = nearestSettlement(sim, x, y, 25);
+    if (s) home = s.id;
+  }
+  let made = 0;
+  for (let k = 0; k < count; k++) {
+    const ax = x + sim.natureRng.range(-1.2, 1.2);
+    const ay = y + sim.natureRng.range(-1.2, 1.2);
+    const i = Math.max(0, Math.min(world.h - 1, Math.round(ay))) * world.w + (((Math.round(ax) % world.w) + world.w) % world.w);
+    if (world.isWater(i)) continue;
+    sim.animals.add(species, ax, ay, home, sim.day - sim.natureRng.int(DAYS_PER_YEAR * Math.max(1, Math.floor(def.lifespan / 3))), sim.natureRng.int(def.coats.length), sim.natureRng.int(2));
+    made++;
+  }
+  return made;
 }
