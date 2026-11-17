@@ -133,6 +133,28 @@ export class Movers {
     return this.atlas.rects.get(name) as Rect;
   }
 
+  /** Whether a point is on dry ground as drawn (elevation interpolated like the terrain shader). */
+  onLand(x: number, y: number): boolean {
+    const world = this.sim.world;
+    const fx = x - 0.5;
+    const fy = y - 0.5;
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const e = (xx: number, yy: number): number => {
+      const yc = clamp(yy, 0, world.h - 1);
+      const i = yc * world.w + mod(xx, world.w);
+      // Lakes count as water too.
+      return world.cover[i * 4 + 2] > 127 ? -50 : world.elevation[i];
+    };
+    const h = (e(x0, y0) * (1 - tx) + e(x0 + 1, y0) * tx) * (1 - ty) + (e(x0, y0 + 1) * (1 - tx) + e(x0 + 1, y0 + 1) * tx) * ty;
+    if (h < 2) return false;
+    // Wide rivers are not walked on either.
+    const i = clamp(Math.round(y - 0.5), 0, world.h - 1) * world.w + mod(Math.round(x - 0.5), world.w);
+    return world.river[i * 2 + 1] < 110;
+  }
+
   /** Screen-readable sprite height in tiles (people and animals). */
   private figure(zoom: number): number {
     return clamp(26 / zoom, 0.028, 0.075);
@@ -559,7 +581,7 @@ export class Movers {
         const speed = 0.012 * (0.7 + 0.6 * hashFloat(uid, 3, 51));
         const dir = hashFloat(uid, 4, 51) < 0.5 ? -1 : 1;
         const [x, y] = this.streetPoint(tile, hashFloat(uid, 5, 51), hashFloat(uid, 6, 51), t * speed * dir, horizontal);
-        if (!cam.isVisible(x, y, 0.2)) continue;
+        if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
         if (sleeping < 1 && hashFloat(uid, 7, 51) > sleeping) continue;
         const age = (day - p.birthDay[i]) / DAYS_PER_YEAR;
         this.pushHuman(x, y, fig, t, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], dir < 0 && horizontal);
@@ -577,7 +599,7 @@ export class Movers {
         const speed = 0.012 * (0.7 + 0.6 * hashFloat(h, 3, 61));
         const dir = hashFloat(h, 4, 61) < 0.5 ? -1 : 1;
         const [x, y] = this.streetPoint(tile, hashFloat(h, 5, 61), hashFloat(h, 6, 61), t * speed * dir, horizontal);
-        if (!cam.isVisible(x, y, 0.2)) continue;
+        if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
         const ageR = hashFloat(h, 7, 61);
         const age = ageR < 0.2 ? 6 + ageR * 40 : ageR < 0.85 ? 18 + (ageR - 0.2) * 70 : 64 + (ageR - 0.85) * 120;
         let job: number = Job.NONE;
@@ -608,7 +630,7 @@ export class Movers {
           const speed = 0.08 * (0.6 + 0.8 * hashFloat(h, 3, 71));
           const dir = hashFloat(h, 4, 71) < 0.5 ? -1 : 1;
           const [x, y] = this.streetPoint(tile, hashFloat(h, 5, 71), hashFloat(h, 6, 71), t * speed * dir, horizontal);
-          if (!cam.isVisible(x, y, 0.2)) continue;
+          if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
           const ang = horizontal ? (dir > 0 ? 0 : Math.PI) : dir > 0 ? Math.PI / 2 : -Math.PI / 2;
           const r = hashFloat(h, 7, 71);
           const kind = r < 0.78 ? 'car' : r < 0.88 ? 'bus' : r < 0.95 ? 'truck' : 'moto';
@@ -645,6 +667,7 @@ export class Movers {
 
   /** Village people (positions computed by the scene). */
   pushVillager(x: number, y: number, fig: number, t: number, i: number, era: number): void {
+    if (!this.onLand(x, y)) return;
     const p = this.sim.people;
     const age = (this.sim.day - p.birthDay[i]) / DAYS_PER_YEAR;
     this.pushHuman(x, y, fig, t, p.uid[i], age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], (p.uid[i] & 1) === 1);
@@ -664,7 +687,7 @@ export class Movers {
       const wy = Math.cos(t * 0.17 + uid * 2.3) * 0.035;
       const x = a.x[i] + wx;
       const y = a.y[i] + wy;
-      if (!cam.isVisible(x, y, 0.3)) continue;
+      if (!cam.isVisible(x, y, 0.3) || !this.onLand(x, y)) continue;
       const moving = Math.cos(t * 0.21 + uid * 1.7) > 0.3;
       const frame = moving ? 1 : 0;
       const r = this.rect(`animal:${sp.id}:${frame}`);
