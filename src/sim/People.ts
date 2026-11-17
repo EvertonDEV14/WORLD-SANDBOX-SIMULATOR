@@ -14,6 +14,10 @@ export const PFlag = {
   LEADER: 2,
   FAVORITE: 4,
   FROM_CROWD: 8,
+  /** Head of state or government. */
+  RULER: 16,
+  /** Holds or seeks public office (party member). */
+  POLITICAL: 32,
 } as const;
 
 type TA = Uint8Array | Int8Array | Uint16Array | Int32Array | Uint32Array | Float32Array;
@@ -55,6 +59,12 @@ const FIELDS: Record<string, [TACtor, number]> = {
   memRef: [Uint32Array, MEM_SLOTS],
   memHead: [Uint8Array, 1],
   flags: [Uint8Array, 1],
+  /** Company id + 1 of the employer (0 = none). */
+  employer: [Int32Array, 1],
+  /** Schooling: 0 none, 1 basic, 2 secondary, 3 higher. */
+  edu: [Uint8Array, 1],
+  /** Appearance: skin tone, hair colour, hair style, build. */
+  look: [Uint8Array, 4],
 };
 
 /** Minimal record kept for the dead so family trees and chronicles still resolve names. */
@@ -114,6 +124,9 @@ export class People {
   memRef!: Uint32Array;
   memHead!: Uint8Array;
   flags!: Uint8Array;
+  employer!: Int32Array;
+  edu!: Uint8Array;
+  look!: Uint8Array;
 
   private freeList: number[] = [];
   private uidToSlot = new Map<number, number>();

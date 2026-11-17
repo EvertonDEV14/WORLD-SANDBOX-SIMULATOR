@@ -1,6 +1,7 @@
 import { ANIMAL_COUNT, CROP_COUNT, DEPOSIT_COUNT, FOOD_GROUP_COUNT } from '../world/resources';
 import { TECH_COUNT } from './tech';
 import { BUILDING_COUNT, BUILDINGS, COHORTS, GOOD_COUNT, JOB_COUNT } from './types';
+export { POLITY_STAGES, type Polity } from './country';
 
 /**
  * What a settlement can draw from the land it works. Recomputed once a year (or when it moves).
@@ -18,6 +19,10 @@ export interface Catchment {
   /** Farmable tiles, best first, with their yield (rations per fully cultivated tile per year). */
   arable: Int32Array;
   arableYield: Float32Array;
+  /** Tiles each arable entry stands for (large territories are surveyed on a coarser grid). */
+  arableWeight: Float32Array;
+  /** Sum of arable tiles (weighted). */
+  arableTiles: number;
   /** Share of farm output by food group. */
   cropMix: Float32Array;
   /** Fibre crops available (cotton). */
@@ -26,6 +31,8 @@ export interface Catchment {
   pasture: number;
   /** Forest tiles available for logging, nearest first. */
   woodTiles: Int32Array;
+  /** Each wood tile stands for a stride×stride block (large territories are sampled). */
+  woodStride: number;
   wood: number;
   /** 0..1 availability of workable stone and clay. */
   stone: number;
@@ -56,10 +63,13 @@ export function emptyCatchment(): Catchment {
     fishMSY: 0,
     arable: new Int32Array(0),
     arableYield: new Float32Array(0),
+    arableWeight: new Float32Array(0),
+    arableTiles: 0,
     cropMix: new Float32Array(FOOD_GROUP_COUNT),
     fibre: false,
     pasture: 0,
     woodTiles: new Int32Array(0),
+    woodStride: 1,
     wood: 0,
     stone: 0,
     clay: 0,
@@ -218,6 +228,30 @@ export class Settlement {
   /** Recent chronicle entries of this place. */
   chronicle: { day: number; text: string }[] = [];
 
+  // ── complex societies ──
+  /** Province (state) this settlement belongs to (0 = none). */
+  province = 0;
+  /** Country occupying the settlement in a war (−1 = none). */
+  occupiedBy = -1;
+  /** 0..1 damage to buildings and infrastructure (war, disasters); repaired over time. */
+  damage = 0;
+  /** Mineral resources available: own deposits (2), through trade or the national market (1). */
+  resAccess = new Uint8Array(DEPOSIT_COUNT);
+  /** Urban economy, refreshed monthly by the national economy. */
+  econ: CityEconomy = emptyCityEconomy();
+  /** Notable buildings (see Landmark). */
+  landmarks = new Uint16Array(LANDMARK_COUNT);
+  /** Built-up tiles of the city fabric. */
+  urbanTiles = 0;
+  /** Travel distance (tiles) over which this place controls land. */
+  reach = 7;
+  /** Day the urban layout was last rebuilt. */
+  urbanDay = -100000;
+  /** Food bought (+) or sold (−) on the national market last month, in rations. */
+  foodTrade = 0;
+  /** Soldiers stationed here (garrison and front-line troops). */
+  garrison = 0;
+
   aggPop(): number {
     let s = 0;
     for (let i = 0; i < COHORTS; i++) s += this.agg[i];
@@ -260,27 +294,146 @@ export class Settlement {
   }
 }
 
-export interface Polity {
-  id: number;
-  name: string;
-  color: [number, number, number];
-  capital: number;
-  culture: number;
-  founded: number;
-  /** 0 band, 1 tribe, 2 chiefdom, 3 kingdom. */
-  stage: number;
-  settlements: number[];
-  alive: boolean;
-  chronicle: { day: number; text: string }[];
-}
 
-export const POLITY_STAGES = ['Bando', 'Tribo', 'Chefatura', 'Reino'];
 export const LEADER_TITLES: [string, string][] = [
   ['Ancião', 'Anciã'],
   ['Chefe tribal', 'Chefe tribal'],
   ['Grande chefe', 'Grande chefe'],
   ['Rei', 'Rainha'],
 ];
+
+// ───────────────────────────── cities ─────────────────────────────
+
+export const Landmark = {
+  PALACE: 0,
+  TEMPLE: 1,
+  CASTLE: 2,
+  WALLS: 3,
+  MARKET: 4,
+  SCHOOL: 5,
+  UNIVERSITY: 6,
+  HOSPITAL: 7,
+  FACTORY: 8,
+  POWER_PLANT: 9,
+  TRAIN_STATION: 10,
+  PORT: 11,
+  AIRPORT: 12,
+  STADIUM: 13,
+  MALL: 14,
+  SKYSCRAPER: 15,
+  WINDMILL: 16,
+  LIGHTHOUSE: 17,
+  PARKING: 18,
+  PARLIAMENT: 19,
+  SPACEPORT: 20,
+  BRIDGE: 21,
+} as const;
+export const LANDMARK_COUNT = 22;
+
+/** [pre-modern name, modern name] */
+export const LANDMARK_NAMES: [string, string][] = [
+  ['Palácio', 'Prefeitura'],
+  ['Templo', 'Catedral'],
+  ['Castelo', 'Castelo histórico'],
+  ['Muralhas', 'Muralhas históricas'],
+  ['Mercado', 'Supermercados'],
+  ['Escolas', 'Escolas'],
+  ['Universidade', 'Universidades'],
+  ['Casa de cura', 'Hospitais'],
+  ['Manufaturas', 'Fábricas'],
+  ['Usina', 'Usinas de energia'],
+  ['Estação de trem', 'Estações de trem'],
+  ['Porto', 'Porto comercial'],
+  ['Aeródromo', 'Aeroporto internacional'],
+  ['Arena', 'Estádios'],
+  ['Galeria comercial', 'Shopping centers'],
+  ['Torre', 'Arranha-céus'],
+  ['Moinhos', 'Moinhos'],
+  ['Farol', 'Farol'],
+  ['Pátio', 'Estacionamentos'],
+  ['Paço real', 'Sede do governo'],
+  ['Centro de lançamento', 'Centro de lançamento espacial'],
+  ['Pontes', 'Pontes'],
+];
+
+export interface CityEconomy {
+  /** People of working age available for non-farm work. */
+  labor: number;
+  /** Non-farm jobs located here. */
+  jobs: number;
+  unemployment: number;
+  /** International dollars per person per year. */
+  income: number;
+  /** Output produced here, international dollars per year. */
+  gdp: number;
+  /** 0..1 relative prosperity (drives the look of the city). */
+  wealth: number;
+  /** 0..1 public services and infrastructure. */
+  quality: number;
+  safety: number;
+  health: number;
+  education: number;
+  happiness: number;
+  /** Pull on migrants (higher = more attractive). */
+  attract: number;
+  /** Annual population growth, smoothed. */
+  growth: number;
+  /** Share of each modern job among non-farm workers. */
+  jobMix: Float32Array;
+  companyJobs: number;
+  govJobs: number;
+  /** Share of residents living in informal settlements. */
+  slum: number;
+  /** Share of residents in informal work. */
+  informal: number;
+  /** Food eaten per month (rations). */
+  need: number;
+  /** Food produced last month (rations). */
+  foodOut: number;
+  /** Workers in agriculture, fishing and herding. */
+  farmers: number;
+  /** Workers available for everything else. */
+  workers: number;
+  /** Value of minerals mined here (international dollars per year). */
+  mining: number;
+  /** Crime rate 0..1. */
+  crime: number;
+}
+
+export function emptyCityEconomy(): CityEconomy {
+  return {
+    labor: 0, jobs: 0, unemployment: 0, income: 300, gdp: 0, wealth: 0.2, quality: 0.1, safety: 0.6, health: 0.2, education: 0,
+    happiness: 0.5, attract: 1, growth: 0, jobMix: new Float32Array(JOB_COUNT), companyJobs: 0, govJobs: 0, slum: 0, informal: 0,
+    need: 0, foodOut: 0, farmers: 0, workers: 0, mining: 0, crime: 0.1,
+  };
+}
+
+/** Brings a settlement loaded from an older save up to the current shape. */
+export function migrateSettlement(s: Settlement): void {
+  const grow = <T extends Float32Array | Uint8Array | Uint16Array | Uint32Array>(arr: T | undefined, n: number, Ctor: { new (n: number): T }): T => {
+    if (arr && arr.length >= n) return arr;
+    const out = new Ctor(n);
+    if (arr) out.set(arr as never);
+    return out;
+  };
+  s.tech = grow(s.tech, TECH_COUNT, Uint8Array);
+  s.techProgress = grow(s.techProgress, TECH_COUNT, Float32Array);
+  s.neighborTech = grow(s.neighborTech, TECH_COUNT, Uint8Array);
+  s.plan = grow(s.plan, JOB_COUNT, Float32Array);
+  s.gap = grow(s.gap, JOB_COUNT, Float32Array);
+  s.lastProduction = grow(s.lastProduction, JOB_COUNT, Float32Array);
+  for (const t of [s.tally, s.last]) {
+    if (!t) continue;
+    t.labor = grow(t.labor, JOB_COUNT, Float32Array);
+    t.heads = grow(t.heads, JOB_COUNT, Float32Array);
+  }
+  s.resAccess = grow(s.resAccess, DEPOSIT_COUNT, Uint8Array);
+  s.landmarks = grow(s.landmarks, LANDMARK_COUNT, Uint16Array);
+  if (!s.econ) s.econ = emptyCityEconomy();
+  s.econ.jobMix = grow(s.econ.jobMix, JOB_COUNT, Float32Array);
+  if (s.province === undefined) s.province = 0;
+  if (s.occupiedBy === undefined) s.occupiedBy = -1;
+}
 
 export interface Culture {
   id: number;

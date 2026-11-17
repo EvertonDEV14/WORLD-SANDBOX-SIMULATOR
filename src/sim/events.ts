@@ -1,4 +1,8 @@
-/** Chronicle of the world: everything noteworthy that happens, with where and when. */
+/**
+ * Chronicle and news of the world: everything noteworthy that happens, with where, when and who.
+ * Every entry is produced by a simulation system at the moment the thing actually happens —
+ * the news center only shows what the world did.
+ */
 
 export type EventKind =
   | 'birth'
@@ -15,12 +19,90 @@ export type EventKind =
   | 'god'
   | 'ruin'
   | 'weather'
-  | 'culture';
+  | 'culture'
+  | 'election'
+  | 'war'
+  | 'peace'
+  | 'diplomacy'
+  | 'economy'
+  | 'company'
+  | 'revolt'
+  | 'crime'
+  | 'discovery'
+  | 'law'
+  | 'record'
+  | 'sport';
+
+export type NewsCategory = 'politica' | 'economia' | 'empresas' | 'guerra' | 'desastres' | 'sociedade' | 'ciencia' | 'natureza' | 'mundo';
+
+export const NEWS_CATEGORIES: { id: NewsCategory; label: string }[] = [
+  { id: 'mundo', label: 'Mundo' },
+  { id: 'politica', label: 'Política' },
+  { id: 'economia', label: 'Economia' },
+  { id: 'empresas', label: 'Empresas' },
+  { id: 'guerra', label: 'Guerras e diplomacia' },
+  { id: 'desastres', label: 'Desastres' },
+  { id: 'sociedade', label: 'Sociedade' },
+  { id: 'ciencia', label: 'Ciência e tecnologia' },
+  { id: 'natureza', label: 'Clima e natureza' },
+];
+
+const KIND_CATEGORY: Record<EventKind, NewsCategory> = {
+  birth: 'sociedade',
+  death: 'sociedade',
+  found: 'mundo',
+  move: 'sociedade',
+  tech: 'ciencia',
+  disaster: 'desastres',
+  leader: 'politica',
+  famine: 'sociedade',
+  epidemic: 'sociedade',
+  polity: 'politica',
+  build: 'sociedade',
+  god: 'mundo',
+  ruin: 'mundo',
+  weather: 'natureza',
+  culture: 'sociedade',
+  election: 'politica',
+  war: 'guerra',
+  peace: 'guerra',
+  diplomacy: 'guerra',
+  economy: 'economia',
+  company: 'empresas',
+  revolt: 'politica',
+  crime: 'sociedade',
+  discovery: 'economia',
+  law: 'politica',
+  record: 'mundo',
+  sport: 'sociedade',
+};
+
+export interface ElectionCandidate {
+  name: string;
+  uid: number;
+  party: string;
+  color: [number, number, number];
+  pct: number;
+}
+
+/** Structured payload for news that carry a table (elections). */
+export interface ElectionData {
+  type: 'election';
+  country: number;
+  office: string;
+  candidates: ElectionCandidate[];
+  turnout: number;
+  runoff: ElectionCandidate[] | null;
+  seats: { party: string; color: [number, number, number]; seats: number }[];
+}
 
 export interface SimEvent {
   id: number;
   day: number;
   kind: EventKind;
+  category: NewsCategory;
+  /** Short headline; when empty the text doubles as headline. */
+  headline: string;
   text: string;
   x: number;
   y: number;
@@ -28,9 +110,22 @@ export interface SimEvent {
   importance: number;
   settlement: number;
   person: number;
+  country: number;
+  company: number;
+  data: ElectionData | null;
 }
 
-const MAX_EVENTS = 4000;
+export interface NewsOptions {
+  headline?: string;
+  country?: number;
+  company?: number;
+  person?: number;
+  settlement?: number;
+  data?: ElectionData;
+  category?: NewsCategory;
+}
+
+const MAX_EVENTS = 5000;
 
 export class EventLog {
   list: SimEvent[] = [];
@@ -39,7 +134,27 @@ export class EventLog {
   version = 0;
 
   add(day: number, kind: EventKind, text: string, x: number, y: number, importance: number, settlement = 0, person = 0): SimEvent {
-    const ev: SimEvent = { id: this.nextId++, day, kind, text, x, y, importance, settlement, person };
+    return this.news(day, kind, text, x, y, importance, { settlement, person });
+  }
+
+  /** Adds an entry with a headline and the entities involved. */
+  news(day: number, kind: EventKind, text: string, x: number, y: number, importance: number, o: NewsOptions = {}): SimEvent {
+    const ev: SimEvent = {
+      id: this.nextId++,
+      day,
+      kind,
+      category: o.category ?? KIND_CATEGORY[kind] ?? 'mundo',
+      headline: o.headline ?? '',
+      text,
+      x,
+      y,
+      importance,
+      settlement: o.settlement ?? 0,
+      person: o.person ?? 0,
+      country: o.country ?? -1,
+      company: o.company ?? -1,
+      data: o.data ?? null,
+    };
     this.list.push(ev);
     this.version++;
     if (this.list.length > MAX_EVENTS) this.trim();
@@ -54,11 +169,32 @@ export class EventLog {
   }
 
   /** Most recent events at or above an importance level, newest first. */
-  recent(count: number, minImportance = 0): SimEvent[] {
+  recent(count: number, minImportance = 0, category: NewsCategory | null = null): SimEvent[] {
     const out: SimEvent[] = [];
     for (let i = this.list.length - 1; i >= 0 && out.length < count; i--) {
-      if (this.list[i].importance >= minImportance) out.push(this.list[i]);
+      const e = this.list[i];
+      if (e.importance >= minImportance && (!category || e.category === category)) out.push(e);
     }
     return out;
+  }
+
+  /** Brings entries saved by older versions up to the current shape. */
+  static migrate(list: Partial<SimEvent>[]): SimEvent[] {
+    return list.map((e) => ({
+      id: e.id ?? 0,
+      day: e.day ?? 0,
+      kind: (e.kind ?? 'god') as EventKind,
+      category: e.category ?? KIND_CATEGORY[(e.kind ?? 'god') as EventKind] ?? 'mundo',
+      headline: e.headline ?? '',
+      text: e.text ?? '',
+      x: e.x ?? 0,
+      y: e.y ?? 0,
+      importance: e.importance ?? 0,
+      settlement: e.settlement ?? 0,
+      person: e.person ?? 0,
+      country: e.country ?? -1,
+      company: e.company ?? -1,
+      data: e.data ?? null,
+    }));
   }
 }

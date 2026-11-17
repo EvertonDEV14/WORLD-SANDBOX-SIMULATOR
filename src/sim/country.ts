@@ -204,6 +204,10 @@ export interface Polity {
   independence: number;
   /** Country that this one became independent from (-1 none). */
   parentCountry: number;
+  /** Bit mask of mineral types (Deposit ids) this country has found and exploits. */
+  knownDeposits: number;
+  /** Soldiers lost, civilians killed, cities taken: memory of wars against each country (id → grievance). */
+  grievances: Record<string, number>;
 }
 
 export interface Province {
