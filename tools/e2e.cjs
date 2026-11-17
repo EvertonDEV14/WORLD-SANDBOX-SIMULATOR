@@ -25,7 +25,103 @@ function assert(cond, msg) {
   console.log('menu');
   await page.goto(URL + '/');
   await page.waitForSelector('.menu .btn.primary');
-  assert((await page.locator('.mode').count()) === 2 && (await page.locator('.mode[disabled]').count()) === 0, 'menu oferece Mundo Moderno e Civilização do Zero, ambos ativos');
+  assert((await page.locator('.mode').count()) === 0, 'menu não oferece mais mundos com países prontos');
+  assert((await page.locator('.menu .intro').innerText()).includes('O mundo começa vazio'), 'menu explica que o mundo começa vazio');
+  const menuText = await page.locator('.menu .form').innerText();
+  assert(menuText.includes('Humanos iniciais') && menuText.includes('Ritmo da história'), 'opções de humanos iniciais e ritmo da história');
+
+  console.log('sandbox');
+  await page.goto(URL + '/?auto=1&seed=4242&w=512&groups=0&pace=12&speed=0&quality=0');
+  await page.waitForFunction(() => window.__game || window.__error, null, { timeout: 240000 });
+  assert(!(await page.evaluate(() => window.__error)), 'mundo vazio iniciou sem erro');
+  assert((await page.evaluate(() => window.__game.sim.people.count + window.__game.sim.aliveSettlements())) === 0, 'o mundo começa sem pessoas e sem países');
+  await page.waitForSelector('.welcome:not(.hidden)');
+  await page.locator('.welcome button', { hasText: 'Criar humano' }).click();
+  assert((await page.evaluate(() => window.__game.tool)) === 'human', 'botão de boas-vindas ativa “Criar humano”');
+  assert((await page.locator('.active-tool').innerText()).includes('Criar humano'), 'indicador mostra a ferramenta ativa');
+  const spot = await page.evaluate(() => {
+    const g = window.__game; const w = g.world;
+    let best = null;
+    for (let y = Math.floor(w.h * 0.2); y < w.h * 0.8; y++) for (let x = 0; x < w.w; x++) {
+      const i = y * w.w + x;
+      if (w.isWater(i) || !w.landAt(x + 0.5, y + 0.5) || !w.landAt(x + 1.5, y + 0.5) || !w.landAt(x - 0.5, y + 0.5)) continue;
+      const q = w.fertility[i] / 255 + (w.hasRiver(i) ? 0.3 : 0);
+      if (!best || q > best.q) best = { x: x + 0.5, y: y + 0.5, q };
+    }
+    g.camera.jumpTo(best.x, best.y, 40);
+    return best;
+  });
+  await page.waitForTimeout(400);
+  const center = await page.evaluate((s) => window.__game.camera.worldToScreen(s.x, s.y), spot);
+  for (let k = 0; k < 3; k++) await page.mouse.click(center.x + k * 6, center.y + (k % 2) * 4);
+  assert((await page.evaluate(() => window.__game.sim.people.count)) === 3, 'cada clique cria exatamente um humano');
+  await page.keyboard.down('Shift');
+  await page.mouse.move(center.x - 10, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x + 12, center.y + 6, { steps: 10 });
+  await page.waitForTimeout(600);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  const many = await page.evaluate(() => ({ people: window.__game.sim.people.count, places: window.__game.sim.aliveSettlements() }));
+  assert(many.people > 3 && many.places === 1, `SHIFT cria vários humanos na mesma comunidade (${many.people})`);
+  // Choosing another category ends the tool; only one tool is ever active.
+  await page.locator('.dock-btn', { hasText: 'Terreno' }).click();
+  assert((await page.evaluate(() => window.__game.tool)) === 'inspect', 'abrir outra categoria encerra a ferramenta anterior');
+  await page.locator('.tray .tray-btn', { hasText: 'Elevar terreno' }).first().click();
+  await page.locator('.dock-btn', { hasText: 'Humanos' }).click();
+  await page.locator('.tray .tray-btn', { hasText: 'Criar humano' }).first().click();
+  assert((await page.evaluate(() => window.__game.tool)) === 'human', 'trocar de ferramenta substitui a anterior');
+  await page.keyboard.press('Escape');
+  assert((await page.evaluate(() => window.__game.tool)) === 'inspect', 'Esc volta a observar');
+  // Person mode: select, edit traits, put in power.
+  await page.evaluate(() => { window.__game.stepDays(40); });
+  await page.locator('.tray .tray-btn', { hasText: 'Selecionar pessoas' }).first().click();
+  await page.evaluate((s) => { const g = window.__game; g.camera.jumpTo(s.x, s.y, 300); }, spot);
+  await page.waitForTimeout(800);
+  const target = await page.evaluate(() => {
+    const g = window.__game;
+    g.scene.build(g.camera, g.animTime, { showLabels: true, night: () => 0 });
+    const p = g.scene.people[0];
+    const sp = g.camera.worldToScreen(p.x, p.y);
+    return { uid: p.uid, x: sp.x, y: sp.y - 8 };
+  });
+  await page.evaluate((t) => { const g = window.__game; g.select({ kind: 'person', id: t.uid }); }, target);
+  await page.waitForSelector('.panel:not(.hidden) [data-act="edit-traits"]');
+  const profile = await page.locator('.panel .panel-body').innerText();
+  assert(profile.includes('Espécie') && profile.includes('Humano') && profile.includes('Cargo político'), 'painel da pessoa com espécie, país, cidade e cargo');
+  await page.locator('[data-act="edit-traits"]').click();
+  assert((await page.locator('.trait.edit').count()) === 32, 'editor com os 32 traços (corpo e mente)');
+  const bits0 = await page.evaluate((uid) => window.__game.sim.people.tbits[window.__game.sim.people.slotOf(uid)], target.uid);
+  await page.locator('.trait.edit').nth(9).click();
+  const bits1 = await page.evaluate((uid) => window.__game.sim.people.tbits[window.__game.sim.people.slotOf(uid)], target.uid);
+  assert(bits0 !== bits1, 'clicar num traço adiciona ou remove de verdade');
+  await page.locator('[data-act="make-ruler"]').click();
+  const office = await page.evaluate((uid) => { const g = window.__game; return g.sim.settlements.some((s) => s && s.alive && s.leaderUid === uid) || g.sim.rulerCountryOf(uid) >= 0; }, target.uid);
+  assert(office, 'a pessoa escolhida passou a governar');
+  // Erasers.
+  const before = await page.evaluate(() => window.__game.sim.people.count);
+  await page.evaluate(() => { const g = window.__game; g.setTool('erasePerson'); g.select(null); });
+  await page.evaluate(() => { const g = window.__game; g.scene.build(g.camera, g.animTime, { showLabels: true, night: () => 0 }); });
+  // Someone in plain view (not under a panel or the dock).
+  const victim = await page.evaluate(() => {
+    const g = window.__game;
+    for (const p of g.scene.people) {
+      const sp = g.camera.worldToScreen(p.x, p.y);
+      const el = document.elementFromPoint(sp.x, sp.y - 6);
+      if (el && el.tagName === 'CANVAS') return { uid: p.uid, x: sp.x, y: sp.y };
+    }
+    return null;
+  });
+  await page.mouse.click(victim.x, victim.y - 6);
+  const after1 = await page.evaluate(() => window.__game.sim.people.count);
+  assert(after1 === before - 1, 'a borracha de pessoas remove o humano clicado');
+  await page.evaluate(() => { const g = window.__game; g.setTool('eraseCity'); });
+  const town = await page.evaluate(() => { const g = window.__game; const s = g.sim.settlements.find((x) => x && x.alive); g.camera.jumpTo(s.x, s.y, 40); return { id: s.id }; });
+  await page.waitForTimeout(300);
+  const tsp = await page.evaluate((t) => { const g = window.__game; const s = g.sim.settlements[t.id]; return g.camera.worldToScreen(s.x, s.y); }, town);
+  await page.mouse.click(tsp.x, tsp.y);
+  assert((await page.evaluate((t) => !window.__game.sim.settlements[t.id] || !window.__game.sim.settlements[t.id].alive, town)), 'a borracha de cidades apaga a cidade inteira');
+  await page.evaluate(() => window.__game.setTool('inspect'));
 
   console.log('mundo');
   await page.goto(URL + '/?auto=1&seed=4242&w=512&bands=5&years=30&speed=0&quality=0');
@@ -140,7 +236,8 @@ function assert(cond, msg) {
   for (const label of labels) {
     const dockBtn = page.locator('.dock-btn', { hasText: cats[label] });
     if (!(await page.locator('.tray:not(.hidden) .tray-title', { hasText: cats[label] }).count())) await dockBtn.click();
-    await page.locator('.tray .tray-btn', { hasText: label }).first().click();
+    // The window's own button (not a tool with a similar name, like “Selecionar países”).
+    await page.locator('.tray .tray-btn', { hasText: new RegExp(`(^|\\s)${label}$`) }).first().click();
     await page.waitForSelector('.modal.wide .panel-body');
     const text = await page.locator('.modal.wide .panel-body').innerText();
     assert(text.length > 20, `janela “${label}” abre com conteúdo`);

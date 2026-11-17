@@ -558,6 +558,28 @@ export class Movers {
     return tiles;
   }
 
+  /** Whether a town is burning or was just hit by a disaster (its people run in the streets). */
+  private cityInDanger(s: Settlement): boolean {
+    const sim = this.sim;
+    const ev = sim.events.list;
+    for (let k = ev.length - 1; k >= 0 && k >= ev.length - 80; k--) {
+      const e = ev[k];
+      if (sim.day - e.day > 20) break;
+      if (e.kind === 'disaster' && sim.world.dist(s.x, s.y, e.x, e.y) < Math.sqrt(s.urbanTiles) + 4) return true;
+    }
+    if (sim.fires.size === 0) return false;
+    const world = sim.world;
+    const r = Math.ceil(Math.sqrt(s.urbanTiles)) + 1;
+    const cx = Math.round(s.x - 0.5);
+    const cy = Math.round(s.y - 0.5);
+    for (let dy = -r; dy <= r; dy += 1) {
+      const y = cy + dy;
+      if (y < 0 || y >= world.h) continue;
+      for (let dx = -r; dx <= r; dx += 1) if (sim.fires.has(y * world.w + mod(cx + dx, world.w))) return true;
+    }
+    return false;
+  }
+
   /** A point on a street of a city tile (pedestrians and cars walk the street grid). */
   private streetPoint(tile: number, h1: number, h2: number, along: number, horizontal: boolean): [number, number] {
     const world = this.sim.world;
@@ -590,19 +612,22 @@ export class Movers {
       const style = s.culture * 13 + s.id;
       const lat = Math.abs(90 - ((s.y + 0.5) / sim.world.h) * 180);
       const baseSkin = clamp(Math.round(6.2 - lat / 11), 0, 7);
-      const sleeping = night > 0.65 ? 0.25 : 1;
+      // A fire or a disaster in town: everybody is out and running.
+      const panic = this.cityInDanger(s);
+      const sleeping = panic ? 1 : night > 0.65 ? 0.25 : 1;
+      const rush = panic ? 4 : 1;
       // ── the people we follow, on the streets near their homes ──
       for (const i of s.members) {
         const uid = p.uid[i];
         const tile = tiles[Math.floor(hashFloat(uid, 1, 51) * tiles.length)];
         const horizontal = hashFloat(uid, 2, 51) < 0.5;
-        const speed = 0.012 * (0.7 + 0.6 * hashFloat(uid, 3, 51));
+        const speed = 0.012 * (0.7 + 0.6 * hashFloat(uid, 3, 51)) * rush;
         const dir = hashFloat(uid, 4, 51) < 0.5 ? -1 : 1;
         const [x, y] = this.streetPoint(tile, hashFloat(uid, 5, 51), hashFloat(uid, 6, 51), t * speed * dir, horizontal);
         if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
         if (sleeping < 1 && hashFloat(uid, 7, 51) > sleeping) continue;
         const age = (day - p.birthDay[i]) / DAYS_PER_YEAR;
-        this.pushHuman(x, y, fig, t, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], dir < 0 && horizontal);
+        this.pushHuman(x, y, fig, t * rush, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], dir < 0 && horizontal);
         this.people.push({ uid, x, y });
       }
       // ── the crowd: anonymous passers-by in proportion to the town's size and its trades ──
@@ -614,7 +639,7 @@ export class Movers {
         const h = style * 7919 + k;
         const tile = tiles[Math.floor(hashFloat(h, 1, 61) * tiles.length)];
         const horizontal = hashFloat(h, 2, 61) < 0.5;
-        const speed = 0.012 * (0.7 + 0.6 * hashFloat(h, 3, 61));
+        const speed = 0.012 * (0.7 + 0.6 * hashFloat(h, 3, 61)) * rush;
         const dir = hashFloat(h, 4, 61) < 0.5 ? -1 : 1;
         const [x, y] = this.streetPoint(tile, hashFloat(h, 5, 61), hashFloat(h, 6, 61), t * speed * dir, horizontal);
         if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
@@ -636,7 +661,7 @@ export class Movers {
         const skin = clamp(baseSkin + Math.round((hashFloat(h, 10, 61) - 0.5) * 3), 0, 7);
         const hair = skin >= 4 ? (hashFloat(h, 11, 61) < 0.8 ? 0 : 1) : Math.floor(hashFloat(h, 11, 61) * 6);
         const hairStyle = female ? 4 + Math.floor(hashFloat(h, 12, 61) * 4) : Math.floor(hashFloat(h, 12, 61) * 4);
-        this.pushHuman(x, y, fig, t, h, age, female, job, era, false, skin, hair, hairStyle, dir < 0 && horizontal);
+        this.pushHuman(x, y, fig, t * rush, h, age, female, job, era, false, skin, hair, hairStyle, dir < 0 && horizontal);
       }
       // ── cars in the streets of motorised towns ──
       if (s.tech[Tech.COMBUSTION]) {

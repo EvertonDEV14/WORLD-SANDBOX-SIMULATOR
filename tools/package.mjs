@@ -129,6 +129,14 @@ COMO JOGAR (sem instalar nada)
 O jogo abre em uma janela própria. Para sair, basta fechar a janela.
 Os mundos salvos ficam guardados neste computador.
 
+COMO COMEÇAR
+
+  O mundo começa vazio. Clique em "Criar mundo", abra a categoria Humanos e escolha
+  "Criar humano": cada clique em terra firme cria uma pessoa (segure SHIFT e arraste para criar
+  várias). As pessoas erguem barracas, formam aldeias, vilas e cidades e, com o tempo, nações
+  com capital, estados e fronteiras. Use os botões de velocidade no alto para acelerar o tempo.
+  Esc ou o botão direito do mouse voltam a "Observar".
+
 PRIMEIRA VEZ
 
   Windows: o SmartScreen pode avisar que o aplicativo é desconhecido (ele não tem assinatura

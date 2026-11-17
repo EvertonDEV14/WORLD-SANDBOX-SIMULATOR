@@ -11,7 +11,7 @@ import { generateWorldAsync } from '../world/gen/client';
 import { Game } from './Game';
 import { deleteSave, importSave, listSaves, readSave } from './storage';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 interface NewWorldOptions {
   name: string;

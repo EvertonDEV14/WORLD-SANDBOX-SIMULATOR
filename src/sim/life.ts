@@ -270,6 +270,16 @@ function lifeStage(sim: Simulation, s: Settlement, i: number, age: number): bool
   return job === Job.RETIRED;
 }
 
+/**
+ * In the god-game pace (Sandbox), infancy and everyday illness kill less often, so a handful of
+ * people placed by the player can grow into a people instead of dying out by bad luck. Epidemics
+ * and famines stay as deadly as ever.
+ */
+function sandboxVitality(sim: Simulation, age: number): number {
+  if (sim.config.pace < 8) return 1;
+  return age < 5 ? 0.4 : age < 15 ? 0.5 : age < 55 ? 0.65 : 0.9;
+}
+
 /** One monthly turn of person `i`. */
 export function updatePerson(sim: Simulation, i: number): void {
   const p = sim.people;
@@ -301,7 +311,7 @@ export function updatePerson(sim: Simulation, i: number): void {
   p.health[i] = clamp(health, 1, 100);
 
   // ── death ──
-  let hazard = baseMortality(age, rules.aging) * conditionRisk(s, nf, age, rules.famine) * (1.6 - 0.6 * (p.health[i] / 100)) * rules.mortality * deathFactor(p, i, age);
+  let hazard = baseMortality(age, rules.aging) * conditionRisk(s, nf, age, rules.famine) * (1.6 - 0.6 * (p.health[i] / 100)) * rules.mortality * deathFactor(p, i, age) * sandboxVitality(sim, age);
   let epidemicHazard = 0;
   if (s.epidemic && !hasTrait(p, i, T.IMMUNE)) {
     epidemicHazard = s.epidemic.infected * s.epidemic.lethality * (age < 5 || age > 55 ? 1.6 : 1) * medicineFactor(s, age) * rules.mortality;
@@ -524,7 +534,7 @@ export function updateCrowd(sim: Simulation, s: Settlement): void {
     let hazard: number;
     if (b === 0) hazard = (0.2 + 0.045 * 4) / 5; // infants and toddlers share the band
     else hazard = baseMortality(age, rules.aging);
-    hazard *= conditionRisk(s, nf, age, rules.famine) * rules.mortality;
+    hazard *= conditionRisk(s, nf, age, rules.famine) * rules.mortality * sandboxVitality(sim, age);
     if (s.epidemic) hazard += s.epidemic.infected * s.epidemic.lethality * (b === 0 || b >= 11 ? 1.6 : 1) * medicineFactor(s, age) * rules.mortality;
     if (nf < 0.25 && rules.famine) hazard += 0.6;
     const d = v * (1 - Math.exp(-hazard * MONTH));

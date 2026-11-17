@@ -25,15 +25,15 @@ seedWildlife(sim);
 // A good spot: fertile, by a river, temperate.
 let best = { x: 0, y: 0, q: -1 };
 for (let k = 0; k < 20000; k++) {
-  const x = Math.floor(Math.random() * 0 + ((k * 7919) % world.w));
+  const x = (k * 7919) % world.w;
   const y = Math.floor(world.h * 0.2 + ((k * 104729) % Math.floor(world.h * 0.6)));
   const i = y * world.w + x;
-  if (world.isWater(i)) continue;
+  if (world.isWater(i) || !world.landAt(x + 0.5, y + 0.5)) continue;
   const t = world.tempMean(i);
   const q = world.fertility[i] / 255 + (world.hasRiver(i) ? 0.6 : 0) - Math.abs(t - 17) / 20;
   if (q > best.q) best = { x, y, q };
 }
-for (let k = 0; k < humans; k++) spawnHuman(sim, best.x + (k % 3) * 0.3, best.y + Math.floor(k / 3) * 0.3);
+for (let k = 0; k < humans; k++) spawnHuman(sim, best.x + 0.5 + (k % 3) * 0.1, best.y + 0.5 + Math.floor(k / 3) * 0.1);
 console.log(`placed ${sim.people.count} people at ${best.x},${best.y} in ${sim.aliveSettlements()} community`);
 
 const t0 = performance.now();

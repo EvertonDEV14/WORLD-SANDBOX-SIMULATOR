@@ -3,12 +3,14 @@
 **Crie um mundo. Molde civilizações. Controle a história.**
 
 Simulador de deus, de civilizações e da história humana. Você gera um planeta com geologia, clima e
-biomas reais e escolhe como a história começa: com os primeiros bandos de caçadores-coletores — e
-acompanha, ao longo de milhares de anos, o fogo, a agricultura, as aldeias, os reinos — ou num
-**Mundo Moderno** já formado, com países, metrópoles, governos, partidos, eleições, moedas,
-empresas, estradas, aeroportos, portos e guerras. Tudo o que você vê é consequência da simulação.
+biomas reais — **vazio, sem países e sem fronteiras** — e cria os primeiros humanos com as próprias
+mãos, um a um. Eles erguem barracas, formam aldeias que se multiplicam e viram vilas, cidades e,
+por fim, **nações** com capital, estados, capitais estaduais, governantes e fronteiras que mudam com
+a história. Você pode interferir em quase tudo: escolher quem governa, editar os traços de cada
+pessoa, apagar pessoas e cidades, lançar meteoros, provocar guerras. Tudo o que você vê é
+consequência da simulação.
 
-Versão **1.0** — versão final.
+Versão **1.1** — *Simulador de Deus Sandbox*.
 
 ---
 
@@ -34,6 +36,55 @@ uma janela de aplicativo do navegador instalado (Edge, Chrome, Brave ou Chromium
 navegador padrão). Quando a janela fecha, o programa termina sozinho.
 
 ---
+
+## Modo Deus (sandbox)
+
+- **O mundo começa vazio.** No menu escolha o tamanho do planeta, o relevo, o clima, quantos
+  *humanos iniciais* colocar (nenhum, por padrão) e o *ritmo da história* (**Sandbox**, Acelerado
+  ou Realista).
+- **Criar humano** (categoria *Humanos*): cada clique cria **uma** pessoa; segure **SHIFT** e
+  arraste para criar várias seguidas. Perto de uma comunidade a pessoa se junta a ela; longe, funda
+  um acampamento de barracas de um povo novo. Ninguém nasce na água: a pessoa fica em terra firme,
+  exatamente onde o mapa mostra terra.
+- **Evolução natural:** barracas → cabanas → casas → casas de pedra → tecido urbano. Comunidades
+  viram aldeias, vilarejos, povoados, cidades e metrópoles conforme população, comida, recursos,
+  espaço e conhecimento. Aldeias agrícolas que crescem mandam famílias fundar **aldeias-filhas** do
+  mesmo povo; o povo vira **nação** quando tem uma aldeia de verdade (cerca de 150 pessoas) ou
+  várias aldeias. Só então ganha cor, fronteira e estandarte no mapa. Nações viram chefaturas,
+  reinos e Estados com estados (províncias) e capitais estaduais.
+- **Mapa das nações:** cada país com cor própria (forte quando visto de longe), fronteiras que
+  mudam com a história, divisões internas de estados e um **estandarte** com bandeira, coroa (se
+  há governante), nome e número de cidades. Capital nacional marcada com estrela; capitais
+  estaduais com losango.
+- **Modos de seleção separados:** *Selecionar pessoas* (só pessoas e animais) e *Selecionar
+  países* (só países) — um não interfere no outro.
+- **Painel da pessoa:** nome, idade, espécie, país, cidade, cargo político, saúde, profissão,
+  família, memórias e **traços** em pixel art, divididos em *Corpo* e *Mente* (32 traços: forte,
+  saudável, longevo, imune, fértil, ágil, alto, inteligente, trabalhador, corajoso, agressivo,
+  pacífico, ambicioso, bondoso, cruel, carismático, líder nato, sábio, ganancioso, louco…).
+  **Editar traços** adiciona ou remove cada um, e todos têm efeito real: produtividade, saúde,
+  mortalidade, filhos, estudo, casamentos, amizades, liderança — e, no governo, aprovação,
+  revoltas e a vontade de fazer guerra.
+- **Governantes:** qualquer pessoa, de qualquer traço, pode ser posta à frente de qualquer país
+  (*Tornar governante*) ou afastada (*Remover do cargo*); o país escolhe o sucessor pelas próprias
+  regras. O painel do país mostra quem governa.
+- **Borrachas:** a de pessoas remove o humano clicado; a de cidades apaga a cidade inteira (casas,
+  bairros, rebanhos, população e território), e o país registra a perda (pode mudar a capital ou
+  desaparecer).
+- **Uma ferramenta por vez:** escolher outra ferramenta, categoria, janela ou camada encerra a
+  anterior; um aviso no alto mostra a ferramenta ativa; **Esc** ou o botão direito voltam a
+  *Observar*.
+- **Vida nas aldeias:** cada pessoa vai ao seu lugar de trabalho de verdade — lenhadores à mata
+  que está sendo cortada (machado, lascas, toras nos ombros, tocos e pilhas de lenha; a floresta
+  perde árvores e depois rebrota), agricultores às lavouras (enxada), pescadores à margem (vara),
+  construtores à obra em andamento (andaime e martelo), caçadores com lança, coletores com cesto.
+  Crianças correm e brincam, idosos conversam (balões de fala), soldados marcham em fileiras para
+  a frente de batalha, e todos **fogem** de incêndios e desastres (os medrosos antes, os corajosos
+  não). Ninguém anda sobre a água: em água rasa as pessoas **nadam**; diante de água funda procuram
+  outro caminho. Os movimentos não são sincronizados.
+- **Meteoros destroem de verdade:** dentro da cratera não sobra nada (casas, bairros, ruas,
+  estradas, ferrovias, veículos, pessoas); na zona de impacto a destruição diminui com a distância;
+  cidades que perdem quase tudo viram ruínas, e poucos sobreviventes reconstroem aos poucos.
 
 ## O que existe no jogo
 
@@ -157,12 +208,13 @@ npm run dev
 
 | Comando | O que faz |
 | --- | --- |
-| `npm test` | Testes automatizados: planeta, determinismo, demografia, salvar/carregar (inclusive do mundo moderno), poderes, regras do mundo, economia moderna, arte em pixels. |
+| `npm test` | Testes automatizados: planeta, determinismo, demografia, salvar/carregar (inclusive do mundo moderno), poderes, regras do mundo, economia moderna, arte em pixels, e o modo deus (humanos um a um até nações, meteoros, bairros órfãos, borrachas, governantes, traços). |
 | `npm run e2e` | Teste de ponta a ponta no navegador (com `npm run dev` rodando). |
 | `node tools/launcher-test.cjs` | Testa o executável Linux empacotado: abre, joga, fecha a janela e verifica que ele termina sozinho. |
 | `npm run package` | Gera a pasta `Jogar/` (Windows, macOS, Linux e arquivo único). |
-| `npm run sim -- 2000 777 1024 8` | Simulação sem gráficos a partir da Idade da Pedra. |
-| `npm run modern -- 20 11 777 1024` | Simulação sem gráficos de um mundo que começa na Era Moderna (ou outra era: 6 a 11). |
+| `npm run sandbox -- 400 8 12 777 1024` | Simulação sem gráficos do modo deus: 8 humanos criados um a um num mundo vazio, ano a ano até as nações. |
+| `npm run sim -- 2000 777 1024 8` | Simulação sem gráficos a partir de bandos da Idade da Pedra. |
+| `npm run modern -- 20 11 777 1024` | Simulação sem gráficos de um mundo que começa na Era Moderna (ou outra era: 6 a 11). Fora do jogo, só para desenvolvimento e testes (`?auto=1&era=11` no navegador). |
 | `npm run worldmap -- 777 2048 out` | Mapas de prévia em PNG. |
 
 Arquitetura: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md). Situação de cada parte do projeto:

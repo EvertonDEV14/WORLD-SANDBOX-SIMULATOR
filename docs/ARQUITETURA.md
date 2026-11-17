@@ -124,6 +124,9 @@ por dia seja constante:
 | Regras do mundo | `rules.ts` (lidas por cada sistema) |
 | Começo em outras épocas | `bootstrap.ts` |
 | Poderes divinos | `powers.ts`, `disasters.ts`, `app/Game.ts`, `ui/Hud.ts` |
+| Modo sandbox: criar humanos, nações, governantes, borrachas | `sandbox.ts` (+ ferramentas em `app/Game.ts`) |
+| Traços discretos (corpo e mente) e seus efeitos | `traits.ts` (lidos por `life.ts`, `social.ts`, `politics.ts`, `diplomacy.ts`, `research.ts`), editor em `ui/traitsUi.ts` |
+| Comportamento visível das pessoas (ofícios, natação, fuga, guerra) | `app/Scene.ts` (aldeias), `app/Movers.ts` (cidades, desenho em pixel art) |
 | Salvar e carregar | `save.ts`, `app/storage.ts` |
 
 ### Níveis de detalhe da população

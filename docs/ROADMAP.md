@@ -49,6 +49,36 @@ verdade, tinha testes e não deixava botões sem função.
 - [x] Começar em qualquer época (da Antiguidade ao Mundo Moderno).
 - [x] Aplicativo pronto para jogar: executáveis para Windows, macOS e Linux e versão de arquivo único.
 
+## Versão 1.1 — Simulador de Deus Sandbox (**concluída**)
+
+**Correções**
+- [x] Ferramentas: só uma ativa por vez; trocar de categoria, janela ou camada encerra a anterior;
+      aviso da ferramenta ativa; Esc e botão direito voltam a Observar.
+- [x] Meteoros: nada sobrevive na cratera (pessoas, casas, bairros, ruas, estradas, veículos);
+      destruição proporcional na zona de impacto; cidades arrasadas viram ruínas.
+- [x] Grade de objetos repetidos no mapa: bairros sem dono (de cidades que sumiram, fora do
+      território ou debaixo d'água) são limpos na origem e por uma varredura de segurança.
+- [x] Dívida pública explosiva em chefaturas (valores infinitos, "hiperinflação" no Neolítico).
+- [x] Construções e pessoas só em terra firme, pela mesma curva de costa que o mapa desenha.
+
+**Civilizações a partir do zero**
+- [x] Mundo começa vazio; criar humanos um a um (SHIFT para vários); grupos iniciais opcionais.
+- [x] Barracas → cabanas → casas → casas de pedra → cidades; aldeias-filhas do mesmo povo.
+- [x] Nações surgem da evolução: cor, fronteiras, estandartes, capitais nacionais e estaduais.
+- [x] Ritmo Sandbox: pesquisa acelerada, colonização mais ativa, grupos pequenos menos frágeis.
+
+**Interferir em tudo**
+- [x] Modos de seleção de pessoas e de países; painéis com país, cidade, cargo e saúde.
+- [x] 32 traços editáveis (corpo e mente) com efeitos reais, inclusive no governo.
+- [x] Qualquer pessoa pode governar qualquer país; remover do cargo.
+- [x] Borrachas de pessoas e de cidades.
+
+**Vida visível**
+- [x] Ofícios nos lugares reais: corte de árvores (machado, toras, tocos, pilhas de lenha),
+      lavoura, pesca, construção (andaime), caça, coleta, pastoreio; crianças brincando, conversas,
+      soldados marchando, fuga de incêndios e desastres (também nas cidades), natação e desvio de
+      água funda; movimento dessincronizado.
+
 ## Ideias para o futuro
 
 - Simulação em *Web Worker* (hoje a simulação divide o tempo do quadro com o desenho).

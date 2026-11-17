@@ -111,6 +111,8 @@ export class Scene {
 
   private layouts = new Map<number, Layout>();
   private sites = new Map<number, Sites>();
+  /** Walking targets already checked against deep water, per person and daily round. */
+  private targets = new Map<number, { cycle: number; x: number; y: number }>();
   private fronts = new Map<number, { stamp: number; front: { dx: number; dy: number; levy: boolean } | null }>();
   readonly movers: Movers;
 
@@ -123,6 +125,7 @@ export class Scene {
     this.layouts.clear();
     this.sites.clear();
     this.fronts.clear();
+    this.targets.clear();
     this.movers.setSimulation(sim);
   }
 
@@ -612,8 +615,16 @@ export class Scene {
             else if (job === Job.SOLDIER) { wander(0.6, 0.2); act = 'guard'; }
             else { wander(layout.extent + 0.15, 0); act = 'chat'; }
           }
-          // Never walk into deep water: look for another way, or stop at the shore.
-          [tx, ty] = this.reachable(hx, hy, tx, ty);
+          // Never walk into deep water: look for another way, or stop at the shore (once per round).
+          const known = this.targets.get(uid);
+          if (known && known.cycle === cycle) {
+            tx = known.x;
+            ty = known.y;
+          } else {
+            [tx, ty] = this.reachable(hx, hy, tx, ty);
+            if (this.targets.size > 30000) this.targets.clear();
+            this.targets.set(uid, { cycle, x: tx, y: ty });
+          }
           let k: number;
           if (act === 'play') k = ph < 0.5 ? ph / 0.5 : 1 - (ph - 0.5) / 0.5;
           else if (ph < 0.3) k = ph / 0.3;
