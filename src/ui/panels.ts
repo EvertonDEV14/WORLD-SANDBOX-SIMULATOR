@@ -83,8 +83,7 @@ export function personPanel(sim: Simulation, uid: number, tab: number): PanelVie
       ['Saúde', `${p.health}%${meter(p.health / 100)}`],
       ['Ânimo', `${p.mood}%${meter(p.mood / 100)}`],
     ]);
-    html += '<div class="sec">Personalidade</div>' + chips(p.traits.length > 0 ? p.traits : ['Temperamento equilibrado'], p.traits.length === 0);
-    html += '<div class="axis">' + p.traitAxes.map((a) => {
+    html += '<div class="sec">Temperamento</div><div class="axis">' + p.traitAxes.map((a) => {
       const v = Math.max(-100, Math.min(100, a.value));
       const left = v >= 0 ? 50 : 50 + v / 2;
       return `<span>${esc(a.axis)}</span><i><b style="left:${left}%;width:${Math.abs(v) / 2}%"></b></i>`;

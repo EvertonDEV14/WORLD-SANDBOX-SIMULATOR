@@ -318,6 +318,38 @@ export class World {
     return this.elevation[i] < 0 || this.cover[i * 4 + 2] > 127;
   }
 
+  /**
+   * Ground height (m) at a point exactly as the map draws it: the cubic B-spline the terrain shader
+   * uses, with lakes as basins (so shores match the picture at any zoom).
+   */
+  heightAt(x: number, y: number): number {
+    const qx = x - 0.5;
+    const qy = y - 0.5;
+    const bx = Math.floor(qx);
+    const by = Math.floor(qy);
+    const fx = qx - bx;
+    const fy = qy - by;
+    const w = (f: number, k: number): number =>
+      k === 0 ? ((1 - f) * (1 - f) * (1 - f)) / 6 : k === 1 ? (3 * f * f * f - 6 * f * f + 4) / 6 : k === 2 ? (-3 * f * f * f + 3 * f * f + 3 * f + 1) / 6 : (f * f * f) / 6;
+    let h = 0;
+    for (let j = 0; j < 4; j++) {
+      const yy = clamp(by + j - 1, 0, this.h - 1);
+      const wy = w(fy, j);
+      for (let i = 0; i < 4; i++) {
+        const t = yy * this.w + mod(bx + i - 1, this.w);
+        h += (this.cover[t * 4 + 2] > 127 ? -50 : this.elevation[t]) * w(fx, i) * wy;
+      }
+    }
+    return h;
+  }
+
+  /** Dry ground at a point as the map draws it (lakes and wide rivers count as water). */
+  landAt(x: number, y: number): boolean {
+    if (this.heightAt(x, y) < 1.5) return false;
+    const i = clamp(Math.round(y - 0.5), 0, this.h - 1) * this.w + mod(Math.round(x - 0.5), this.w);
+    return this.river[i * 2 + 1] < 110;
+  }
+
   isLand(i: number): boolean {
     return !this.isWater(i);
   }

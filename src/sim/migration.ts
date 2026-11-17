@@ -158,6 +158,18 @@ function socialLimit(s: Settlement): number {
   return 700;
 }
 
+/** Smallest farming village that sends out colonists of its own accord. */
+const BUD_POP = 130;
+
+/** Yearly chance that a farming village founds a daughter village although it is not crowded. */
+function budChance(sim: Simulation, s: Settlement): number {
+  // Ambitious leaders send settlers out; established towns with trade keep their young.
+  const leader = sim.people.slotOf(s.leaderUid);
+  const drive = leader >= 0 ? 0.7 + sim.people.traits[leader * TRAIT_COUNT + Trait.AMBITION] / 170 : 1;
+  const towns = s.tech[Tech.COINAGE] ? 0.5 : 1;
+  return Math.min(0.3, 0.015 * sim.config.pace * drive * towns);
+}
+
 /** Yearly: when a community is too large for its land or its bonds, part of it leaves to found a new one. */
 export function maybeSplit(sim: Simulation, s: Settlement): void {
   if (s.travel || !s.catchment || sim.day < s.nextSplitTry) return;
@@ -169,7 +181,10 @@ export function maybeSplit(sim: Simulation, s: Settlement): void {
   const restless = s.members.length > 0 ? s.last.restless / s.members.length : 0;
   const crowded = pop > s.capacity * 0.95 || s.ration < 0.87 || restless > 0.3;
   const tooBig = pop > socialLimit(s);
-  if (!crowded && !tooBig) return;
+  // Young families want fields of their own: farming villages bud off daughter villages nearby —
+  // the way farming spread across whole continents. The god-game pace makes it brisker.
+  const budding = !crowded && !tooBig && !s.nomadic && s.tech[Tech.AGRICULTURE] === 1 && pop >= BUD_POP && pop < 60000 && sim.rng.chance(budChance(sim, s));
+  if (!crowded && !tooBig && !budding) return;
   if (sim.day - s.lastMoveDay < 200 && s.nomadic) return;
 
   const frac = s.nomadic ? sim.rng.range(0.38, 0.5) : sim.rng.range(0.1, 0.22);

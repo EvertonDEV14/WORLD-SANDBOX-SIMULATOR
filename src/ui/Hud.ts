@@ -6,6 +6,8 @@ import { FLAG_EMBLEMS, FLAG_PATTERNS, Gov, type Polity } from '../sim/country';
 import { declareWar, endWarsOf, getRelation } from '../sim/diplomacy';
 import { holdElection } from '../sim/elections';
 import { changeGovernment } from '../sim/politics';
+import { isNation, makeRuler, removeFromOffice } from '../sim/sandbox';
+import { TRAITS, hasTrait, setTrait } from '../sim/traits';
 import { worldSummary } from '../sim/queries';
 import { RULE_DEFS, RULE_PRESETS, type WorldRules } from '../sim/rules';
 import { ERA_NAMES } from '../sim/tech';
@@ -16,6 +18,7 @@ import { compact, confirmClick, esc, h, isSandboxed, num } from './dom';
 import { flagSvg } from './flags';
 import { WINDOWS, animalPanel, cityEconomyHtml, companyPanel, countryPanel, personModernHtml, windowHtml, type WindowState } from './modern';
 import { WORLD_TABS, personPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
+import { personGodHtml } from './traitsUi';
 
 interface ToolDef {
   id: ToolId;
@@ -178,6 +181,10 @@ export class Hud {
   private panelEl!: HTMLElement;
   private feedEl!: HTMLElement;
   private toastEl!: HTMLElement;
+  /** Whether the trait editor of the person panel is open. */
+  private editTraits = false;
+  /** Shown while the world has no people: how to create the first humans. */
+  private welcomeEl!: HTMLElement;
   private layerMenu!: HTMLElement;
   private mainMenu!: HTMLElement;
   private minimap!: HTMLCanvasElement;
@@ -305,7 +312,23 @@ export class Hud {
       exitBtn,
     );
 
-    this.root.append(top, this.dockEl, this.trayEl, this.activeEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.layerMenu, this.mainMenu);
+    const humanCat = DOCK.findIndex((c) => c.name === 'Humanos');
+    this.welcomeEl = h(
+      'div',
+      { class: 'welcome glass hidden' },
+      h('b', null, 'Um mundo vazio, à espera de vida'),
+      h('p', null, 'Abra Humanos → Criar humano e clique em terra firme: cada clique cria uma pessoa. Segure SHIFT e arraste para criar várias. Pessoas próximas formam uma comunidade, que ergue barracas e cresce até virar aldeia, cidade e nação.'),
+      h('button', {
+        class: 'btn primary',
+        onclick: () => {
+          this.openCat = humanCat;
+          g.setTool('human');
+          this.lastUi = '';
+          this.syncTools();
+        },
+      }, 'Criar humano'),
+    );
+    this.root.append(top, this.dockEl, this.trayEl, this.activeEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.welcomeEl, this.layerMenu, this.mainMenu);
     this.buildLayerMenu();
     this.syncTools();
   }
@@ -490,7 +513,10 @@ export class Hud {
 
   private onSelection(sel: Selection | null): void {
     const key = sel ? `${sel.kind}:${sel.id}` : '';
-    if (key !== this.panelKey) this.panelTab = 0;
+    if (key !== this.panelKey) {
+      this.panelTab = 0;
+      this.editTraits = false;
+    }
     this.panelKey = key;
     this.panelHtml = '';
     this.renderPanel();
@@ -502,7 +528,7 @@ export class Hud {
     if (!sel) return null;
     if (sel.kind === 'person') {
       const v = personPanel(sim, sel.id, this.panelTab);
-      if (v && this.panelTab === 0) v.html = personModernHtml(sim, sel.id) + v.html;
+      if (v && this.panelTab === 0 && sim.people.slotOf(sel.id) >= 0) v.html = personGodHtml(sim, sel.id, this.editTraits) + personModernHtml(sim, sel.id) + v.html;
       return v;
     }
     if (sel.kind === 'settlement') {
@@ -596,6 +622,30 @@ export class Hud {
           const v = await this.askText('Novo nome da pessoa', sim.nameOfUid(sel.id));
           if (v) sim.customNames.set(sel.id, v);
         }
+        break;
+      case 'edit-traits':
+        this.editTraits = !this.editTraits;
+        break;
+      case 'trait':
+        if (sel?.kind === 'person') {
+          const i = sim.people.slotOf(sel.id);
+          const t = Number(target.dataset.id);
+          if (i >= 0 && TRAITS[t]) {
+            const on = !hasTrait(sim.people, i, t);
+            setTrait(sim, i, t, on);
+            this.toast(`${sim.personName(i)} ${on ? 'agora é' : 'deixou de ser'} ${TRAITS[t].name.toLowerCase()}.`);
+          }
+        }
+        break;
+      case 'make-ruler':
+        if (sel?.kind === 'person') {
+          const i = sim.people.slotOf(sel.id);
+          const box = this.panelEl.querySelector<HTMLSelectElement>('select[data-act="ruler-target"]');
+          if (i >= 0 && box) this.toast(makeRuler(sim, i, Number(box.value)));
+        }
+        break;
+      case 'remove-ruler':
+        if (sel?.kind === 'person') this.toast(removeFromOffice(sim, sel.id) || 'Nenhum cargo para remover.');
         break;
       case 'fav-person':
         if (sel?.kind === 'person') {
@@ -1039,7 +1089,8 @@ export class Hud {
     this.speedInfo.innerHTML = info;
     this.statPop.textContent = compact(w.population);
     this.statSet.textContent = `${num(w.settlements)}${w.camps > 0 ? ` + ${num(w.camps)} bandos` : ''}`;
-    this.statPol.textContent = num(sim.polities.filter((p) => p.alive && p.stage >= 3).length || w.polities);
+    this.statPol.textContent = num(sim.polities.filter((p) => isNation(sim, p)).length);
+    this.welcomeEl.classList.toggle('hidden', sim.people.count > 0 || sim.aliveSettlements() > 0 || g.tool === 'human');
     if (this.game.selection) this.renderPanel();
     this.refreshWorld();
     this.refreshWindow();

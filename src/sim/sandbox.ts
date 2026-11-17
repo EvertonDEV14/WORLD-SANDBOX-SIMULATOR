@@ -1,6 +1,7 @@
 import { clamp, mod } from '../core/math';
+import { Biome } from '../world/biomes';
 import { DAYS_PER_YEAR } from './Clock';
-import { polityDisplayName, type Polity } from './country';
+import { headTitle, polityDisplayName, type Polity } from './country';
 import { NAME_STYLES, pickStyle } from './names';
 import { PFlag } from './People';
 import { capitalOf, setRuler, succession, updatePolity } from './politics';
@@ -9,7 +10,7 @@ import { pruneRoads } from './roads';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { chooseLeader, yearlyMarriages } from './social';
-import { Tech } from './tech';
+import { Tech, eraOf } from './tech';
 import { claimTerritory, computeCatchment, releaseTerritory, territoryRadius } from './territory';
 import { Death, Good, Sex, Skill } from './types';
 import { clearCity } from './urban';
@@ -67,6 +68,7 @@ function foundCommunity(sim: Simulation, x: number, y: number): Settlement {
   } else {
     for (const t of FIRST_KNOWLEDGE) s.tech[t] = 1;
   }
+  sim.worldEra = Math.max(sim.worldEra, eraOf(s.tech));
   if (!sim.cultures[culture].origin) sim.cultures[culture].origin = s.placeId;
   s.nomadic = false;
   s.radius = territoryRadius(10, false);
@@ -92,9 +94,26 @@ function foundCommunity(sim: Simulation, x: number, y: number): Settlement {
  */
 export function spawnHuman(sim: Simulation, x: number, y: number): number {
   const world = sim.world;
+  // People stand on dry ground as the map shows it; a click right at the shore moves them inland.
+  if (!world.landAt(x, y)) {
+    let found = false;
+    for (const r of [0.15, 0.3, 0.5]) {
+      for (let a = 0; a < 8 && !found; a++) {
+        const qx = x + Math.cos((a * Math.PI) / 4) * r;
+        const qy = y + Math.sin((a * Math.PI) / 4) * r;
+        if (world.landAt(qx, qy)) {
+          x = qx;
+          y = qy;
+          found = true;
+        }
+      }
+      if (found) break;
+    }
+    if (!found) return -1;
+  }
   const xi = mod(Math.round(x), world.w);
   const yi = clamp(Math.round(y), 1, world.h - 2);
-  if (world.isWater(yi * world.w + xi)) return -1;
+  if (world.isWater(yi * world.w + xi) && world.isWater(clamp(Math.floor(y), 1, world.h - 2) * world.w + mod(Math.floor(x), world.w))) return -1;
   let s = nearest(sim, x, y, JOIN_RANGE);
   if (!s) s = foundCommunity(sim, x, y);
   const p = sim.people;
@@ -125,6 +144,42 @@ export function spawnHuman(sim: Simulation, x: number, y: number): number {
   // Singles pair up quickly in a small group.
   if (s.members.length >= 2) yearlyMarriages(sim, s);
   return i;
+}
+
+/**
+ * Places a few small groups of first humans on good land far from each other (the "initial humans"
+ * option of a new world). Each group founds its own people.
+ */
+export function seedSandbox(sim: Simulation, groups: number, perGroup = 6): Settlement[] {
+  const world = sim.world;
+  const rng = sim.rng;
+  const cands: { x: number; y: number; score: number }[] = [];
+  for (let k = 0; k < 8000; k++) {
+    const x = rng.int(world.w);
+    const y = 2 + rng.int(world.h - 4);
+    const i = y * world.w + x;
+    if (world.isWater(i)) continue;
+    const t = world.tempMean(i);
+    if (t - world.tempAmp(i) < -2 || t > 29) continue;
+    const b = world.biome(i);
+    if (b === Biome.HOT_DESERT || b === Biome.COLD_DESERT || b === Biome.ICE || b === Biome.ALPINE || b === Biome.MANGROVE || b === Biome.TUNDRA) continue;
+    const score = world.fertility[i] / 255 + (world.hasRiver(i) ? 0.6 : 0) + (world.coastal(i) ? 0.25 : 0) - Math.abs(t - 17) / 25 + rng.float() * 0.4;
+    cands.push({ x, y, score });
+  }
+  cands.sort((a, b) => b.score - a.score);
+  const out: Settlement[] = [];
+  const minDist = Math.max(KIN_RANGE * 2, world.w / (groups + 2) / 1.6);
+  for (const c of cands) {
+    if (out.length >= groups) break;
+    if (out.some((o) => world.dist(c.x, c.y, o.x, o.y) < minDist)) continue;
+    let s: Settlement | null = null;
+    for (let k = 0; k < perGroup; k++) {
+      const slot = spawnHuman(sim, c.x + 0.5 + (k % 3) * 0.1, c.y + 0.5 + Math.floor(k / 3) * 0.1);
+      if (slot >= 0 && !s) s = sim.settlements[sim.people.settlement[slot]];
+    }
+    if (s) out.push(s);
+  }
+  return out;
 }
 
 /** Removes a person from the world (the eraser). Family and community react as to a death. */
@@ -206,21 +261,61 @@ export function removeRuler(sim: Simulation, countryId: number): string {
   return `${sim.nameOfUid(old)} deixou a liderança.`;
 }
 
+/** Removes a person from whatever office they hold (head of a country or leader of a town). */
+export function removeFromOffice(sim: Simulation, uid: number): string {
+  const ruled = sim.rulerCountryOf(uid);
+  if (ruled >= 0) return removeRuler(sim, ruled);
+  const people = sim.people;
+  const i = people.slotOf(uid);
+  if (i < 0) return '';
+  const s = sim.settlements[people.settlement[i]];
+  if (!s || s.leaderUid !== uid) return `${sim.personName(i)} não ocupa nenhum cargo.`;
+  const pol = sim.polities[s.polity];
+  if (pol && pol.alive && pol.stage < 3 && pol.capital === s.id) return removeRuler(sim, pol.id);
+  people.flags[i] &= ~PFlag.LEADER;
+  s.leaderUid = 0;
+  chooseLeader(sim, s, uid);
+  return `${sim.personName(i)} deixou a liderança de ${s.name}.`;
+}
+
+/** The office a person holds, in words ('' if none). */
+export function officeOf(sim: Simulation, uid: number): string {
+  const ruled = sim.rulerCountryOf(uid);
+  const people = sim.people;
+  const i = people.slotOf(uid);
+  if (ruled >= 0) {
+    const pol = sim.polities[ruled];
+    const female = i >= 0 && people.sex[i] === Sex.FEMALE;
+    return `${headTitle(pol, female)} de ${polityDisplayName(pol)}`;
+  }
+  if (i < 0) return '';
+  const s = sim.settlements[people.settlement[i]];
+  if (s && s.leaderUid === uid) {
+    const pol = sim.polities[s.polity];
+    if (pol && pol.alive && pol.capital === s.id && isNation(sim, pol)) return `Líder de ${polityDisplayName(pol)}`;
+    return `Líder de ${s.name}`;
+  }
+  const party = sim.memberships.get(uid);
+  if (party !== undefined && sim.parties[party]?.leader === uid) return `Líder do ${sim.parties[party].name}`;
+  return '';
+}
+
 /**
  * Whether a polity is shown as a nation (own colour, frontier and banner on the map): a settled
- * people of some size. Camps of a few families are just camps.
+ * people with a real village of its own, or several villages under one chief. Camps of a few
+ * families are just camps.
  */
 export function isNation(sim: Simulation, p: Polity): boolean {
   if (!p.alive) return false;
   if (p.stage >= 2) return true;
   if (p.stage < 1) return false;
   let pop = 0;
-  let settled = false;
+  let villages = 0;
   for (const id of p.settlements) {
     const s = sim.settlements[id];
-    if (!s || !s.alive) continue;
+    if (!s || !s.alive || s.nomadic) continue;
     pop += s.population();
-    if (!s.nomadic) settled = true;
+    villages++;
   }
-  return settled && pop >= 60;
+  return villages > 0 && (pop >= 150 || (villages >= 2 && pop >= 100));
 }

@@ -8,7 +8,7 @@ import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
 import { addSpring, applyBrush, createVillage, nearestSettlement, placeDeposit, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
-import { erasePerson, eraseSettlement, spawnHuman } from '../sim/sandbox';
+import { erasePerson, eraseSettlement, isNation, spawnHuman } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
@@ -179,7 +179,9 @@ export class Game {
     let steps = 0;
     if (speed > 0) {
       this.acc += speed * dt;
-      const budget = speed >= 30 ? 13 : 7;
+      // At fast speeds the simulation gets a share of each frame; on machines where drawing is
+      // slow (long frames) that share grows, so history still moves at a good pace.
+      const budget = speed >= 30 ? clamp(dt * 1000 * 0.6, 13, 45) : 7;
       const t0 = performance.now();
       while (this.acc >= 1) {
         this.sim.stepDay();
@@ -306,7 +308,7 @@ export class Game {
         cursor,
         select,
         clouds: this.showClouds && this.layer === 'natural' ? 0.75 : 0,
-        borders: this.showBorders ? (this.layer === 'political' ? 1 : 0.5) : 0,
+        borders: this.showBorders ? (this.layer === 'political' ? 1 : 0.8) : 0,
         cityLight: this.sim.firstTech[Tech.FIRE] > 0 ? 0.3 + 0.12 * this.sim.worldEra : 0,
         pixLight: pixLight,
         pixNight: camNight,
@@ -348,10 +350,15 @@ export class Game {
     if (this.lastPalette === this.sim.paletteVersion) return;
     this.lastPalette = this.sim.paletteVersion;
     const data = new Uint8Array(256 * 256 * 4);
+    // Only nations have a colour and frontiers: camps and lone villages are not countries yet.
+    const nation = new Map<number, boolean>();
     for (const s of this.sim.settlements) {
       if (!s || !s.alive) continue;
       const pol = this.sim.polities[s.polity];
       if (!pol) continue;
+      let isN = nation.get(pol.id);
+      if (isN === undefined) nation.set(pol.id, (isN = isNation(this.sim, pol)));
+      if (!isN) continue;
       const o = s.id * 4;
       data[o] = pol.color[0];
       data[o + 1] = pol.color[1];
@@ -499,13 +506,14 @@ export class Game {
       if (drawn > 160) break;
       const sp = this.camera.worldToScreen(l.x, l.y);
       if (sp.x < -80 || sp.x > this.camera.viewW + 80 || sp.y < -30 || sp.y > this.camera.viewH + 30) continue;
-      let size: number;
-      let weight = 500;
-      let offset = 0;
       if (l.kind === 'polity') {
-        size = clamp(11 + (l.rank - 4) * 2.2, 11, 22);
-        weight = 600;
-      } else if (l.kind === 'settlement') {
+        if (this.drawBanner(ctx, l, sp.x, sp.y)) drawn++;
+        continue;
+      }
+      let size: number;
+      const weight = 500;
+      let offset = 0;
+      if (l.kind === 'settlement') {
         size = clamp(10.5 + (l.rank - 1.6) * 2.4, 10.5, 17);
         offset = 13 + Math.min(18, this.camera.zoom * 0.22);
       } else {
@@ -513,9 +521,8 @@ export class Game {
         offset = 12;
       }
       ctx.font = `${l.kind === 'ruin' || l.kind === 'volcano' ? 'italic ' : ''}${weight} ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-      if (l.kind === 'polity') ctx.letterSpacing = '2px';
-      else ctx.letterSpacing = '0px';
-      const w = ctx.measureText(l.text).width + (l.kind === 'polity' ? l.text.length * 2 : 0);
+      ctx.letterSpacing = '0px';
+      const w = ctx.measureText(l.text).width;
       const cx = sp.x;
       const cy = sp.y + offset;
       const box = { x0: cx - w / 2 - 3, y0: cy - size * 0.7, x1: cx + w / 2 + 3, y1: cy + size * 0.7 + (l.sub ? 12 : 0) };
@@ -531,22 +538,34 @@ export class Game {
       drawn++;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(8,12,16,0.85)';
-      if (l.kind === 'polity' && l.color) {
-        ctx.fillStyle = `rgb(${Math.min(255, l.color[0] + 90)},${Math.min(255, l.color[1] + 90)},${Math.min(255, l.color[2] + 90)})`;
-      } else if (l.kind === 'settlement') ctx.fillStyle = 'rgba(245,242,232,0.97)';
+      if (l.kind === 'settlement') ctx.fillStyle = 'rgba(245,242,232,0.97)';
       else ctx.fillStyle = 'rgba(214,206,190,0.85)';
       ctx.strokeText(l.text, cx, cy);
       ctx.fillText(l.text, cx, cy);
-      // Countries carry their flag next to the name.
-      if (l.kind === 'polity') {
-        const pol = this.sim.polities[l.id];
-        const img = pol && pol.stage >= 2 ? flagImage(pol.flag) : null;
-        if (img) {
-          const fh = size * 0.95;
-          const fw = fh * 1.5;
-          ctx.drawImage(img, cx - w / 2 - fw - 8, cy - fh / 2, fw, fh);
-          box.x0 -= fw + 8;
+      // National capitals carry a star, state capitals a diamond.
+      if (l.badge) {
+        const bx = cx - w / 2 - 9;
+        ctx.beginPath();
+        if (l.badge === 1) {
+          for (let k = 0; k < 10; k++) {
+            const r = k % 2 === 0 ? 6 : 2.6;
+            const a = -Math.PI / 2 + (k * Math.PI) / 5;
+            if (k === 0) ctx.moveTo(bx + Math.cos(a) * r, cy + Math.sin(a) * r);
+            else ctx.lineTo(bx + Math.cos(a) * r, cy + Math.sin(a) * r);
+          }
+          ctx.fillStyle = '#f4c542';
+        } else {
+          ctx.moveTo(bx, cy - 4.5);
+          ctx.lineTo(bx + 4, cy);
+          ctx.lineTo(bx, cy + 4.5);
+          ctx.lineTo(bx - 4, cy);
+          ctx.fillStyle = '#dfe6ee';
         }
+        ctx.closePath();
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fill();
+        box.x0 -= 14;
       }
       if (l.sub) {
         ctx.font = `400 10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
@@ -565,6 +584,83 @@ export class Game {
         ctx.stroke();
       }
     }
+  }
+
+  /** A country's banner, as in god games: flag, crown, name and number of towns. */
+  private drawBanner(ctx: CanvasRenderingContext2D, l: Label, cx: number, cy: number): boolean {
+    const pol = this.sim.polities[l.id];
+    if (!pol) return false;
+    const font = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    const size = Math.round(clamp(11 + (l.rank - 4) * 1.4, 11, 16));
+    const countText = String(l.count ?? 0);
+    ctx.letterSpacing = '0px';
+    ctx.font = `700 ${size - 2}px ${font}`;
+    const cw = ctx.measureText(countText).width + 10;
+    ctx.font = `700 ${size}px ${font}`;
+    const tw = ctx.measureText(l.text).width;
+    const H = size + 11;
+    const fh = H - 8;
+    const fw = Math.round(fh * 1.5);
+    const crown = l.ruled ? 14 : 0;
+    const W = 5 + fw + 6 + (crown ? crown + 5 : 0) + tw + 8 + cw + 4;
+    const x0 = Math.round(cx - W / 2);
+    const y0 = Math.round(cy - H / 2);
+    const box = { x0: x0 - 3, y0: y0 - 3, x1: x0 + W + 3, y1: y0 + H + 3 };
+    for (const pb of this.placed) if (box.x0 < pb.x1 && box.x1 > pb.x0 && box.y0 < pb.y1 && box.y1 > pb.y0) return false;
+    this.placed.push(box);
+    const c = l.color ?? pol.color;
+    const rr = (x: number, y: number, w: number, h: number, r: number): void => {
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+      else ctx.rect(x, y, w, h);
+    };
+    rr(x0, y0, W, H, 4);
+    ctx.fillStyle = `rgba(${Math.round(c[0] * 0.45)},${Math.round(c[1] * 0.45)},${Math.round(c[2] * 0.45)},0.9)`;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgb(${Math.min(255, c[0] + 70)},${Math.min(255, c[1] + 70)},${Math.min(255, c[2] + 70)})`;
+    ctx.stroke();
+    let x = x0 + 5;
+    const img = flagImage(pol.flag);
+    if (img) ctx.drawImage(img, x, y0 + 4, fw, fh);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.strokeRect(x + 0.5, y0 + 4.5, fw - 1, fh - 1);
+    x += fw + 6;
+    if (crown) {
+      const h = crown * 0.72;
+      const y = y0 + (H - h) / 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y + h);
+      ctx.lineTo(x, y + h * 0.2);
+      ctx.lineTo(x + crown * 0.27, y + h * 0.55);
+      ctx.lineTo(x + crown * 0.5, y);
+      ctx.lineTo(x + crown * 0.73, y + h * 0.55);
+      ctx.lineTo(x + crown, y + h * 0.2);
+      ctx.lineTo(x + crown, y + h);
+      ctx.closePath();
+      ctx.fillStyle = '#f4c542';
+      ctx.fill();
+      ctx.strokeStyle = '#5a3c08';
+      ctx.stroke();
+      x += crown + 5;
+    }
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${size}px ${font}`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeText(l.text, x, y0 + H / 2 + 0.5);
+    ctx.fillText(l.text, x, y0 + H / 2 + 0.5);
+    x += tw + 8;
+    rr(x, y0 + 3, cw, H - 6, 3);
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.font = `700 ${size - 2}px ${font}`;
+    ctx.fillStyle = '#f3e7c2';
+    ctx.fillText(countText, x + cw / 2, y0 + H / 2 + 0.5);
+    return true;
   }
 
   // ───────────────────────────── minimap ─────────────────────────────

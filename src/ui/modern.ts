@@ -5,6 +5,7 @@ import { GOV_NAMES, SPENDING, headTitle, ideologyName, isDemocracy, polityDispla
 import { NEWS_CATEGORIES, type NewsCategory, type SimEvent } from '../sim/events';
 import { PFlag } from '../sim/People';
 import { countryEra, partyIdeology, rulerSlot } from '../sim/politics';
+import { isNation } from '../sim/sandbox';
 import { RULE_DEFS } from '../sim/rules';
 import type { Simulation } from '../sim/Simulation';
 import { LANDMARK_NAMES, type Settlement } from '../sim/Settlement';
@@ -25,6 +26,7 @@ import type { PanelView } from './panels';
 const kv = (rows: [string, string][]): string => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 const sec = (t: string): string => `<div class="sec">${t}</div>`;
 const note = (t: string): string => `<p class="note">${t}</p>`;
+const list = (rows: [string, string][]): string => (rows.length === 0 ? '<p class="note">Nada.</p>' : `<ul class="rows">${rows.map(([a, b]) => `<li><span>${a}</span><span>${b}</span></li>`).join('')}</ul>`);
 export const cLink = (sim: Simulation, id: number): string => {
   const p = sim.polities[id];
   return p ? `<a class="link" data-polity="${id}">${flagSvg(p.flag, 18, 12)} ${esc(p.name)}</a>` : '—';
@@ -75,17 +77,27 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
   const name = polityDisplayName(p);
   if (p.stage < 3) {
     // Bands, tribes and chiefdoms: no state yet.
-    let html = kv([
-      ['Forma política', esc(['Bando', 'Tribo', 'Chefatura', 'Estado'][p.stage])],
-      ['Sede', cap ? sLink(sim, cap.id) : '—'],
+    const nation = isNation(sim, p);
+    const leader = cap ? sim.people.slotOf(cap.leaderUid) : -1;
+    let html = '';
+    if (nation) html += `<div class="country-head">${flagSvg(p.flag, 66, 44)}<div><b>${esc(name)}</b><br><span class="note">${esc(['Bando', 'Tribo', 'Chefatura'][p.stage])} · nação desde ${yearOf(p.nationDay)}</span></div></div>`;
+    html += kv([
+      ['Forma política', esc(['Bando', 'Tribo', 'Chefatura', 'Estado'][p.stage]) + (nation ? '' : ' <span class="note">(ainda não é uma nação)</span>')],
+      ['Capital', cap ? sLink(sim, cap.id) : '—'],
+      ['Líder', leader >= 0 ? pLink(sim, cap!.leaderUid) : '—'],
       ['População', `<b>${num(Math.round(pop))}</b>`],
-      ['Povoados', num(p.settlements.length)],
+      ['Território', `${num(Math.round(territory(sim, p)))} km²`],
+      ['Aldeias e cidades', num(p.settlements.length)],
+      ['Estados', 'Ainda sem divisão em estados'],
       ['Cultura', esc(sim.cultures[p.culture]?.name ?? '')],
       ['Era', esc(ERA_NAMES[countryEra(sim, p)])],
     ]);
-    html += note('Ainda não é um Estado: não tem governo central, moeda nem economia nacional. Quando crescer e dominar a escrita e as leis, tornará-se um reino.');
-    html += `<div class="actions"><button class="btn small" data-act="rename-polity">Renomear</button></div>`;
-    return { title: name, subtitle: `${num(Math.round(pop))} pessoas · ${p.settlements.length} povoados`, tabs: ['Resumo'], html };
+    html += note(nation
+      ? 'Uma nação jovem, sem Estado central, moeda nem economia nacional. Ao crescer e dominar a escrita e as leis, torna-se um reino, com capital, estados e capitais estaduais.'
+      : 'Uma comunidade pequena. Quando tiver uma aldeia de verdade (cerca de 150 pessoas) ou várias aldeias, vira uma nação, com cor, fronteiras e estandarte no mapa.');
+    if (p.settlements.length > 1) html += sec('Aldeias e cidades') + list(p.settlements.map((id) => sim.settlements[id]).filter((s): s is NonNullable<typeof s> => !!s && s.alive).sort((a, b) => b.population() - a.population()).slice(0, 30).map((s) => [sLink(sim, s.id) + (s.id === p.capital ? ' ★' : ''), num(Math.round(s.population()))]));
+    html += `<div class="actions"><button class="btn small" data-act="rename-polity">Renomear</button>${nation ? '<button class="btn small" data-act="flag">Editar bandeira</button><button class="btn small" data-act="color">Mudar cor</button>' : ''}</div>`;
+    return { title: name, subtitle: `${num(Math.round(pop))} pessoas · ${p.settlements.length} ${p.settlements.length === 1 ? 'aldeia' : 'aldeias e cidades'}`, tabs: ['Resumo'], html };
   }
   const ruler = rulerSlot(sim, p);
   const female = ruler >= 0 && sim.people.sex[ruler] === Sex.FEMALE;

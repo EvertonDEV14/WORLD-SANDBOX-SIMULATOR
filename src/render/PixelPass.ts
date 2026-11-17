@@ -107,6 +107,11 @@ void main() {
   vec2 local;
   if (upright && vShadow < 0.5) {
     local = vec2(corner.x * 0.5 * w, (corner.y * 0.5 - 0.5) * h);
+    // Upright sprites turn about their foot (tools swing about the hand that holds them).
+    if (iPos.w != 0.0) {
+      float c = cos(iPos.w), s = sin(iPos.w);
+      local = vec2(c * local.x - s * local.y, s * local.x + c * local.y);
+    }
   } else {
     vec2 q = vec2(corner.x * 0.5 * w, corner.y * 0.5 * h);
     float c = cos(iPos.w), s = sin(iPos.w);

@@ -744,6 +744,144 @@ function drawRocket(P: Painter): void {
 let cached: PixelAtlas | null = null;
 
 /** Builds (once) the atlas of every pixel-art sprite. */
+// ───────────────────────────── tools, loads and props ─────────────────────────────
+
+const STEEL: RGB = [168, 172, 180];
+const STEEL_D: RGB = [112, 116, 124];
+const WOOD_L: RGB = [196, 156, 104];
+const WOOD_D: RGB = [92, 62, 36];
+
+const TOOL_ART: [string, (P: Painter) => void][] = [
+  ['tool:axe', (P) => {
+    P.fixedRect(8, 4, 1, 12, WOOD);
+    P.fixedRect(9, 3, 3, 4, STEEL);
+    P.fixedRect(12, 4, 1, 2, STEEL);
+    P.fixedRect(9, 3, 1, 4, STEEL_D);
+  }],
+  ['tool:hoe', (P) => {
+    P.fixedRect(8, 3, 1, 13, WOOD);
+    P.fixedRect(4, 3, 4, 2, STEEL);
+    P.fixed(4, 5, STEEL_D);
+  }],
+  ['tool:pick', (P) => {
+    P.fixedRect(8, 5, 1, 11, WOOD);
+    P.fixedRect(4, 4, 9, 1, STEEL);
+    P.fixed(3, 5, STEEL_D);
+    P.fixed(13, 5, STEEL_D);
+  }],
+  ['tool:hammer', (P) => {
+    P.fixedRect(8, 8, 1, 8, WOOD);
+    P.fixedRect(6, 5, 5, 3, STEEL);
+    P.fixedRect(6, 7, 5, 1, STEEL_D);
+  }],
+  ['tool:rod', (P) => {
+    P.fixedRect(8, 1, 1, 15, [150, 112, 64]);
+    P.fixedRect(9, 1, 1, 9, [226, 226, 220]);
+    P.fixed(9, 10, RED);
+  }],
+  ['tool:spear', (P) => {
+    P.fixedRect(8, 2, 1, 14, WOOD);
+    P.fixed(8, 0, STEEL);
+    P.fixedRect(7, 1, 3, 1, STEEL);
+  }],
+  ['tool:staff', (P) => {
+    P.fixedRect(8, 2, 1, 14, WOOD_D);
+    P.fixed(9, 1, WOOD_D);
+    P.fixed(10, 2, WOOD_D);
+  }],
+  ['tool:sword', (P) => {
+    P.fixedRect(8, 2, 1, 10, STEEL);
+    P.fixed(8, 1, STEEL_D);
+    P.fixedRect(6, 12, 5, 1, GOLD);
+    P.fixedRect(8, 13, 1, 3, WOOD_D);
+  }],
+  ['tool:rifle', (P) => {
+    P.fixedRect(8, 1, 1, 10, DARK);
+    P.fixedRect(7, 10, 2, 6, [112, 76, 42]);
+  }],
+  ['tool:basket', (P) => {
+    P.fixedRect(5, 10, 7, 5, [178, 136, 74]);
+    P.fixedRect(5, 12, 7, 1, [140, 104, 56]);
+    P.fixedRect(6, 8, 1, 2, [140, 104, 56]);
+    P.fixedRect(10, 8, 1, 2, [140, 104, 56]);
+    P.fixedRect(7, 7, 3, 1, [140, 104, 56]);
+    P.fixed(7, 10, [190, 40, 60]);
+    P.fixed(9, 10, [120, 170, 60]);
+  }],
+  ['tool:torch', (P) => {
+    P.fixedRect(8, 6, 1, 10, WOOD);
+    P.fixedRect(7, 3, 3, 3, [250, 170, 40]);
+    P.fixed(8, 2, [255, 230, 120]);
+  }],
+  ['log', (P) => {
+    P.fixedRect(2, 12, 12, 3, WOOD);
+    P.fixedRect(2, 12, 12, 1, WOOD_L);
+    P.fixedRect(2, 12, 1, 3, WOOD_L);
+    P.fixedRect(13, 12, 1, 3, [214, 176, 124]);
+  }],
+  ['woodpile', (P) => {
+    for (let k = 0; k < 3; k++) {
+      P.fixedRect(2 + k * 4, 13, 4, 3, WOOD);
+      P.fixed(3 + k * 4, 14, WOOD_L);
+    }
+    for (let k = 0; k < 2; k++) {
+      P.fixedRect(4 + k * 4, 10, 4, 3, WOOD_D);
+      P.fixed(5 + k * 4, 11, WOOD_L);
+    }
+    P.fixedRect(6, 7, 4, 3, WOOD);
+    P.fixed(7, 8, WOOD_L);
+  }],
+  ['stump', (P) => {
+    P.fixedRect(6, 12, 4, 3, [112, 80, 50]);
+    P.fixedRect(6, 11, 4, 1, WOOD_L);
+    P.fixed(7, 11, [170, 130, 84]);
+    P.fixed(5, 14, [96, 68, 42]);
+    P.fixed(10, 14, [96, 68, 42]);
+  }],
+  ['scaffold', (P) => {
+    P.fixedRect(4, 11, 8, 5, [150, 146, 136]);
+    P.fixedRect(4, 13, 8, 1, [120, 116, 108]);
+    P.fixedRect(2, 3, 1, 13, WOOD);
+    P.fixedRect(13, 3, 1, 13, WOOD);
+    P.fixedRect(2, 6, 12, 1, WOOD_L);
+    P.fixedRect(2, 10, 12, 1, WOOD_L);
+    for (let k = 0; k < 4; k++) P.fixed(3 + k * 3, 9 - k, WOOD_D);
+  }],
+  ['bubble', (P) => {
+    P.fixedRect(3, 2, 10, 7, WHITE);
+    P.fixedRect(2, 3, 12, 5, WHITE);
+    P.fixed(5, 9, WHITE);
+    P.fixed(4, 10, WHITE);
+    for (let k = 0; k < 3; k++) P.fixed(5 + k * 3, 5, [60, 60, 70]);
+  }],
+];
+
+/** A swimmer: head and arms above the water, a ring of ripples. */
+function drawSwimmer(P: Painter, frame: number): void {
+  P.rect(6, 8, 4, 3, Mat.SKIN, 205);
+  P.rect(6, 7, 4, 1, Mat.HAIR, 200);
+  P.fixed(7, 9, EYE);
+  P.fixed(9, 9, EYE);
+  // Arms reach out in turn.
+  if (frame === 0) {
+    P.rect(3, 9, 3, 1, Mat.SKIN, 185);
+    P.rect(10, 11, 2, 1, Mat.SKIN, 170);
+  } else {
+    P.rect(10, 9, 3, 1, Mat.SKIN, 185);
+    P.rect(4, 11, 2, 1, Mat.SKIN, 170);
+  }
+  P.fixedRect(3, 12, 10, 1, [210, 236, 246]);
+  P.fixed(2, 13, [180, 220, 236]);
+  P.fixed(13, 13, [180, 220, 236]);
+  P.fixedRect(5, 11, 6, 1, [150, 200, 226]);
+}
+
+/** Wood chips flying off a tree being felled. */
+function drawChips(P: Painter, frame: number): void {
+  const pts = frame === 0 ? [[5, 9], [8, 6], [11, 10], [7, 12]] : [[4, 7], [9, 4], [12, 8], [6, 11]];
+  for (const [x, y] of pts) P.fixed(x, y, WOOD_L);
+}
+
 export function buildPixelAtlas(): PixelAtlas {
   if (cached) return cached;
   const P = new Painter();
@@ -806,6 +944,17 @@ export function buildPixelAtlas(): PixelAtlas {
   drawCargoShip(P);
   P.begin('ferry', 32, 16);
   drawFerry(P);
+  // Tools held in the hand (grip at the bottom centre), things carried, and props on the ground.
+  for (const [name, draw] of TOOL_ART) {
+    P.begin(name);
+    draw(P);
+  }
+  for (let f = 0; f < 2; f++) {
+    P.begin(`swim:${f}`);
+    drawSwimmer(P, f);
+    P.begin(`chips:${f}`);
+    drawChips(P, f);
+  }
   cached = { color: P.color, material: P.material, rects: P.rects };
   return cached;
 }

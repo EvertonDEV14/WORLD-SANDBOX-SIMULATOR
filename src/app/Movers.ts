@@ -79,6 +79,28 @@ function outfitColors(outfit: number, h: number, h2: number): [C3, C3] {
   }
 }
 
+/** What a villager is doing this frame (computed by the scene, drawn here). */
+export interface Doing {
+  /** Walking or running (legs move) rather than standing at work. */
+  moving: boolean;
+  run: boolean;
+  /** Facing left. */
+  flip: boolean;
+  /** Sprite of the tool in hand ('' for none) and its angle (radians, already mirrored). */
+  tool: string;
+  swing: number;
+  /** Something carried on the shoulder ('' or 'log'). */
+  carry: string;
+  swim: boolean;
+  bubble: boolean;
+  /** Wood chips flying (a tree being felled). */
+  chips: boolean;
+  /** Body scale (tall people). */
+  scale: number;
+}
+
+const WHITE3: C3 = [1, 1, 1];
+
 interface CityCache {
   stamp: number;
   tiles: number[];
@@ -107,7 +129,6 @@ export class Movers {
   private atlas = buildPixelAtlas();
   private cities = new Map<number, CityCache>();
   private edgeBox = new WeakMap<RoadEdge, [number, number, number, number]>();
-  private edgeCount = -1;
   private hubsStamp = -1;
   private airports: Settlement[] = [];
   private ports: Port[] = [];
@@ -123,7 +144,6 @@ export class Movers {
     this.sim = sim;
     this.cities.clear();
     this.edgeBox = new WeakMap();
-    this.edgeCount = -1;
     this.hubsStamp = -1;
     this.seaPaths.clear();
     this.seaGrid = null;
@@ -135,24 +155,25 @@ export class Movers {
 
   /** Whether a point is on dry ground as drawn (elevation interpolated like the terrain shader). */
   onLand(x: number, y: number): boolean {
+    return this.sim.world.landAt(x, y);
+  }
+
+  /** 0 dry land, 1 water a person can swim in (wide rivers, shores, shallows), 2 deep water. */
+  waterAt(x: number, y: number): number {
     const world = this.sim.world;
-    const fx = x - 0.5;
-    const fy = y - 0.5;
-    const x0 = Math.floor(fx);
-    const y0 = Math.floor(fy);
-    const tx = fx - x0;
-    const ty = fy - y0;
-    const e = (xx: number, yy: number): number => {
-      const yc = clamp(yy, 0, world.h - 1);
-      const i = yc * world.w + mod(xx, world.w);
-      // Lakes count as water too.
-      return world.cover[i * 4 + 2] > 127 ? -50 : world.elevation[i];
-    };
-    const h = (e(x0, y0) * (1 - tx) + e(x0 + 1, y0) * tx) * (1 - ty) + (e(x0, y0 + 1) * (1 - tx) + e(x0 + 1, y0 + 1) * tx) * ty;
-    if (h < 2) return false;
-    // Wide rivers are not walked on either.
-    const i = clamp(Math.round(y - 0.5), 0, world.h - 1) * world.w + mod(Math.round(x - 0.5), world.w);
-    return world.river[i * 2 + 1] < 110;
+    const h = world.heightAt(x, y);
+    if (h >= 1.5) {
+      const i = clamp(Math.round(y - 0.5), 0, world.h - 1) * world.w + mod(Math.round(x - 0.5), world.w);
+      return world.river[i * 2 + 1] < 110 ? 0 : 1;
+    }
+    return h > -35 ? 1 : 2;
+  }
+
+  /** A prop standing on the ground (wood piles, stumps, scaffolds). */
+  pushProp(x: number, y: number, size: number, name: string, alpha = 1): void {
+    const r = this.rect(name);
+    if (!r) return;
+    this.uprightList.push({ y, draw: () => this.upright.push(x, y, size, 0, r, null, PixFlag.UPRIGHT, alpha, WHITE3, WHITE3, WHITE3, WHITE3) });
   }
 
   /** Screen-readable sprite height in tiles (people and animals). */
@@ -662,12 +683,56 @@ export class Movers {
     });
   }
 
-  /** Village people (positions computed by the scene). */
-  pushVillager(x: number, y: number, fig: number, t: number, i: number, era: number): void {
-    if (!this.onLand(x, y)) return;
+  /** Village people (positions and activities computed by the scene). */
+  pushVillager(x: number, y: number, fig: number, t: number, i: number, era: number, d?: Doing): void {
     const p = this.sim.people;
     const age = (this.sim.day - p.birthDay[i]) / DAYS_PER_YEAR;
-    this.pushHuman(x, y, fig, t, p.uid[i], age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], (p.uid[i] & 1) === 1);
+    const uid = p.uid[i];
+    if (!d) {
+      if (!this.onLand(x, y)) return;
+      this.pushHuman(x, y, fig, t, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], (uid & 1) === 1);
+      return;
+    }
+    const female = p.sex[i] === Sex.FEMALE;
+    const size = fig * d.scale * (age < 13 ? 0.8 : 1);
+    const skin = SKIN[p.look[i * 4] & 7];
+    const hc = age >= 72 ? HAIR[7] : age >= 58 ? HAIR[6] : HAIR[p.look[i * 4 + 1] & 7];
+    if (d.swim) {
+      // Only the head and the arms show above the water.
+      const r = this.rect(`swim:${Math.floor(t * 3 + uid * 0.37) % 2}`);
+      this.uprightList.push({ y, draw: () => this.upright.push(x, y + size * 0.12, size, 0, r, null, PixFlag.UPRIGHT | (d.flip ? PixFlag.FLIP : 0), 1, WHITE3, WHITE3, hc, skin) });
+      return;
+    }
+    const ageClass = age < 13 ? AgeClass.CHILD : age >= 64 ? AgeClass.ELDER : female ? AgeClass.WOMAN : AgeClass.MAN;
+    const job = p.job[i];
+    const outfit = age < 6 ? (era <= 2 ? Outfit.PRIMITIVE : era >= 10 ? Outfit.CASUAL : Outfit.TUNIC) : outfitFor(job, era, (p.flags[i] & PFlag.RULER) !== 0, female);
+    // Legs move only while walking — quickly when running.
+    const frame = d.moving ? Math.floor(t * (d.run ? 11 : 4) + uid * 0.37) % 3 : 0;
+    const body = this.rect(`body:${ageClass}:${outfit}:${frame}`);
+    const hs = p.look[i * 4 + 2];
+    const hairRect = this.rect(`hair:${ageClass === AgeClass.CHILD ? 0 : 1}:${(ageClass === AgeClass.ELDER && !female && hashFloat(uid, 3, 81) < 0.4 ? 2 : hs) & 7}`);
+    const [c1, c2] = outfitColors(outfit, hashFloat(uid, 1, 81), hashFloat(uid, 2, 81));
+    const side = d.flip ? -1 : 1;
+    const flags = PixFlag.UPRIGHT | (d.flip ? PixFlag.FLIP : 0);
+    const tool = d.tool ? this.rect(d.tool) : null;
+    const carry = d.carry ? this.rect(d.carry) : null;
+    const chips = d.chips ? this.rect(`chips:${Math.floor(t * 6) % 2}`) : null;
+    const bubble = d.bubble ? this.rect('bubble') : null;
+    this.uprightList.push({
+      y,
+      draw: () => {
+        const up = this.upright;
+        up.shadow(x, y, size * 0.45, size * 0.14, 1);
+        up.push(x, y, size, 0, body, hairRect, flags, 1, c1, c2, hc, skin);
+        if (tool) {
+          const small = d.tool === 'tool:basket';
+          up.push(x + side * size * (small ? 0.24 : 0.19), y - size * (small ? 0.1 : 0.3), size * (small ? 0.55 : 0.85), d.swing, tool, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
+        }
+        if (carry) up.push(x, y - size * 0.56, size * 0.72, 0, carry, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
+        if (chips) up.push(x + side * size * 0.55, y - size * 0.12, size * 0.6, 0, chips, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
+        if (bubble) up.push(x + side * size * 0.3, y - size * 0.92, size * 0.6, 0, bubble, null, flags, 0.95, WHITE3, WHITE3, WHITE3, WHITE3);
+      },
+    });
   }
 
   // ───────────────────────────── animals ─────────────────────────────

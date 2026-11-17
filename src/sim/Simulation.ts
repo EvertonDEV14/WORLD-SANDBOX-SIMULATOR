@@ -278,7 +278,7 @@ export class Simulation {
   /** A settled people that grew enough becomes a nation: its own colour, frontier and banner. */
   private checkNationhood(pol: Polity): void {
     if (pol.nationDay > 0 || !isNation(this, pol)) return;
-    pol.nationDay = this.day;
+    pol.nationDay = Math.max(1, this.day);
     this.paletteVersion++;
     const cap = this.settlements[pol.capital];
     if (!cap) return;

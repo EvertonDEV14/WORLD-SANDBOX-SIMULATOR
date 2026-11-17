@@ -80,7 +80,8 @@ export function techCondition(sim: Simulation, s: Settlement, tech: number, taug
     case Tech.PLOUGH:
       return s.animals[0] || s.animals[5] ? 1 : 0;
     case Tech.COPPER:
-      return c.deposits[Deposit.COPPER] > 0 ? 1.2 : taught && s.metalAccess[0] ? 0.6 : 0;
+      // Smelting is invented where copper ore is at hand — or traded in from nearby villages.
+      return c.deposits[Deposit.COPPER] > 0 ? 1.2 : s.metalAccess[0] ? (taught ? 0.6 : 0.35) : 0;
     case Tech.BRONZE:
       return s.metalAccess[0] && s.metalAccess[1] ? 1 : 0.04;
     case Tech.MASONRY:
@@ -107,15 +108,16 @@ export function researchMonth(sim: Simulation, s: Settlement): void {
   let adults = s.last.adults + s.last.elders * 0.5 + g.adults + g.elders * 0.5;
   if (adults < 1) return;
   const pol = sim.polities[s.polity];
-  const national = !!pol && pol.alive && pol.stage >= 3 && pol.capital === s.id;
+  // The seat of a chiefdom gathers the craftsmen of all its villages; the capital of a state
+  // works with the universities, academies and companies of the whole country.
+  const national = !!pol && pol.alive && pol.stage >= 2 && pol.capital === s.id;
   if (national) {
-    // Universities, academies and companies of the whole country work on the frontier.
     let nation = 0;
     for (const id of pol.settlements) {
       const o = sim.settlements[id];
       if (o && o.alive && o.occupiedBy < 0) nation += o.population() * 0.55;
     }
-    adults = Math.max(adults, nation);
+    adults = Math.max(adults, pol.stage >= 3 ? nation : nation * 0.6);
   }
   let power = Math.pow(adults, 0.75) * researchFactor(s.tech);
   let workers = 0;
@@ -132,7 +134,7 @@ export function researchMonth(sim: Simulation, s: Settlement): void {
     if (b & (1 << T.CLEVER)) specialists += 1;
   }
   power *= 1 + 3 * clamp01(specialists / Math.max(1, workers));
-  if (national) power *= 0.6 + 0.8 * pol.eco.humanCapital + 0.4 * pol.eco.literacy;
+  if (national && pol.stage >= 3) power *= 0.6 + 0.8 * pol.eco.humanCapital + 0.4 * pol.eco.literacy;
   // A community's average openness to novelty speeds or slows change.
   const openness = s.last.people > 0 && s.members.length > 0 ? s.last.openSum / Math.max(1, s.members.length) : 0;
   power *= clamp(1 + openness / 250, 0.6, 1.4);

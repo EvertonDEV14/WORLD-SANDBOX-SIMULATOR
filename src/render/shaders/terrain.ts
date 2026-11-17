@@ -592,7 +592,7 @@ void main() {
     edge *= 1.0 - waterCov;
     // Province frontiers: thin, inside a country only, once zoomed in a little.
     float pedge = 0.0;
-    if (c0.a > 0.5 && edge < 0.5 && uZoom > 2.5) {
+    if (c0.a > 0.5 && edge < 0.5 && uZoom > 1.6) {
       vec4 p0 = provColor(pw);
       for (int k = 0; k < 4; k++) {
         vec2 o = (k == 0 ? vec2(d, 0.) : k == 1 ? vec2(-d, 0.) : k == 2 ? vec2(0., d) : vec2(0., -d));
@@ -600,12 +600,14 @@ void main() {
         vec3 df = abs(pn.rgb - p0.rgb);
         if (pn.a > 0.5 && p0.a > 0.5 && df.r + df.g + df.b > 0.004) pedge = 1.0;
       }
-      pedge *= (1.0 - waterCov) * smoothstep(2.5, 6.0, uZoom) * step(0.5, fract((p.x + p.y) * 2.0));
+      pedge *= (1.0 - waterCov) * smoothstep(1.6, 5.0, uZoom) * step(0.5, fract((p.x + p.y) * 2.0));
     }
     if (c0.a > 0.5) {
       vec3 bc = lin(c0.rgb);
-      col = mix(col, bc * 0.8 + 0.03, 0.10 * uBorders * (1.0 - waterCov));
-      col = mix(col, bc * 1.15 + 0.05, edge * 0.8 * uBorders);
+      // Seen from afar, countries are coloured like a political map; close up only a tint remains.
+      float fill = mix(0.34, 0.09, smoothstep(1.2, 7.0, uZoom));
+      col = mix(col, bc * 0.85 + 0.03, fill * uBorders * (1.0 - waterCov));
+      col = mix(col, bc * 1.15 + 0.05, edge * 0.85 * uBorders);
       col = mix(col, vec3(0.92, 0.92, 0.88), pedge * 0.45 * uBorders);
     } else if (edge > 0.0) {
       col = mix(col, vec3(0.9), 0.5 * uBorders);

@@ -1,6 +1,7 @@
 import { hashString } from '../core/rng';
 import { seedWildlife } from '../sim/animals';
-import { START_ERAS, bootstrapEraAsync } from '../sim/bootstrap';
+import { bootstrapEraAsync } from '../sim/bootstrap';
+import { seedSandbox } from '../sim/sandbox';
 import { loadGame } from '../sim/save';
 import { DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
 import { compact, confirmClick, h, num } from '../ui/dom';
@@ -16,8 +17,11 @@ interface NewWorldOptions {
   name: string;
   params: WorldParams;
   config: SimConfig;
+  /** Nomadic bands of foragers to place (developer start). */
   bands: number;
-  /** −1: humanity starts as bands of foragers; otherwise the era the world begins in. */
+  /** Small groups of first humans placed for the player (0: the player creates them). */
+  groups: number;
+  /** −1: humanity starts from its first people; otherwise the era the world begins in (developer start). */
   startEra: number;
   /** Countries to create when starting in a later era (0 = automatic). */
   countries: number;
@@ -44,7 +48,8 @@ export class App {
           name: 'Mundo de teste',
           params: { ...DEFAULT_WORLD_PARAMS, seed: n('seed', 777), width: n('w', 1024) },
           config: { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace: n('pace', 1) },
-          bands: n('bands', 8),
+          bands: n('bands', q.has('groups') ? 0 : 8),
+          groups: n('groups', 0),
           startEra: n('era', -1),
           countries: n('countries', 0),
         },
@@ -70,12 +75,9 @@ export class App {
       relief: 100,
       temp: 0,
       humidity: 100,
-      bands: 12,
-      pace: 1,
+      groups: 0,
+      pace: 12,
       detail: 16000,
-      era: 11,
-      countries: 0,
-      mode: 'era' as 'zero' | 'era',
     };
     const field = (label: string, control: HTMLElement, value?: HTMLElement): HTMLElement => h('div', { class: 'field' }, h('label', null, label, value ?? null), control);
     const range = (label: string, key: keyof typeof state, min: number, max: number, step: number, fmt: (v: number) => string): HTMLElement => {
@@ -105,32 +107,17 @@ export class App {
     const savesEl = h('div', { class: 'saves' });
     const importInput = h('input', { type: 'file', accept: '.wsim', class: 'hidden' });
 
-    const zeroBtn = h('button', { class: 'mode' }, h('b', null, 'Civilização do Zero'), h('span', null, 'A humanidade começa na Idade da Pedra e precisa descobrir tudo: ferramentas, fogo, agricultura, metais.'));
-    const eraBtn = h('button', { class: 'mode' }, h('b', null, 'Mundo Moderno / outras épocas'), h('span', null, 'Países, cidades, governos, empresas e economias já formados — da Antiguidade ao mundo atual.'));
-    const eraSelect = h('select');
-    for (const e of START_ERAS) if (e.id >= 0) eraSelect.appendChild(h('option', { value: e.id }, `${e.name} — ${e.hint}`));
-    eraSelect.value = String(state.era);
-    eraSelect.addEventListener('change', () => (state.era = Number(eraSelect.value)));
-    const eraField = field('Época inicial', eraSelect);
-    const countriesField = range('Países', 'countries', 0, 40, 1, (v) => (v === 0 ? 'automático' : String(v)));
-    const modes = h('div', { class: 'modes' }, eraBtn, zeroBtn);
-    const bandsField = range('Primeiros grupos humanos', 'bands', 0, 30, 1, (v) => (v === 0 ? 'nenhum (planeta vazio)' : `${v} bandos`));
-    const setMode = (m: 'zero' | 'era'): void => {
-      state.mode = m;
-      zeroBtn.classList.toggle('active', m === 'zero');
-      eraBtn.classList.toggle('active', m === 'era');
-      eraField.classList.toggle('hidden', m !== 'era');
-      countriesField.classList.toggle('hidden', m !== 'era');
-      bandsField.classList.toggle('hidden', m !== 'zero');
-    };
-    zeroBtn.addEventListener('click', () => setMode('zero'));
-    eraBtn.addEventListener('click', () => setMode('era'));
+    const groupsField = range('Humanos iniciais', 'groups', 0, 12, 1, (v) => (v === 0 ? 'nenhum — você cria os primeiros' : `${v} ${v === 1 ? 'grupo' : 'grupos'} de 6 pessoas`));
+    const intro = h(
+      'div',
+      { class: 'intro' },
+      h('b', null, 'O mundo começa vazio.'),
+      h('span', null, ' Sem países e sem fronteiras: crie humanos com a ferramenta “Criar humano” (segure SHIFT para criar vários). Eles erguem barracas, formam aldeias que viram vilas, cidades e, por fim, nações com capitais, estados e fronteiras.'),
+    );
 
     const form = h(
       'div',
       { class: 'form' },
-      eraField,
-      countriesField,
       field('Nome do mundo', nameInput),
       field('Semente', seedInput),
       select('Tamanho do planeta', 'width', [
@@ -143,12 +130,11 @@ export class App {
       range('Relevo', 'relief', 60, 150, 5, (v) => (v < 85 ? 'suave' : v > 120 ? 'acidentado' : 'equilibrado')),
       range('Temperatura global', 'temp', -8, 8, 1, (v) => (v === 0 ? 'como a Terra' : `${v > 0 ? '+' : ''}${v} °C`)),
       range('Umidade global', 'humidity', 60, 150, 5, (v) => `${v}%`),
-      bandsField,
-      select('Ritmo do progresso', 'pace', [
-        [0.5, 'Lento (mais realista)'],
-        [1, 'Normal'],
-        [2, 'Rápido'],
-        [4, 'Muito rápido'],
+      groupsField,
+      select('Ritmo da história', 'pace', [
+        [12, 'Sandbox — a civilização evolui depressa'],
+        [4, 'Acelerado'],
+        [1, 'Realista — milênios até as cidades'],
       ]),
       select('Pessoas simuladas individualmente', 'detail', [
         [8000, 'Até 8 mil (computadores modestos)'],
@@ -163,7 +149,7 @@ export class App {
       'div',
       { class: 'card' },
       h('h2', null, 'Novo mundo'),
-      modes,
+      intro,
       form,
       h('div', { class: 'actions' }, createBtn, h('button', { class: 'btn', onclick: () => importInput.click() }, 'Abrir arquivo de salvamento…'), importInput),
       progress,
@@ -175,12 +161,11 @@ export class App {
       { class: 'brand' },
       h('div', { class: 'tag' }, 'Simulador de mundos e civilizações'),
       h('h1', null, 'WORLD', h('br'), 'SIMULATOR'),
-      h('p', null, 'Gere um planeta com geologia, clima e biomas reais. Comece com os primeiros humanos ou com um mundo moderno de países, metrópoles, empresas e eleições — e acompanhe, ou altere, a história.'),
+      h('p', null, 'Um simulador de deus: gere um planeta com geologia, clima e biomas reais, crie os primeiros humanos e acompanhe — ou altere — a história deles, das barracas às metrópoles, das aldeias às nações.'),
       h('div', { class: 'version' }, `Versão ${VERSION}`),
     );
     this.menuEl = h('div', { class: 'menu' }, h('div', { class: 'menu-inner' }, brand, card));
     root.appendChild(this.menuEl);
-    setMode(state.mode);
 
     const setBusy = (busy: boolean): void => {
       createBtn.disabled = busy;
@@ -212,9 +197,10 @@ export class App {
           humidity: state.humidity / 100,
         },
         config: { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace: state.pace, maxIndividuals: state.detail },
-        bands: state.bands,
-        startEra: state.mode === 'era' ? state.era : -1,
-        countries: state.countries,
+        bands: 0,
+        groups: state.groups,
+        startEra: -1,
+        countries: 0,
       };
       this.createWorld(opts, 0, onProgress).catch((e) => showError('Não foi possível criar o mundo: ' + (e as Error).message));
     });
@@ -276,6 +262,7 @@ export class App {
     } else {
       seedWildlife(sim);
       if (opts.bands > 0) sim.seedHumanity(opts.bands);
+      if (opts.groups > 0) seedSandbox(sim, opts.groups);
     }
     for (let d = 0; d < warmupYears * 365; d++) sim.stepDay();
     this.enterGame(sim, opts.name);

@@ -182,13 +182,29 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const collect = era >= 10 ? 0.92 : era >= 9 ? 0.8 : era >= 7 ? 0.6 : 0.45;
   const prevGdp = e.gdp > 0 ? e.gdp : pop * P * 0.5;
   let revenue = prevGdp * pol.tax * collect * (e.crisis > 0 ? 0.9 : 1);
-  const debtRatio = e.debt / Math.max(1, prevGdp);
-  const rate = 0.03 + Math.max(0, debtRatio - 0.6) * 0.08 + (e.crisis > 0 ? 0.03 : 0);
+  let debtRatio = e.debt / Math.max(1, prevGdp);
+  // Before bankers and bond markets, rulers spend what they collect: chiefs and ancient kings have
+  // no public debt to pile up. Medieval crowns borrow a little (mostly for wars); modern states
+  // borrow freely — and those that over-borrow end up defaulting.
+  const credit = era >= 8 ? 1 : era >= 7 ? 0.4 : 0;
+  if (credit === 0 && e.debt > 0) e.debt *= 0.95;
+  const rate = 0.03 + Math.min(0.12, Math.max(0, debtRatio - 0.6) * 0.08) + (e.crisis > 0 ? 0.03 : 0);
   const interest = e.debt * rate;
-  const bias = (isDemocracy(p.gov) ? 0.07 : 0.03) + (sim.warStatus(p.id) !== 0 ? 0.15 : 0);
+  const bias = credit * ((isDemocracy(p.gov) ? 0.07 : 0.03) + (sim.warStatus(p.id) !== 0 ? 0.15 : 0));
   const spending = revenue * (1 + bias) + interest;
   const deficit = spending - revenue;
-  e.debt = Math.max(0, e.debt + deficit / 12);
+  e.debt = Math.max(0, e.debt + (credit > 0 ? deficit / 12 : 0));
+  if (debtRatio > 2.4) {
+    // Sovereign default: creditors take a large loss and the country goes through a hard crisis.
+    e.debt *= 0.35;
+    debtRatio *= 0.35;
+    if (p.currency) p.currency.value *= 0.6;
+    sim.events.news(sim.day, 'economy', `${polityDisplayName(p)} não consegue pagar seus credores e declara moratória da dívida pública.`, cap.x, cap.y, 2, {
+      country: p.id,
+      headline: `${p.name} declara moratória`,
+    });
+    startCrisis(sim, p, 'moratória da dívida pública', 14);
+  }
   e.revenue = revenue;
   e.spending = spending;
   e.deficit = deficit;
@@ -265,6 +281,12 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   if (era < 7) target = 0.01 + printing * 2;
   e.inflation = clamp(e.inflation + (target - e.inflation) * 0.12, -0.05, 4);
   e.priceLevel *= 1 + e.inflation / 12;
+  if (e.priceLevel > 1e6) {
+    // Monetary reform: a new currency replaces the one inflation destroyed.
+    e.priceLevel = 1;
+    if (p.currency) p.currency.value = 1;
+    sim.events.news(sim.day, 'economy', `${polityDisplayName(p)} corta zeros da moeda e lança um novo dinheiro após anos de hiperinflação.`, cap.x, cap.y, 1, { country: p.id, headline: `Reforma monetária em ${p.name}` });
+  }
   if (p.currency) {
     const tradeBal = (e.exports - e.imports) / Math.max(1, e.gdp);
     const drift = (0.025 - e.inflation + 0.15 * tradeBal + (e.crisis > 0 ? -0.12 : 0)) / 12;
