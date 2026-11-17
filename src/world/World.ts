@@ -120,6 +120,8 @@ export interface WorldBuffers {
   roads?: Uint8Array;
   /** Bit flags per tile (see TileFlag). */
   tileFlags?: Uint8Array;
+  /** Natural tree cover each tile returns to when left alone (0..255). */
+  potential?: Uint8Array;
 }
 
 // ───────────── climate encodings (shared with the shaders) ─────────────
@@ -184,6 +186,8 @@ export class World {
   roads: Uint8Array;
   /** Bit flags per tile (see TileFlag). */
   tileFlags: Uint8Array;
+  /** Natural tree cover each tile returns to when left alone (0..255). */
+  potential: Uint8Array;
 
   // Coarse climate grid (sea-level normals).
   readonly cw = CLIMATE_W;
@@ -221,6 +225,12 @@ export class World {
     this.urban = b.urban ?? new Uint8Array(this.n * 4);
     this.roads = b.roads ?? new Uint8Array(this.n * 4);
     this.tileFlags = b.tileFlags ?? new Uint8Array(this.n);
+    if (b.potential) this.potential = b.potential;
+    else {
+      // A freshly generated planet: its forests are at their natural extent.
+      this.potential = new Uint8Array(this.n);
+      for (let i = 0; i < this.n; i++) this.potential[i] = b.cover[i * 4];
+    }
     this.cell = this.w / CLIMATE_W;
     this.seaTemp = b.seaTemp;
     this.seaAmp = b.seaAmp;
@@ -252,6 +262,7 @@ export class World {
       urban: this.urban,
       roads: this.roads,
       tileFlags: this.tileFlags,
+      potential: this.potential,
     };
   }
 

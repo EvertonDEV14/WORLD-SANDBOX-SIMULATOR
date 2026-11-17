@@ -115,13 +115,15 @@ export interface CountryEconomy {
   healthcare: number;
   /** Year-end history for charts. */
   history: { year: number; gdp: number; gdpPc: number; unemployment: number; inflation: number; pop: number }[];
+  /** National food scarcity: >1 means cities are short of food (farmers respond by planting more). */
+  foodIndex: number;
 }
 
 export function emptyEconomy(): CountryEconomy {
   return {
     gdp: 0, gdpPc: 0, growth: 0, inflation: 0.02, priceLevel: 1, unemployment: 0.05, labor: 0, employed: 0, exports: 0, imports: 0,
     agri: 0, mining: 0, industry: 0, services: 0, government: 0, revenue: 0, spending: 0, debt: 0, deficit: 0, power: 0, dev: 0,
-    lifeExp: 30, literacy: 0, crisis: 0, foodBalance: 0, humanCapital: 0, infrastructure: 0.05, healthcare: 0.05, history: [],
+    lifeExp: 30, literacy: 0, crisis: 0, foodBalance: 0, humanCapital: 0, infrastructure: 0.05, healthcare: 0.05, history: [], foodIndex: 1,
   };
 }
 

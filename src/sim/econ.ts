@@ -617,6 +617,9 @@ function nationalFoodMarket(sim: Simulation, p: Polity, cap: Settlement): number
   const k = cap.tech;
   const efficiency = 0.72 + (k[Tech.WHEEL] ? 0.05 : 0) + (k[Tech.RAILWAY] ? 0.08 : 0) + (k[Tech.COMBUSTION] ? 0.06 : 0) + (k[Tech.NAVIGATION] ? 0.03 : 0);
   const moved = Math.min(surplus, deficit / efficiency);
+  // Scarcity signal: farmers plant more when the cities go hungry.
+  const index = clamp((deficit + 1) / (surplus + 1), 0.5, 3);
+  p.eco.foodIndex += (index - p.eco.foodIndex) * 0.25;
   if (moved > 0) {
     for (const sl of sellers) {
       const take = (moved * sl.amount) / surplus;
