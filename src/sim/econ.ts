@@ -77,9 +77,6 @@ export function depositTech(dep: number): number {
 /** Minerals whose discovery is national news. */
 const STRATEGIC = new Set<number>([Deposit.OIL, Deposit.GAS, Deposit.GOLD, Deposit.COAL, Deposit.URANIUM, Deposit.LITHIUM, Deposit.DIAMOND, Deposit.IRON, Deposit.BAUXITE]);
 
-/** World commodity prices (multipliers on MINE_VALUE), updated by the world market. */
-export const commodityPrice = new Float32Array(DEPOSITS.length).fill(1);
-
 function eraScale(era: number): number {
   return ERA_PRODUCTIVITY[era] / ERA_PRODUCTIVITY[11];
 }
@@ -94,7 +91,7 @@ function settlementMining(sim: Simulation, p: Polity, s: Settlement, era: number
     const rich = c.deposits[dep];
     if (rich <= 0 || !s.tech[depositTech(dep)]) continue;
     const tiles = rich / 255;
-    value += tiles * MINE_VALUE[dep] * scale * commodityPrice[dep] * (s.tech[Tech.STEAM] ? 1.5 : 1) * (s.tech[Tech.MECHANIZATION] ? 1.6 : 1);
+    value += tiles * MINE_VALUE[dep] * scale * sim.commodityPrice[dep] * (s.tech[Tech.STEAM] ? 1.5 : 1) * (s.tech[Tech.MECHANIZATION] ? 1.6 : 1);
     if ((p.knownDeposits & (1 << dep)) === 0) {
       p.knownDeposits |= 1 << dep;
       markMines(sim, s, dep);
@@ -588,7 +585,7 @@ export function worldMarketsMonthly(sim: Simulation): void {
   for (let dep = 1; dep < DEPOSITS.length; dep++) {
     const demand = 1 + industry / 1e12;
     const target = clamp(Math.pow(demand / Math.max(1, supply[dep]), 0.25), 0.4, 3);
-    commodityPrice[dep] += (target * (dep === Deposit.OIL && sim.oilShock > 0 ? 2.2 : 1) - commodityPrice[dep]) * 0.05;
+    sim.commodityPrice[dep] += (target * (dep === Deposit.OIL && sim.oilShock > 0 ? 2.2 : 1) - sim.commodityPrice[dep]) * 0.05;
   }
   if (sim.oilShock > 0) sim.oilShock--;
 }

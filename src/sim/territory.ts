@@ -65,8 +65,9 @@ export function territoryRadius(pop: number, nomadic: boolean): number {
  * stretch that reach further — so territories become contiguous countries with frontiers.
  */
 export function reachOf(s: Settlement, pop: number): number {
-  if (s.nomadic) return 7.5;
-  let r = territoryRadius(pop, false);
+  // Travel cost grows over hills and around water, so the reach exceeds the plain radius a little.
+  if (s.nomadic) return 8.6;
+  let r = territoryRadius(pop, false) * 1.12;
   const k = s.tech;
   if (k[Tech.LAW]) r = Math.max(r, 11 + 2.5 * Math.log2(pop / 1000 + 1));
   if (k[Tech.FEUDALISM]) r = Math.max(r, 16 + 4 * Math.log2(pop / 1000 + 1));
@@ -189,7 +190,7 @@ export function recomputeTerritory(sim: Simulation, rx0: number, ry0: number, rx
       let step: number;
       if (eb < 0 || cover[wi * 4 + 2] > 127) step = 5;
       else {
-        step = 1 + Math.abs(eb - ea) / 300 + (eb > 2500 ? 0.8 : 0);
+        step = 1 + Math.abs(eb - ea) / 600 + (eb > 2500 ? 0.8 : 0);
         if (cover[wi * 4 + 1] === Biome.ICE) step += 1;
       }
       const nc = key + step * DIST8[d];

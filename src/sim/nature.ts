@@ -78,7 +78,7 @@ export function vegetationSweep(sim: Simulation): void {
       cover[c4] = cur < target ? Math.min(target, cur + Math.ceil(rate)) : Math.max(target, cur - 10);
       changed = true;
       // Long-cleared bare ground erodes.
-      if (cur < 25 && target > 120 && farm < 40 && district === District.NONE && world.fertility[i] > 40 && sim.rng.chance(0.15)) world.fertility[i] -= 1;
+      if (cur < 25 && target > 120 && farm < 40 && district === District.NONE && world.fertility[i] > 40 && sim.natureRng.chance(0.15)) world.fertility[i] -= 1;
     }
   }
   if (changed) {

@@ -4,6 +4,7 @@
  *   npm run sim -- [years] [seed] [width] [bands] [pace]
  */
 import { Simulation, DEFAULT_SIM_CONFIG } from '../src/sim/Simulation';
+import { seedWildlife } from '../src/sim/animals';
 import { ERA_NAMES, TECHS, eraOf } from '../src/sim/tech';
 import { formatDate } from '../src/sim/Clock';
 import { DEFAULT_WORLD_PARAMS, World } from '../src/world/World';
@@ -19,7 +20,8 @@ const verbose = process.argv.includes('--events');
 let t0 = performance.now();
 const world = new World(generateWorld({ ...DEFAULT_WORLD_PARAMS, seed, width }));
 console.log(`world ${width}x${width / 2} generated in ${(performance.now() - t0).toFixed(0)} ms`);
-const sim = new Simulation(world, { ...DEFAULT_SIM_CONFIG, pace });
+const sim = new Simulation(world, { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace });
+seedWildlife(sim);
 sim.seedHumanity(bands);
 console.log(`seeded ${sim.aliveSettlements()} bands, ${Math.round(sim.totalPopulation())} people`);
 

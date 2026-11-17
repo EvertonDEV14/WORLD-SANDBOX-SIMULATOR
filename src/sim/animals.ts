@@ -211,7 +211,10 @@ export function habitat(sim: Simulation, sp: SpeciesDef, x: number, y: number): 
   return fit * (0.4 + BIOMES[b].game / 3);
 }
 
-const WILD_CAP = 5000;
+/** Most wild animals a world holds (scaled by its size). */
+function wildCap(sim: Simulation): number {
+  return Math.round(5000 * ((sim.world.w * sim.world.h) / (1024 * 512)));
+}
 
 /** Places the first wild animals of a world. */
 export function seedWildlife(sim: Simulation): void {
@@ -219,16 +222,16 @@ export function seedWildlife(sim: Simulation): void {
   const target = Math.round(1400 * (world.w / 1024) * (world.h / 512) * 0.5);
   const wild = SPECIES.filter((s) => !s.domestic);
   let placed = 0;
-  for (let tries = 0; tries < target * 30 && placed < Math.min(target, WILD_CAP); tries++) {
-    const x = sim.rng.float() * world.w;
-    const y = sim.rng.float() * world.h;
-    const sp = wild[sim.rng.weighted(wild.map((s) => s.abundance))];
+  for (let tries = 0; tries < target * 30 && placed < Math.min(target, wildCap(sim)); tries++) {
+    const x = sim.natureRng.float() * world.w;
+    const y = sim.natureRng.float() * world.h;
+    const sp = wild[sim.natureRng.weighted(wild.map((s) => s.abundance))];
     if (habitat(sim, sp, x, y) < 0.45) continue;
     // Herds and packs: a few together.
-    const group = sp.predator ? 1 + sim.rng.int(3) : 2 + sim.rng.int(5);
+    const group = sp.predator ? 1 + sim.natureRng.int(3) : 2 + sim.natureRng.int(5);
     for (let k = 0; k < group; k++) {
-      const age = sim.rng.float() * sp.lifespan * 0.7;
-      sim.animals.add(sp.id, x + sim.rng.range(-1.5, 1.5), y + sim.rng.range(-1.5, 1.5), 0, Math.round(sim.day - age * DAYS_PER_YEAR), sim.rng.int(sp.coats.length), sim.rng.int(2));
+      const age = sim.natureRng.float() * sp.lifespan * 0.7;
+      sim.animals.add(sp.id, x + sim.natureRng.range(-1.5, 1.5), y + sim.natureRng.range(-1.5, 1.5), 0, Math.round(sim.day - age * DAYS_PER_YEAR), sim.natureRng.int(sp.coats.length), sim.natureRng.int(2));
       placed++;
     }
   }
@@ -238,43 +241,75 @@ export function seedWildlife(sim: Simulation): void {
 
 /** Every day a tenth of the animals take their turn (so each acts every ten days). */
 const GRID = 8;
-let grid = new Map<number, number[]>();
+/** Spatial index rebuilt every ten days: animals sorted by grid cell (counting sort). */
+let cellStart = new Int32Array(1);
+let cellItems = new Int32Array(0);
+/** Animals per grid cell and species (for density-limited breeding). */
+let cellSpecies = new Uint16Array(0);
 let gridCw = 1;
+let gridCh = 1;
 let gridOwner: Simulation | null = null;
+
+function cellOf(sim: Simulation, x: number, y: number): number {
+  const cx = Math.floor(mod(x, sim.world.w) / GRID);
+  const cy = clamp(Math.floor(y / GRID), 0, gridCh - 1);
+  return cy * gridCw + cx;
+}
 
 function buildGrid(sim: Simulation): void {
   const a = sim.animals;
   gridOwner = sim;
   gridCw = Math.ceil(sim.world.w / GRID);
-  grid = new Map();
+  gridCh = Math.ceil(sim.world.h / GRID);
+  const cells = gridCw * gridCh;
+  if (cellStart.length !== cells + 1) {
+    cellStart = new Int32Array(cells + 1);
+    cellSpecies = new Uint16Array(cells * SPECIES_COUNT);
+  } else {
+    cellStart.fill(0);
+    cellSpecies.fill(0);
+  }
+  if (cellItems.length < a.hi) cellItems = new Int32Array(Math.max(1024, a.hi * 2));
+  const cellOfAnimal = new Int32Array(a.hi);
   for (let i = 0; i < a.hi; i++) {
-    if (!a.alive[i]) continue;
-    const k = Math.floor(a.y[i] / GRID) * gridCw + Math.floor(mod(a.x[i], sim.world.w) / GRID);
-    let l = grid.get(k);
-    if (!l) grid.set(k, (l = []));
-    l.push(i);
+    if (!a.alive[i]) {
+      cellOfAnimal[i] = -1;
+      continue;
+    }
+    const c = cellOf(sim, a.x[i], a.y[i]);
+    cellOfAnimal[i] = c;
+    cellStart[c + 1]++;
+    const k = c * SPECIES_COUNT + a.species[i];
+    if (cellSpecies[k] < 65535) cellSpecies[k]++;
+  }
+  for (let c = 0; c < cells; c++) cellStart[c + 1] += cellStart[c];
+  const fill = cellStart.slice(0, cells);
+  for (let i = 0; i < a.hi; i++) {
+    const c = cellOfAnimal[i];
+    if (c >= 0) cellItems[fill[c]++] = i;
   }
 }
 
-function nearby(sim: Simulation, x: number, y: number, fn: (i: number) => boolean): void {
+/** Animals of a species in the 3×3 block of grid cells around a point (as of the last rebuild). */
+function speciesAround(sim: Simulation, x: number, y: number, species: number): number {
   const cx = Math.floor(mod(x, sim.world.w) / GRID);
   const cy = Math.floor(y / GRID);
+  let n = 0;
   for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
-      const l = grid.get((cy + dy) * gridCw + mod(cx + dx, gridCw));
-      if (!l) continue;
-      for (const i of l) if (fn(i)) return;
-    }
+    const yy = cy + dy;
+    if (yy < 0 || yy >= gridCh) continue;
+    for (let dx = -1; dx <= 1; dx++) n += cellSpecies[(yy * gridCw + mod(cx + dx, gridCw)) * SPECIES_COUNT + species];
   }
+  return n;
 }
 
 export function animalsDaily(sim: Simulation): void {
   const a = sim.animals;
   const world = sim.world;
   const d = sim.day;
-  const rng = sim.rng;
+  const rng = sim.natureRng;
   let wildCount = 0;
-  if (d % 10 === 0 || grid.size === 0 || gridOwner !== sim) buildGrid(sim);
+  if (d % 10 === 0 || gridOwner !== sim || cellStart.length === 1) buildGrid(sim);
   for (let i = d % 10; i < a.hi; i += 10) {
     if (!a.alive[i]) continue;
     const sp = SPECIES[a.species[i]];
@@ -334,8 +369,8 @@ export function animalsDaily(sim: Simulation): void {
     }
     // Breeding, limited by how crowded the area is.
     if (a.sex[i] === 0 && age > 1 && rng.chance(sp.litter / 36)) {
-      const near = countNear(sim, a.x[i], a.y[i], 6, sp.id);
-      if (near < (sp.predator ? 3 : 10) && a.count < WILD_CAP + 1500) {
+      const near = speciesAround(sim, a.x[i], a.y[i], sp.id);
+      if (near < (sp.predator ? 8 : 30) && a.count < wildCap(sim) * 1.3) {
         a.add(sp.id, a.x[i] + rng.range(-0.5, 0.5), a.y[i] + rng.range(-0.5, 0.5), 0, d, a.coat[i], rng.int(2));
       }
     }
@@ -348,30 +383,38 @@ export function animalsDaily(sim: Simulation): void {
   void wildCount;
 }
 
-function countNear(sim: Simulation, x: number, y: number, r: number, species: number): number {
-  const a = sim.animals;
-  let n = 0;
-  nearby(sim, x, y, (i) => {
-    if (a.alive[i] && a.species[i] === species && sim.world.dist(a.x[i], a.y[i], x, y) <= r) n++;
-    return n > 12;
-  });
-  return n;
-}
-
 function findPrey(sim: Simulation, x: number, y: number, r: number): number {
   const a = sim.animals;
-  let found = -1;
-  nearby(sim, x, y, (i) => {
-    if (!a.alive[i]) return false;
+  const c = cellOf(sim, x, y);
+  for (let k = cellStart[c]; k < cellStart[c + 1]; k++) {
+    const i = cellItems[k];
+    if (!a.alive[i]) continue;
     const sp = SPECIES[a.species[i]];
-    if (sp.predator || sp.id === 14) return false;
-    if (sim.world.dist(a.x[i], a.y[i], x, y) <= r) {
-      found = i;
-      return true;
+    if (sp.predator || sp.id === 14 || sp.domestic) continue;
+    if (Math.abs(a.y[i] - y) <= r && sim.world.dist(a.x[i], a.y[i], x, y) <= r) return i;
+  }
+  return -1;
+}
+
+/** Domestic animals by home settlement, rebuilt at most once a day. */
+let homeIndex = new Map<number, number[]>();
+let homeIndexDay = -1;
+let homeIndexOwner: Simulation | null = null;
+
+function animalsOf(sim: Simulation, sid: number): number[] {
+  const a = sim.animals;
+  if (homeIndexDay !== sim.day || homeIndexOwner !== sim) {
+    homeIndexDay = sim.day;
+    homeIndexOwner = sim;
+    homeIndex = new Map();
+    for (let i = 0; i < a.hi; i++) {
+      if (!a.alive[i] || a.home[i] === 0) continue;
+      let l = homeIndex.get(a.home[i]);
+      if (!l) homeIndex.set(a.home[i], (l = []));
+      l.push(i);
     }
-    return false;
-  });
-  return found;
+  }
+  return homeIndex.get(sid) ?? [];
 }
 
 /** Monthly: the visible herds, dogs and cats of a settlement follow its real livestock. */
@@ -389,7 +432,7 @@ export function syncDomestic(sim: Simulation, s: Settlement): void {
   if (s.tech[Tech.AGRICULTURE] && s.buildings[Building.GRANARY] + (pop > 1000 ? 1 : 0) > 0) want[7] = Math.min(5, Math.ceil(pop / 300));
   const have = new Int32Array(SPECIES_COUNT);
   const mine: number[] = [];
-  for (let i = 0; i < a.hi; i++) {
+  for (const i of animalsOf(sim, s.id)) {
     if (!a.alive[i] || a.home[i] !== s.id) continue;
     have[a.species[i]]++;
     mine.push(i);
@@ -399,9 +442,9 @@ export function syncDomestic(sim: Simulation, s: Settlement): void {
     if (!SPECIES[sp].domestic) continue;
     let diff = want[sp] - have[sp];
     while (diff > 0) {
-      const ang = sim.rng.float() * Math.PI * 2;
-      const d = 0.5 + sim.rng.float() * 2;
-      a.add(sp, mod(pos.x + Math.cos(ang) * d, sim.world.w), pos.y + Math.sin(ang) * d, s.id, sim.day - sim.rng.int(DAYS_PER_YEAR * 3), sim.rng.int(SPECIES[sp].coats.length), sim.rng.int(2));
+      const ang = sim.natureRng.float() * Math.PI * 2;
+      const d = 0.5 + sim.natureRng.float() * 2;
+      a.add(sp, mod(pos.x + Math.cos(ang) * d, sim.world.w), pos.y + Math.sin(ang) * d, s.id, sim.day - sim.natureRng.int(DAYS_PER_YEAR * 3), sim.natureRng.int(SPECIES[sp].coats.length), sim.natureRng.int(2));
       diff--;
     }
     if (diff < 0) {
@@ -421,6 +464,6 @@ export function animalsDisaster(sim: Simulation, x: number, y: number, radius: n
   for (let i = 0; i < a.hi; i++) {
     if (!a.alive[i]) continue;
     if (Math.abs(a.y[i] - y) > radius) continue;
-    if (sim.world.dist(a.x[i], a.y[i], x, y) <= radius && sim.rng.chance(share)) a.remove(i, sim.day, cause);
+    if (sim.world.dist(a.x[i], a.y[i], x, y) <= radius && sim.natureRng.chance(share)) a.remove(i, sim.day, cause);
   }
 }

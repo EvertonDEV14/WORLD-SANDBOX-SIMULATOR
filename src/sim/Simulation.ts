@@ -2,24 +2,36 @@ import { clamp, clamp01, mod } from '../core/math';
 import { CylNoise } from '../core/noise';
 import { Rng } from '../core/rng';
 import { Biome } from '../world/biomes';
-import { Deposit } from '../world/resources';
+import { Deposit, DEPOSITS } from '../world/resources';
 import { Species } from '../world/species';
 import { COVER_NOISE_SEED } from '../world/gen/generate';
 import type { World } from '../world/World';
+import { Animals, animalsDaily, seedWildlife, syncDomestic } from './animals';
 import { DAYS_PER_YEAR, yearOf } from './Clock';
+import { companiesMonthly, companiesYearly, type Company, type CompanyTotals } from './companies';
+import { type Bloc, type Party, type Polity, type Province, type Relation, type War } from './country';
+import { crisesMonthly, obituary, worldEventsYearly } from './crises';
+import { blocsYearly, computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
+import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
 import { runSettlementMonth } from './economy';
+import { ensureParties, holdElection } from './elections';
 import { EventLog } from './events';
 import { ageCrowd, updateCrowd, updatePerson } from './life';
 import { abandon, arrive, maybeSettleDown, maybeSplit, nomadCheck } from './migration';
 import { NAME_STYLES, composeName, makePlaceName, pickStyle } from './names';
+import { climateYearly, natureYearly, vegetationSweep } from './nature';
 import { People, PFlag } from './People';
-import { createPolity, updatePolity } from './politics';
+import { countryPoliticsMonthly, countryPopulation, createPolity, setRuler, succession, updatePolity } from './politics';
+import { provinceJoin, updateProvinces } from './provinces';
 import { adoptSpecies, researchMonth } from './research';
-import { Settlement, type Culture, type Polity } from './Settlement';
+import { buildNextRoad, hasRail, planRoads, pruneRoads, type RoadEdge, type RoadJob } from './roads';
+import { DEFAULT_RULES, type WorldRules } from './rules';
+import { Settlement, type Culture } from './Settlement';
 import { chooseLeader, yearlyFriendships, yearlyMarriages } from './social';
 import { TECH_COUNT, Tech } from './tech';
 import { WildStock, claimTerritory, computeCatchment, nativeSpecies, territoryRadius } from './territory';
 import { Building, COHORTS, COHORT_YEARS, DEATH_NAMES, Death, Good, Job, Mem, Sex, Skill, TRAIT_COUNT } from './types';
+import { layoutCity, updateLandmarks, urbanMode } from './urban';
 import { Weather } from './Weather';
 
 export interface SimConfig {
@@ -29,13 +41,35 @@ export interface SimConfig {
   pace: number;
   /** Whether nature produces its own disasters. */
   naturalDisasters: boolean;
+  /** What the player allows the world to do (see rules.ts). */
+  rules: WorldRules;
 }
 
 export const DEFAULT_SIM_CONFIG: SimConfig = {
   maxIndividuals: 30000,
   pace: 1,
   naturalDisasters: true,
+  rules: { ...DEFAULT_RULES },
 };
+
+/** Fills in settings missing from configurations saved by older versions. */
+export function normalizeConfig(c: Partial<SimConfig>): SimConfig {
+  return {
+    maxIndividuals: c.maxIndividuals ?? DEFAULT_SIM_CONFIG.maxIndividuals,
+    pace: c.pace ?? 1,
+    naturalDisasters: c.naturalDisasters ?? true,
+    rules: { ...DEFAULT_RULES, ...(c.rules ?? {}) },
+  };
+}
+
+/** A world sporting event (World Cup, Olympics). */
+export interface SportEvent {
+  year: number;
+  kind: string;
+  host: number;
+  winner: number;
+  second: number;
+}
 
 export interface Ruin {
   x: number;
@@ -48,7 +82,7 @@ export interface Ruin {
 
 /** Short-lived visual effect emitted by the simulation (earthquake rings, eruptions…). */
 export interface Effect {
-  kind: 'quake' | 'eruption' | 'meteor' | 'storm' | 'flood' | 'bless';
+  kind: 'quake' | 'eruption' | 'meteor' | 'storm' | 'flood' | 'bless' | 'battle' | 'fire' | 'launch';
   x: number;
   y: number;
   radius: number;
@@ -77,6 +111,8 @@ export class Simulation {
   readonly weather: Weather;
   readonly coverNoise: CylNoise;
   rng: Rng;
+  /** Separate stream for wildlife and vegetation, so nature does not perturb human history. */
+  natureRng: Rng;
   day = 0;
 
   people = new People();
@@ -116,6 +152,39 @@ export class Simulation {
   drynessCache = new Map<number, number>();
   drynessMonth = -1;
 
+  // ── nations and the modern world ──
+  provinces: Province[] = [];
+  parties: Party[] = [];
+  /** Party membership of politicians: person uid → party id. */
+  memberships = new Map<number, number>();
+  /** Relations between countries, keyed by relKey(a, b). */
+  relations = new Map<number, Relation>();
+  wars: War[] = [];
+  blocs: Bloc[] = [];
+  /** Countries whose territories touch (recomputed yearly). */
+  countryNeighbors = new Map<number, Set<number>>();
+  companies: Company[] = [];
+  /** Company with the highest market value (−1 none). */
+  topCompany = -1;
+  /** Company results of the last month by country (read by the interface). */
+  corpTotals = new Map<number, CompanyTotals>();
+  roadEdges: RoadEdge[] = [];
+  roadIndex = new Map<string, number>();
+  roadQueue: RoadJob[] = [];
+  animals = new Animals();
+  sports: SportEvent[] = [];
+  /** Months left of a world oil shock. */
+  oilShock = 0;
+  /** Global warming since industrialisation (°C) and the part already applied to the climate. */
+  warming = 0;
+  warmingApplied = 0;
+  /** Next stripe of the vegetation sweep. */
+  sweepPart = 0;
+  /** Former rulers: person uid → country id. */
+  rulersPast = new Map<number, number>();
+  /** World price of each mineral relative to its base value. */
+  commodityPrice = new Float32Array(DEPOSITS.length).fill(1);
+
   private neighborCache = new Map<number, number[]>();
   private nativeCache = new Map<number, { crops: number[]; animals: number[] }>();
   private usedStyles = new Set<number>();
@@ -126,10 +195,12 @@ export class Simulation {
     seed = world.params.seed,
   ) {
     this.rng = new Rng(seed ^ 0x5eed1234);
+    this.natureRng = new Rng(seed ^ 0x0a417a15);
     this.species = new Species(world);
     this.wild = new WildStock(world);
     this.weather = new Weather(world);
     this.coverNoise = new CylNoise(world.params.seed + COVER_NOISE_SEED, world.w);
+    if (!this.config.rules) this.config.rules = { ...DEFAULT_RULES };
   }
 
   // ───────────────────────────── time ─────────────────────────────
@@ -168,16 +239,46 @@ export class Simulation {
       if (s && s.alive) this.yearly(s);
     }
     for (let k = 0; k < this.polities.length; k++) {
-      if ((k * 13 + d) % DAYS_PER_YEAR === 0) updatePolity(this, this.polities[k]);
+      if ((k * 13 + d) % DAYS_PER_YEAR === 0) {
+        const pol = this.polities[k];
+        updatePolity(this, pol);
+        if (pol.alive) {
+          updateProvinces(this, pol);
+          planRoads(this, pol.id);
+        }
+      }
+    }
+
+    // Nations: the economy, then politics, once a month; diplomacy and wars a few days later.
+    if (d % 30 === 15) this.nationalMonth();
+    if (d % 30 === 22) {
+      diplomacyMonthly(this);
+      warsMonthly(this);
+      crisesMonthly(this);
     }
 
     if (this.fires.size > 0) stepFires(this);
     if (d % 30 === 7) {
       this.weather.update(d);
-      if (this.config.naturalDisasters) naturalHazards(this);
+      if (this.config.naturalDisasters && this.config.rules.disasters > 0) naturalHazards(this);
     }
     if (d % 90 === 45) this.vegetationSuccession();
+    if (d % 5 === 2) vegetationSweep(this);
+    if (d % 2 === 1 && this.roadQueue.length > 0) buildNextRoad(this);
+    animalsDaily(this);
     if (d % DAYS_PER_YEAR === 0) this.endOfYear();
+  }
+
+  /** One month of every country's economy and politics. */
+  private nationalMonth(): void {
+    const corp = companiesMonthly(this);
+    this.corpTotals = corp;
+    worldMarketsMonthly(this);
+    for (const p of this.polities) {
+      if (!p.alive || p.stage < 2) continue;
+      countryEconomyMonthly(this, p, corp.get(p.id));
+      countryPoliticsMonthly(this, p);
+    }
   }
 
   private monthly(s: Settlement): void {
@@ -188,6 +289,7 @@ export class Simulation {
       nomadCheck(this, s);
     }
     this.stepEpidemic(s);
+    syncDomestic(this, s);
     if (s.population() < 2) {
       abandon(this, s, s.hungerMonths > 3 ? 'fome' : s.epidemic ? 'epidemia' : 'despovoamento');
     }
@@ -206,6 +308,10 @@ export class Simulation {
       // A camp pitched in the last months already has an up-to-date survey of its land.
       if (!s.nomadic || !s.catchment || this.day - s.lastMoveDay > 200) computeCatchment(this, s);
       applyLanduse(this, s);
+      if (urbanMode(s) || s.urbanTiles > 0) {
+        layoutCity(this, s);
+        updateLandmarks(this, s);
+      }
     }
     this.updateNeighborTech(s);
     this.keepSample(s);
@@ -247,6 +353,58 @@ export class Simulation {
     if (this.history.length > 2600) this.history = this.history.filter((_, i) => i % 2 === 0);
     if (y % 10 === 0) this.people.pruneArchive();
     if (this.effects.length > 0) this.effects = this.effects.filter((e) => this.day - e.day < 400);
+    computeCountryNeighbors(this);
+    companiesYearly(this);
+    blocsYearly(this);
+    worldEventsYearly(this);
+    economyYearEnd(this);
+    natureYearly(this);
+    climateYearly(this);
+    pruneRoads(this);
+  }
+
+  // ───────────────────────────── nations (used by the country modules) ─────────────────────────────
+
+  provinceJoin(s: Settlement): void {
+    provinceJoin(this, s);
+  }
+
+  endWarsOf(country: number): void {
+    endWarsOf(this, country);
+  }
+
+  /** +1 winning a war, −1 losing, 0 at peace. */
+  warStatus(country: number): number {
+    return warStatus(this, country);
+  }
+
+  isLosingWar(country: number): boolean {
+    return warStatus(this, country) < 0;
+  }
+
+  ensureParties(p: Polity): void {
+    ensureParties(this, p);
+  }
+
+  holdElection(p: Polity, early: boolean): void {
+    holdElection(this, p, early);
+  }
+
+  installRuler(p: Polity, slot: number, reason: string): void {
+    setRuler(this, p, slot, reason);
+  }
+
+  sameBloc(a: number, b: number): boolean {
+    for (const bl of this.blocs) if (bl.alive && bl.members.includes(a) && bl.members.includes(b)) return true;
+    return false;
+  }
+
+  countryPopulation(p: Polity): number {
+    return countryPopulation(this, p);
+  }
+
+  hasRail(sid: number): boolean {
+    return hasRail(this, sid);
   }
 
   // ───────────────────────────── entities ─────────────────────────────
@@ -522,6 +680,39 @@ export class Simulation {
       }
     }
     const wasLeader = s !== null && s !== undefined && s.leaderUid === uid;
+    const ruledCountry = (p.flags[i] & PFlag.RULER) !== 0 && s ? this.rulerCountryOf(uid) : -1;
+    if ((p.flags[i] & PFlag.NOTABLE) !== 0) obituary(this, i, cause, DEATH_NAMES[cause]);
+    const party = this.memberships.get(uid);
+    if (party !== undefined) {
+      const pt = this.parties[party];
+      if (pt && pt.leader === uid) pt.leader = 0;
+      this.memberships.delete(uid);
+    }
+    if (ruledCountry >= 0) {
+      const pol = this.polities[ruledCountry];
+      this.rulersPast.set(uid, ruledCountry);
+      p.archive(i, day, cause);
+      if (s) this.dropMember(s, i);
+      if (wasLeader && s) {
+        s.leaderUid = 0;
+        p.release(i);
+        chooseLeader(this, s, uid);
+      } else p.release(i);
+      this.stats.deaths++;
+      if (pol && pol.alive) {
+        const cap = this.settlements[pol.capital];
+        const name = this.nameOfUid(uid);
+        if (cap && pol.stage >= 3) {
+          this.events.news(day, 'death', `Morre ${name}, governante de ${pol.name}, aos ${Math.floor(age)} anos (${DEATH_NAMES[cause]}).`, cap.x, cap.y, 2, {
+            country: pol.id,
+            person: uid,
+            headline: `Morre ${name}`,
+          });
+        }
+        succession(this, pol, uid, DEATH_NAMES[cause]);
+      }
+      return;
+    }
     if (s) {
       const name = wasLeader || (p.flags[i] & PFlag.NOTABLE) !== 0 ? this.personName(i) : '';
       this.dropMember(s, i);
@@ -538,6 +729,12 @@ export class Simulation {
     p.archive(i, day, cause);
     p.release(i);
     this.stats.deaths++;
+  }
+
+  /** Country ruled by a person (−1 none). */
+  rulerCountryOf(uid: number): number {
+    for (const pol of this.polities) if (pol.alive && pol.ruler === uid) return pol.id;
+    return -1;
   }
 
   // ───────────────────────────── names ─────────────────────────────
