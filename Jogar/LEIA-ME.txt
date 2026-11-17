@@ -1,0 +1,39 @@
+WORLD SIMULATOR 1.0.0
+======================
+
+COMO JOGAR (sem instalar nada)
+
+  Windows:  abra a pasta "Windows" e dê dois cliques em WorldSimulator.exe
+  macOS:    abra a pasta "macOS" e dê dois cliques em "World Simulator"
+  Linux:    abra a pasta "Linux" e execute WorldSimulator
+  Qualquer computador: abra "Navegador/WorldSimulator.html" no Chrome, Edge ou Firefox
+
+O jogo abre em uma janela própria. Para sair, basta fechar a janela.
+Os mundos salvos ficam guardados neste computador.
+
+PRIMEIRA VEZ
+
+  Windows: o SmartScreen pode avisar que o aplicativo é desconhecido (ele não tem assinatura
+  digital paga). Clique em "Mais informações" e depois em "Executar assim mesmo".
+
+  macOS: se aparecer "não pode ser aberto porque é de um desenvolvedor não identificado",
+  clique com o botão direito (ou Control+clique) no aplicativo e escolha "Abrir", depois
+  "Abrir" novamente. Em versões novas: Ajustes do Sistema > Privacidade e Segurança >
+  "Abrir Mesmo Assim".
+
+  Linux: se o arquivo não executar, dê permissão: botão direito > Propriedades > Permitir
+  executar como programa (ou, no terminal, chmod +x WorldSimulator).
+
+REQUISITOS
+
+  Um navegador moderno instalado (Microsoft Edge já vem no Windows 10 e 11; no macOS e no
+  Linux, Chrome, Edge, Brave ou Chromium abrem o jogo em janela própria; sem eles, o jogo abre
+  no navegador padrão). Placa de vídeo com suporte a WebGL 2 (praticamente todas desde 2014).
+  4 GB de memória; 8 GB recomendados para planetas grandes.
+
+COMO FUNCIONA
+
+  O executável contém o jogo inteiro. Ao ser aberto, ele serve os arquivos do jogo somente para
+  este computador (endereço 127.0.0.1, sem acesso à internet) e abre a janela. Nada é instalado
+  e nada é baixado. Registro de execução: pasta WorldSimulator nos dados de aplicativos do
+  usuário (launcher.log).

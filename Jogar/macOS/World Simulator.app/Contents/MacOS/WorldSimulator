@@ -1,0 +1,3 @@
+#!/bin/sh
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ "$(uname -m)" = "arm64" ]; then exec "$DIR/WorldSimulator-arm64" "$@"; else exec "$DIR/WorldSimulator-amd64" "$@"; fi
