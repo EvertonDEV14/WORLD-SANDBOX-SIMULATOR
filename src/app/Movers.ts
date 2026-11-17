@@ -106,7 +106,7 @@ export class Movers {
 
   private atlas = buildPixelAtlas();
   private cities = new Map<number, CityCache>();
-  private edgeBox = new Map<number, [number, number, number, number]>();
+  private edgeBox = new WeakMap<RoadEdge, [number, number, number, number]>();
   private edgeCount = -1;
   private hubsStamp = -1;
   private airports: Settlement[] = [];
@@ -122,7 +122,7 @@ export class Movers {
   setSimulation(sim: Simulation): void {
     this.sim = sim;
     this.cities.clear();
-    this.edgeBox.clear();
+    this.edgeBox = new WeakMap();
     this.edgeCount = -1;
     this.hubsStamp = -1;
     this.seaPaths.clear();
@@ -407,7 +407,7 @@ export class Movers {
   // ───────────────────────────── roads ─────────────────────────────
 
   private edgeBounds(e: RoadEdge): [number, number, number, number] {
-    let b = this.edgeBox.get(e.id);
+    let b = this.edgeBox.get(e);
     if (b) return b;
     const w = this.sim.world.w;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -420,17 +420,14 @@ export class Movers {
       if (y > y1) y1 = y;
     }
     b = [x0, y0, x1, y1];
-    this.edgeBox.set(e.id, b);
+    this.edgeBox.set(e, b);
     return b;
   }
 
   private roadTraffic(cam: Camera, t: number, zoom: number): void {
     const sim = this.sim;
     const world = sim.world;
-    if (this.edgeCount !== sim.roadEdges.length) {
-      this.edgeBox.clear();
-      this.edgeCount = sim.roadEdges.length;
-    }
+
     const vsize = clamp(9 / zoom, 0.014, 0.2);
     const halfW = cam.halfW();
     const halfH = cam.halfH();

@@ -90,12 +90,17 @@ export function layoutCity(sim: Simulation, s: Settlement): void {
   }
   const built = order.slice(0, want);
   const keep = new Set(built);
-  // Shrinking towns: outer neighbourhoods decay before they disappear.
+  // Shrinking towns: outer neighbourhoods decay for a few years, then disappear. Land that can no
+  // longer be built on (flooded, under lava, a crater lake, a nature reserve) is cleared at once.
   let degraded = 0;
   for (const i of existing) {
     if (keep.has(i)) continue;
+    if (!buildable(sim, i)) {
+      clearTile(world, i);
+      continue;
+    }
     if (world.urban[i * 4] === District.DEGRADED || world.urban[i * 4] === District.AIRPORT) {
-      if (sim.rng.chance(0.25)) clearTile(world, i);
+      if (sim.rng.chance(0.5)) clearTile(world, i);
       else degraded++;
       continue;
     }

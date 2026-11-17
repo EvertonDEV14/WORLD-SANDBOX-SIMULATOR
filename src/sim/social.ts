@@ -1,6 +1,7 @@
 import { DAYS_PER_YEAR } from './Clock';
 import { PFlag } from './People';
 import type { Simulation } from './Simulation';
+import { T, hasTrait, leadBonus } from './traits';
 import { LEADER_TITLES, type Settlement } from './Settlement';
 import { Goal, Job, Mem, Sex, Skill, TRAIT_COUNT, Trait } from './types';
 
@@ -67,7 +68,9 @@ export function yearlyMarriages(sim: Simulation, s: Settlement): void {
   const taken = new Set<number>();
   for (const w of women) {
     const ageW = (day - p.birthDay[w]) / DAYS_PER_YEAR;
-    const eager = p.goal[w] === Goal.FAMILY ? 0.85 : 0.55;
+    let eager = p.goal[w] === Goal.FAMILY ? 0.85 : 0.55;
+    if (hasTrait(p, w, T.SHY)) eager *= 0.45;
+    if (hasTrait(p, w, T.ATTRACTIVE)) eager = Math.min(0.97, eager + 0.15);
     if (!rng.chance(eager)) continue;
     let best = -1;
     let bestScore = 3.2; // below this, better to wait
@@ -76,7 +79,7 @@ export function yearlyMarriages(sim: Simulation, s: Settlement): void {
       const ageM = (day - p.birthDay[m]) / DAYS_PER_YEAR;
       const gap = ageM - ageW;
       if (gap < -8 || gap > 22) continue;
-      const score = 6 - Math.abs(gap - 3) * 0.35 + compatibility(sim, w, m) * 4 + Math.min(1.5, p.wealth[m] * 0.2);
+      const score = 6 - Math.abs(gap - 3) * 0.35 + compatibility(sim, w, m) * 4 + Math.min(1.5, p.wealth[m] * 0.2) + (hasTrait(p, m, T.ATTRACTIVE) ? 2 : 0) - (hasTrait(p, m, T.SHY) ? 1.5 : 0);
       if (score > bestScore) {
         bestScore = score;
         best = m;
@@ -143,7 +146,7 @@ export function yearlyFriendships(sim: Simulation, s: Settlement): void {
     const ageB = (sim.day - p.birthDay[b]) / DAYS_PER_YEAR;
     if (ageA < 6 || ageB < 6 || Math.abs(ageA - ageB) > 12) continue;
     if (p.friends[a * 3 + 2] !== 0 || p.friends[b * 3 + 2] !== 0) continue;
-    const social = (p.traits[a * TRAIT_COUNT + Trait.SOCIABILITY] + p.traits[b * TRAIT_COUNT + Trait.SOCIABILITY]) / 400;
+    const social = (p.traits[a * TRAIT_COUNT + Trait.SOCIABILITY] + p.traits[b * TRAIT_COUNT + Trait.SOCIABILITY]) / 400 + (hasTrait(p, a, T.KIND) || hasTrait(p, b, T.KIND) ? 0.15 : 0) + (hasTrait(p, a, T.GENEROUS) ? 0.08 : 0);
     if (compatibility(sim, a, b) + social < 0.62) continue;
     const first = p.friends[a * 3] === 0;
     const firstB = p.friends[b * 3] === 0;
@@ -163,7 +166,7 @@ function leadershipScore(sim: Simulation, i: number, previous: number): number {
   if (age < 22 || age > 72) return -1;
   let score = p.skill(i, Skill.LEAD) * 0.6 + Math.min(age, 55) * 0.5;
   score += p.traits[tb + Trait.AMBITION] * 0.25 + p.traits[tb + Trait.SOCIABILITY] * 0.2 + p.traits[tb + Trait.INTELLECT] * 0.25 + p.traits[tb + Trait.COURAGE] * 0.12;
-  score += Math.min(20, p.wealth[i] * 2);
+  score += Math.min(20, p.wealth[i] * 2) + leadBonus(p, i);
   // Kinship with the previous leader counts: leadership tends to stay in a family.
   if (previous !== 0 && (p.father[i] === previous || p.mother[i] === previous)) score += 30;
   return score;

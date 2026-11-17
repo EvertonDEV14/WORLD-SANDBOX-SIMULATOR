@@ -203,6 +203,7 @@ export function recomputeTerritory(sim: Simulation, rx0: number, ry0: number, rx
   // Write ownership inside the rectangle.
   const owner = world.owner;
   let changed = false;
+  let urbanChanged = false;
   for (let y = ry0; y <= ry1; y++) {
     for (let xx = rx0; xx <= rx1; xx++) {
       const x = mod(xx, w);
@@ -216,11 +217,18 @@ export function recomputeTerritory(sim: Simulation, rx0: number, ry0: number, rx
       changed = true;
       // Fields of the previous owner are abandoned.
       world.landuse[i * 4] = 0;
+      // Neighbourhoods nobody governs any more are not left behind on the map.
+      if (nid === 0 && world.urban[i * 4] !== District.NONE) {
+        world.urban.fill(0, i * 4, i * 4 + 4);
+        world.landuse[i * 4 + 1] = 0;
+        urbanChanged = true;
+      }
     }
   }
   if (changed) {
     world.markDirty('owner', rx0, ry0, rx1, ry1);
     world.markDirty('landuse', rx0, ry0, rx1, ry1);
+    if (urbanChanged) world.markDirty('urban', rx0, ry0, rx1, ry1);
   }
 }
 
@@ -274,11 +282,8 @@ export function releaseTerritory(sim: Simulation, s: Settlement, keepRuins = fal
       world.landuse[i * 4] = 0;
       if (!keepRuins) world.landuse[i * 4 + 1] = 0;
       else world.landuse[i * 4 + 1] = Math.round(world.landuse[i * 4 + 1] * 0.45);
-      if (world.urban[i * 4] !== District.NONE) {
-        if (keepRuins) {
-          world.urban[i * 4] = District.DEGRADED;
-        } else world.urban.fill(0, i * 4, i * 4 + 4);
-      }
+      // Ruins are kept as a list of places (sim.ruins), not as live districts on the map.
+      if (world.urban[i * 4] !== District.NONE) world.urban.fill(0, i * 4, i * 4 + 4);
     }
   }
   world.markDirty('owner', cx - ri, cy - ri, cx + ri, cy + ri);

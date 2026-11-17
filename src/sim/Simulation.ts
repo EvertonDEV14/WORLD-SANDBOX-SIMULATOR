@@ -32,6 +32,9 @@ import { TECH_COUNT, Tech } from './tech';
 import { WildStock, claimTerritory, computeCatchment, nativeSpecies, territoryRadius } from './territory';
 import { Building, COHORTS, COHORT_YEARS, DEATH_NAMES, Death, Good, Job, Mem, Sex, Skill, TRAIT_COUNT } from './types';
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
+import { drawTraits } from './traits';
+import { isNation } from './sandbox';
+import { polityDisplayName } from './country';
 import { Weather } from './Weather';
 
 export interface SimConfig {
@@ -247,6 +250,7 @@ export class Simulation {
         if (pol.alive) {
           updateProvinces(this, pol);
           planRoads(this, pol.id);
+          this.checkNationhood(pol);
         }
       }
     }
@@ -271,6 +275,23 @@ export class Simulation {
     if (d % DAYS_PER_YEAR === 0) this.endOfYear();
   }
 
+  /** A settled people that grew enough becomes a nation: its own colour, frontier and banner. */
+  private checkNationhood(pol: Polity): void {
+    if (pol.nationDay > 0 || !isNation(this, pol)) return;
+    pol.nationDay = this.day;
+    this.paletteVersion++;
+    const cap = this.settlements[pol.capital];
+    if (!cap) return;
+    const name = polityDisplayName(pol);
+    pol.chronicle.push({ day: this.day, text: `O povo de ${cap.name} funda ${name}.` });
+    const n = this.polities.filter((o) => o.alive && o.nationDay > 0).length;
+    this.events.news(this.day, 'polity', `O povo de ${cap.name} funda uma nação: ${name}.${n === 1 ? ' É a primeira nação do mundo.' : ''}`, cap.x, cap.y, n === 1 ? 3 : 2, {
+      country: pol.id,
+      settlement: cap.id,
+      headline: n === 1 ? `Nasce a primeira nação do mundo: ${pol.name}` : `Nasce a nação ${pol.name}`,
+    });
+  }
+
   /** One month of every country's economy and politics. */
   private nationalMonth(): void {
     const corp = companiesMonthly(this);
@@ -292,6 +313,8 @@ export class Simulation {
     }
     this.stepEpidemic(s);
     syncDomestic(this, s);
+    // Small communities pair up month by month (a year is long for a group of a few families).
+    if (s.members.length >= 2 && s.population() < 200) yearlyMarriages(this, s);
     // War and disaster damage is repaired over a few years (faster in rich places).
     if (s.damage > 0) s.damage = Math.max(0, s.damage - 0.015 - 0.02 * s.econ.wealth);
     if (s.population() < 2) {
@@ -544,6 +567,7 @@ export class Simulation {
       p.traits[tb + k] = clamp(Math.round(v), -100, 100);
     }
     this.drawLook(s, i, fs, ms);
+    drawTraits(this, i, fs, ms);
     this.addMember(s, i);
     return i;
   }

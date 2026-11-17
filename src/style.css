@@ -188,7 +188,7 @@ a.link:hover { text-decoration: underline; }
 .legend { padding: 4px 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 11px; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 
-.toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); padding: 8px 14px; pointer-events: none; opacity: 0; transition: opacity 0.25s; max-width: min(520px, 80%); text-align: center; z-index: 6; }
+.toast { position: absolute; left: 50%; top: 100px; transform: translateX(-50%); padding: 8px 14px; pointer-events: none; opacity: 0; transition: opacity 0.25s; max-width: min(520px, 80%); text-align: center; z-index: 6; }
 .toast.show { opacity: 1; }
 
 .modal-back { position: absolute; inset: 0; background: rgba(4, 6, 9, 0.6); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
@@ -215,6 +215,9 @@ kbd { border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 5px; 
 .dock-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .dock-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .tray { position: absolute; left: 252px; right: 8px; bottom: 74px; margin: 0 auto; width: max-content; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 6px 8px; z-index: 3; max-width: min(760px, calc(100% - 260px)); }
+.active-tool { position: absolute; left: 0; right: 0; top: 60px; margin: 0 auto; width: max-content; padding: 4px 6px 4px 12px; z-index: 3; display: flex; align-items: center; gap: 6px; font-size: 12px; border-color: var(--accent); }
+.active-tool b { color: var(--accent); }
+.dock-btn.in-use { box-shadow: inset 0 -2px 0 var(--accent); }
 .tray-title { width: 100%; text-align: center; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); margin-bottom: 2px; }
 .tray-btn { background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; font-size: 12px; color: var(--text); }
 .tray-btn:hover { background: rgba(255, 255, 255, 0.1); }

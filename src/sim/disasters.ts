@@ -7,7 +7,10 @@ import { yearFrac } from './Clock';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { animalsDisaster } from './animals';
-import { releaseTerritory } from './territory';
+import { abandon } from './migration';
+import { cutRoads } from './roads';
+import { recomputeTerritory, releaseTerritory } from './territory';
+import { District } from '../world/World';
 import { BUILDING_COUNT, Building, COHORTS, Death, Mem } from './types';
 
 /**
@@ -17,10 +20,10 @@ import { BUILDING_COUNT, Building, COHORTS, Death, Mem } from './types';
  */
 
 /** Kills a share of a settlement's people (individuals by chance, the crowd in proportion). */
-export function strike(sim: Simulation, s: Settlement, share: number, cause: number): number {
+export function strike(sim: Simulation, s: Settlement, share: number, cause: number, mitigate = true): number {
   if (share <= 0) return 0;
-  // Warnings, solid buildings and emergency services save lives in modern cities.
-  share = Math.min(1, share * (1 - 0.7 * s.econ.medicine));
+  // Warnings, solid buildings and emergency services save lives in modern cities (not at ground zero).
+  share = Math.min(1, mitigate ? share * (1 - 0.7 * s.econ.medicine) : share);
   s.damage = Math.min(1, s.damage + share * 3);
   const p = sim.people;
   let dead = 0;
@@ -221,6 +224,8 @@ export function meteor(sim: Simulation, x: number, y: number, size: number): voi
   animalsDisaster(sim, x, y, blastR, 0.8, 'impacto de meteoro');
   const i0 = y * world.w + x;
   const sea = world.elevation[i0] < 0;
+
+  // ── the ground: a bowl with a raised rim, scorched and burning around it ──
   const r = Math.ceil(blastR);
   for (let dy = -r; dy <= r; dy++) {
     const yy = y + dy;
@@ -231,7 +236,6 @@ export function meteor(sim: Simulation, x: number, y: number, size: number): voi
       const i = yy * world.w + mod(x + dx, world.w);
       const c4 = i * 4;
       if (d <= craterR * 1.35) {
-        // Bowl with a raised rim.
         const t = d / craterR;
         const bowl = t < 1 ? -(220 + 260 * size) * (1 - t * t) : 0;
         const rim = (90 + 70 * size) * Math.exp(-((t - 1.05) * (t - 1.05)) / 0.03);
@@ -243,11 +247,28 @@ export function meteor(sim: Simulation, x: number, y: number, size: number): voi
           sim.noteDisturbed(i);
           world.cover[c4] = 0;
         }
+        // Nothing built survives inside the crater.
+        world.urban.fill(0, c4, c4 + 4);
+        world.landuse[c4 + 1] = 0;
+        world.roads.fill(0, c4, c4 + 4);
+        world.tileFlags[i] &= ~4;
       } else if (world.elevation[i] >= 0) {
         const f = 1 - d / blastR;
         sim.noteDisturbed(i);
         world.landuse[c4 + 2] = Math.max(world.landuse[c4 + 2], Math.round(f * 255));
         world.cover[c4] = Math.round(world.cover[c4] * (1 - f * 0.9));
+        // The blast flattens neighbourhoods and tears up roads, more the closer to the impact.
+        if (world.urban[c4] !== District.NONE && sim.rng.chance(0.25 + f)) {
+          if (f > 0.55) {
+            world.urban.fill(0, c4, c4 + 4);
+            world.landuse[c4 + 1] = 0;
+          } else {
+            world.urban[c4] = District.DEGRADED;
+            world.urban[c4 + 1] = Math.round(world.urban[c4 + 1] * (1 - f));
+            world.urban[c4 + 2] = Math.min(world.urban[c4 + 2], 30);
+          }
+        }
+        if ((world.roads[c4] !== 0 || world.roads[c4 + 2] !== 0) && sim.rng.chance(f * 1.4)) world.roads.fill(0, c4, c4 + 4);
       }
     }
   }
@@ -255,15 +276,39 @@ export function meteor(sim: Simulation, x: number, y: number, size: number): voi
   world.markDirty('elevation', x - r, y - r, x + r, y + r);
   world.markDirty('landuse', x - r, y - r, x + r, y + r);
   world.markDirty('cover', x - r, y - r, x + r, y + r);
+  world.markDirty('urban', x - r, y - r, x + r, y + r);
+  world.markDirty('roads', x - r, y - r, x + r, y + r);
+  world.markDirty('deposit', x - r, y - r, x + r, y + r);
+  // Routes through the devastated area are cut (and with them the traffic on them); they will be
+  // planned and built again later if the towns they served still exist.
+  cutRoads(sim, x, y, blastR);
+
+  // ── people and towns ──
   let dead = 0;
   const gone: string[] = [];
-  for (const { s, d } of settlementsNear(sim, x, y, blastR)) {
-    const f = d <= craterR + 1 ? 1 : clamp01(1 - d / blastR);
-    dead += strike(sim, s, f * 0.95, Death.METEOR);
-    wreck(s, f, 1);
-    spoil(s, f);
+  const hit: { s: Settlement; d: number }[] = settlementsNear(sim, x, y, blastR);
+  for (const { s, d } of hit) {
+    const ground = d <= craterR * 1.1;
+    // Inside the crater no one survives; in the blast zone the toll falls with distance and grows with size.
+    const f = ground ? 1 : clamp01(Math.pow(1 - d / blastR, 1.2) * (0.75 + 0.25 * size));
+    dead += strike(sim, s, f, Death.METEOR, false);
+    wreck(s, ground ? 1 : f * 1.2, 1);
+    spoil(s, ground ? 1 : f);
+    for (let g = 0; g < s.goods.length; g++) s.goods[g] *= 1 - (ground ? 1 : f);
+    s.damage = Math.min(1, s.damage + (ground ? 1 : f * 1.5));
+    s.farmArea *= 1 - f;
+    s.catchment = null;
     gone.push(s.name);
     s.note(sim.day, 'Um meteoro caiu do céu.');
+  }
+  // A town wiped out — or now at the bottom of a crater lake — collapses into ruins.
+  for (const { s, d } of hit) {
+    if (!s.alive) continue;
+    const ci = Math.round(s.y) * world.w + mod(Math.round(s.x), world.w);
+    const drowned = world.elevation[ci] < 0 || world.cover[ci * 4 + 2] > 127;
+    if (d <= craterR * 1.1 || drowned || s.population() < 4) {
+      abandon(sim, s, drowned ? 'cratera inundada após o impacto de um meteoro' : 'destruída por um meteoro');
+    }
   }
   if (sea) tsunami(sim, x, y, blastR * 3, 0.6 + size * 0.3);
   if (size >= 2) sim.weather.globalTemp -= 0.6 * size;
@@ -271,7 +316,9 @@ export function meteor(sim: Simulation, x: number, y: number, size: number): voi
     const a = sim.rng.float() * Math.PI * 2;
     ignite(sim, x + Math.cos(a) * blastR * 0.8, y + Math.sin(a) * blastR * 0.8, true);
   }
-  const where = gone.length > 0 ? ` Atingidos: ${gone.slice(0, 3).join(', ')}${gone.length > 3 ? ' e outros' : ''}. ${Math.round(dead)} mortos.` : '';
+  // Land in the area changes hands: survivors and neighbours re-survey it.
+  recomputeTerritory(sim, x - r - 2, y - r - 2, x + r + 2, y + r + 2);
+  const where = gone.length > 0 ? ` Atingidos: ${gone.slice(0, 3).join(', ')}${gone.length > 3 ? ' e outros' : ''}. ${Math.round(dead).toLocaleString('pt-BR')} mortos.` : '';
   sim.events.add(sim.day, 'disaster', `Um meteoro atinge ${sea ? 'o mar' : 'a terra'}.${where}`, x, y, 2);
 }
 

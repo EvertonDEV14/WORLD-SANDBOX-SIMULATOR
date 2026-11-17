@@ -308,6 +308,7 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
     }
     // ── the state ──
     p.stage = 3;
+    p.nationDay = 1;
     p.gov = governmentFor(era, dev, rng);
     p.founded = cap.founded;
     p.independence = cap.founded;

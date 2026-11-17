@@ -7,6 +7,7 @@ import type { Settlement } from './Settlement';
 import { aggGroups } from './economy';
 import { ERA_NAMES, TECHS, TECH_COUNT, Tech, eraOf, researchFactor } from './tech';
 import { animalViable, cropViable } from './territory';
+import { T } from './traits';
 import { Job, Mem, Skill, TRAIT_COUNT, Trait } from './types';
 
 /**
@@ -122,6 +123,14 @@ export function researchMonth(sim: Simulation, s: Settlement): void {
   workers += g.adults * 0.92;
   let specialists = 0;
   for (const j of THINKERS) specialists += s.last.heads[j] + s.plan[j] * g.adults * 0.92;
+  // Wise and clever minds among the people we follow add to the effort.
+  const pp = sim.people;
+  for (const i of s.members) {
+    const b = pp.tbits[i];
+    if (b === 0) continue;
+    if (b & (1 << T.WISE)) specialists += 2;
+    if (b & (1 << T.CLEVER)) specialists += 1;
+  }
   power *= 1 + 3 * clamp01(specialists / Math.max(1, workers));
   if (national) power *= 0.6 + 0.8 * pol.eco.humanCapital + 0.4 * pol.eco.literacy;
   // A community's average openness to novelty speeds or slows change.

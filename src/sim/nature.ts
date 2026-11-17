@@ -42,15 +42,23 @@ export function vegetationSweep(sim: Simulation): void {
   const cover = world.cover;
   const landuse = world.landuse;
   let changed = false;
+  let urbanCleared = false;
   for (let y = y0; y <= y1; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      if (world.elevation[i] < 0) continue;
       const c4 = i * 4;
+      let district = world.urban[c4];
+      // Districts that belong to no town, or that ended up under water, never linger.
+      if (district !== District.NONE && (world.owner[i] === 0 || world.elevation[i] < 0 || cover[c4 + 2] > 127)) {
+        world.urban.fill(0, c4, c4 + 4);
+        landuse[c4 + 1] = 0;
+        district = District.NONE;
+        urbanCleared = true;
+      }
+      if (world.elevation[i] < 0) continue;
       if (cover[c4 + 2] > 127) continue;
       const farm = landuse[c4];
       const urban = landuse[c4 + 1];
-      const district = world.urban[c4];
       if (sim.fires.has(i) || landuse[c4 + 3] > 0) continue;
       let target = potentialCover(sim, i);
       if (district !== District.NONE) target = district === District.PARK ? Math.min(target, 170) : district === District.RES_LOW ? Math.min(target, 70) : Math.min(target, 25);
@@ -85,6 +93,7 @@ export function vegetationSweep(sim: Simulation): void {
     world.markDirty('cover', 0, y0, w - 1, y1);
     world.markDirty('landuse', 0, y0, w - 1, y1);
   }
+  if (urbanCleared) world.markDirty('urban', 0, y0, w - 1, y1);
 }
 
 /** Yearly: environmental policies — nature reserves and replanting. */

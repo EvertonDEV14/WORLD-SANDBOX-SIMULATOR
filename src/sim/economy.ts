@@ -455,9 +455,13 @@ function fellTrees(sim: Simulation, s: Settlement): void {
 /** Which dwelling a community builds with what it knows. */
 export function bestDwelling(s: Settlement): number {
   if (s.nomadic) return Building.SHELTER;
-  if (s.tech[Tech.MASONRY] && s.catchment && s.catchment.stone > 0.3) return Building.STONE_HOUSE;
-  if (s.tech[Tech.POLISHED_STONE]) return Building.HOUSE;
-  if (s.tech[Tech.SHELTER]) return Building.HUT;
+  // A handful of people put up tents; a growing community builds huts, then proper houses, then
+  // stone houses — as far as its knowledge allows.
+  const pop = s.population();
+  if (pop < 10) return Building.SHELTER;
+  if (pop >= 140 && s.tech[Tech.MASONRY] && s.catchment && s.catchment.stone > 0.3) return Building.STONE_HOUSE;
+  if (pop >= 35 && s.tech[Tech.POLISHED_STONE]) return Building.HOUSE;
+  if (s.tech[Tech.SHELTER] || s.tech[Tech.POLISHED_STONE]) return Building.HUT;
   return Building.SHELTER;
 }
 

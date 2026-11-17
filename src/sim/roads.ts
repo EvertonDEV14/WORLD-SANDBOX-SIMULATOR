@@ -298,3 +298,39 @@ export function traffic(sim: Simulation, e: RoadEdge): number {
   const motor = era >= 10 ? 1 : era >= 9 ? 0.25 : 0.12;
   return Math.min(30, Math.log10(pop + 10) * motor * (0.5 + a.econ.wealth + b.econ.wealth) * (e.cls >= 4 ? 2 : 1));
 }
+
+/**
+ * Destroys the routes that pass through a devastated area (meteor, eruption): their tiles lose the
+ * asphalt and the rails, the links are forgotten (so no vehicle runs on them) and will be planned
+ * again if the towns at both ends still need them.
+ */
+export function cutRoads(sim: Simulation, x: number, y: number, radius: number): number {
+  const world = sim.world;
+  const w = world.w;
+  let cut = 0;
+  const keep: RoadEdge[] = [];
+  for (const e of sim.roadEdges) {
+    let broken = false;
+    for (const i of e.path) {
+      const px = i % w;
+      const py = (i / w) | 0;
+      if (Math.abs(py - y) > radius) continue;
+      // A link is broken where its own tiles lost their surface.
+      if (world.dist(px, py, x, y) <= radius && world.roads[i * 4] === 0 && world.roads[i * 4 + 2] === 0) {
+        broken = true;
+        break;
+      }
+    }
+    if (broken) cut++;
+    else keep.push(e);
+  }
+  if (cut === 0) return 0;
+  sim.roadEdges = keep;
+  sim.roadIndex.clear();
+  sim.roadEdges.forEach((e, k) => {
+    e.id = k;
+    sim.roadIndex.set(e.a < e.b ? `${e.a}-${e.b}` : `${e.b}-${e.a}`, k);
+  });
+  sim.roadQueue = sim.roadQueue.filter((j) => sim.settlements[j.a]?.alive && sim.settlements[j.b]?.alive);
+  return cut;
+}

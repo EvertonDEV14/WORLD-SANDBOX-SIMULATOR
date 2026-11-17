@@ -65,6 +65,8 @@ const FIELDS: Record<string, [TACtor, number]> = {
   edu: [Uint8Array, 1],
   /** Appearance: skin tone, hair colour, hair style, build. */
   look: [Uint8Array, 4],
+  /** Characteristics (traits.ts), one bit each. */
+  tbits: [Uint32Array, 1],
 };
 
 /** Minimal record kept for the dead so family trees and chronicles still resolve names. */
@@ -127,6 +129,7 @@ export class People {
   employer!: Int32Array;
   edu!: Uint8Array;
   look!: Uint8Array;
+  tbits!: Uint32Array;
 
   private freeList: number[] = [];
   private uidToSlot = new Map<number, number>();

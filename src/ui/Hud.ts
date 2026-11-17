@@ -62,7 +62,13 @@ function icon(name: string): string {
 }
 
 const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
-  { name: 'Observar', icon: 'eye', tools: [{ id: 'inspect', label: 'Observar e selecionar', hint: 'Clique em uma pessoa, um povoado ou no terreno para ver suas informações. Arraste para mover o mapa.' }] },
+  {
+    name: 'Observar', icon: 'eye', tools: [
+      { id: 'inspect', label: 'Observar e selecionar', hint: 'Clique em uma pessoa, um povoado ou no terreno para ver suas informações. Arraste para mover o mapa.' },
+      { id: 'selectPerson', label: 'Selecionar pessoas', hint: 'Seleciona somente pessoas e animais — nunca cidades ou países por engano. Aproxime o mapa para vê-los.' },
+      { id: 'selectCountry', label: 'Selecionar países', hint: 'Clique em qualquer ponto do território para ver o país: população, capital, estados, cidades e governante.' },
+    ],
+  },
   {
     name: 'Terreno e água', icon: 'mountain', tools: [
       { id: 'raise', label: 'Elevar terreno', hint: 'Ergue o relevo: cria colinas, montanhas e terra nova sobre o mar. Rios e clima local são recalculados.', radius: true, strength: 'Intensidade' },
@@ -97,7 +103,9 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
   },
   {
     name: 'Humanidade', icon: 'people', tools: [
-      { id: 'band', label: 'Criar bando humano', hint: 'Faz surgir um grupo de famílias nômades, com uma nova cultura. Precisam de clima ameno enquanto não dominarem o fogo.', extra: 'band' },
+      { id: 'human', label: 'Criar humano', hint: 'Cada clique cria uma pessoa. Segure SHIFT e mantenha o botão pressionado (ou arraste) para criar várias seguidas. Perto de uma comunidade, a pessoa se junta a ela; longe, funda um acampamento de barracas que pode crescer até virar uma nação.' },
+      { id: 'erasePerson', label: 'Borracha de pessoas', hint: 'Clique em uma pessoa (ou animal) para removê-la do mundo. A família e a comunidade sentem a perda.' },
+      { id: 'eraseCity', label: 'Borracha de cidades', hint: 'Clique em uma cidade, vila ou acampamento para apagá-la por inteiro: pessoas, construções, bairros, rebanhos e território. O país perde a cidade na hora.' },
       { id: 'village', label: 'Criar povoado', hint: 'Funda um povoado permanente, que herda os conhecimentos do povo mais próximo. Sem agricultura, um povoado grande não consegue se alimentar e tende a se dispersar.', extra: 'village' },
     ],
   },
@@ -121,15 +129,15 @@ const T = (id: ToolId): ToolDef => {
 
 /** The bottom dock: every category of power and information, as in a god game's toolbar. */
 const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
-  { name: 'Observar', icon: 'eye', items: [{ tool: T('inspect') }] },
+  { name: 'Observar', icon: 'eye', items: [{ tool: T('inspect') }, { tool: T('selectPerson') }, { tool: T('selectCountry') }] },
   { name: 'Terreno', icon: 'mountain', items: [{ tool: T('raise') }, { tool: T('lower') }, { tool: T('smooth') }, { layer: 'altitude' }] },
   { name: 'Água', icon: 'water', items: [{ tool: T('spring') }, { tool: T('flood') }, { tool: T('rains') }, { layer: 'precipitation' }] },
   { name: 'Vegetação', icon: 'tree', items: [{ tool: T('forest') }, { tool: T('clear') }, { tool: T('protect') }, { tool: T('unprotect') }, { tool: T('fertile') }, { tool: T('barren') }, { layer: 'biomes' }, { layer: 'fertility' }] },
   { name: 'Animais', icon: 'paw', items: [{ tool: T('animal') }, { win: 'favorites' }] },
-  { name: 'Humanos', icon: 'people', items: [{ tool: T('band') }, { win: 'favorites' }, { layer: 'population' }] },
-  { name: 'Civilizações', icon: 'temple', items: [{ tool: T('village') }, { win: 'countries' }, { win: 'stats' }] },
-  { name: 'Países', icon: 'flag', items: [{ win: 'countries' }, { layer: 'political' }, { win: 'relations' }] },
-  { name: 'Cidades', icon: 'city', items: [{ win: 'cities' }, { layer: 'natural' }] },
+  { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'favorites' }, { layer: 'population' }] },
+  { name: 'Civilizações', icon: 'temple', items: [{ tool: T('human') }, { tool: T('village') }, { tool: T('eraseCity') }, { win: 'countries' }, { win: 'stats' }] },
+  { name: 'Países', icon: 'flag', items: [{ tool: T('selectCountry') }, { win: 'countries' }, { layer: 'political' }, { win: 'relations' }] },
+  { name: 'Cidades', icon: 'city', items: [{ tool: T('eraseCity') }, { win: 'cities' }] },
   { name: 'Recursos', icon: 'gem', items: [{ tool: T('deposit') }, { layer: 'resources' }] },
   { name: 'Clima', icon: 'cloud', items: [{ tool: T('warm') }, { tool: T('cool') }, { tool: T('wet') }, { tool: T('dry') }, { tool: T('drought') }, { tool: T('coldwave') }, { tool: T('heatwave') }, { layer: 'temperature' }] },
   { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'companies' }] },
@@ -165,6 +173,7 @@ export class Hud {
   private statPol!: HTMLElement;
   private dockEl!: HTMLElement;
   private trayEl!: HTMLElement;
+  private activeEl!: HTMLElement;
   private optsEl!: HTMLElement;
   private panelEl!: HTMLElement;
   private feedEl!: HTMLElement;
@@ -258,6 +267,8 @@ export class Hud {
     });
     this.trayEl = h('div', { class: 'tray glass hidden' });
     this.optsEl = h('div', { class: 'toolopts glass hidden' });
+    // The active power is always visible, with a way out.
+    this.activeEl = h('div', { class: 'active-tool glass hidden' });
 
     // Info panel.
     this.panelEl = h('div', { class: 'panel glass hidden' });
@@ -294,7 +305,7 @@ export class Hud {
       exitBtn,
     );
 
-    this.root.append(top, this.dockEl, this.trayEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.layerMenu, this.mainMenu);
+    this.root.append(top, this.dockEl, this.trayEl, this.activeEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.layerMenu, this.mainMenu);
     this.buildLayerMenu();
     this.syncTools();
   }
@@ -350,13 +361,22 @@ export class Hud {
   // ───────────────────────────── dock and tools ─────────────────────────────
 
   private openCategory(ci: number): void {
+    const g = this.game;
     this.openCat = this.openCat === ci ? -1 : ci;
-    if (ci === 0) {
-      this.game.setTool('inspect');
-      this.openCat = -1;
-    }
+    // Choosing another part of the bar ends the power in use: only one mode is ever active.
+    const holds = DOCK[ci].items.some((it) => it.tool && it.tool.id === g.tool);
+    if (!holds) g.setTool('inspect');
     this.lastUi = '';
     this.syncTools();
+  }
+
+  /** Leaves any power and returns to observing (windows and layers do not paint the map). */
+  private endTool(): void {
+    if (this.game.tool !== 'inspect') {
+      this.game.setTool('inspect');
+      this.lastUi = '';
+      this.syncTools();
+    }
   }
 
   private renderTray(): void {
@@ -376,10 +396,10 @@ export class Hud {
         t.appendChild(h('button', { class: 'tray-btn' + (g.tool === def.id ? ' active' : ''), title: def.hint, onclick: () => { g.setTool(def.id); this.lastUi = ''; this.syncTools(); } }, def.label));
       } else if (item.win) {
         const w = item.win === 'stats' ? { label: 'Estatísticas mundiais' } : WINDOWS.find((x) => x.id === item.win);
-        t.appendChild(h('button', { class: 'tray-btn win', onclick: () => (item.win === 'stats' ? this.openWorld(0) : this.openWindow(item.win as string)) }, `▤ ${w?.label ?? ''}`));
+        t.appendChild(h('button', { class: 'tray-btn win', onclick: () => { this.endTool(); if (item.win === 'stats') this.openWorld(0); else this.openWindow(item.win as string); } }, `▤ ${w?.label ?? ''}`));
       } else if (item.layer) {
         const l = LAYERS.find((x) => x.id === item.layer);
-        t.appendChild(h('button', { class: 'tray-btn layer' + (g.layer === item.layer ? ' active' : ''), onclick: () => { g.layer = g.layer === item.layer ? 'natural' : (item.layer as LayerId); this.buildLayerMenu(); this.lastUi = ''; this.syncTools(); } }, `◫ ${l?.label ?? ''}`));
+        t.appendChild(h('button', { class: 'tray-btn layer' + (g.layer === item.layer ? ' active' : ''), onclick: () => { g.layer = g.layer === item.layer ? 'natural' : (item.layer as LayerId); g.setTool('inspect'); this.buildLayerMenu(); this.lastUi = ''; this.syncTools(); } }, `◫ ${l?.label ?? ''}`));
       } else if (item.label === 'Renomear seleção') {
         t.appendChild(h('button', { class: 'tray-btn', onclick: () => this.renameSelection() }, 'Renomear seleção'));
       } else if (item.label === 'Bandeira do país') {
@@ -397,14 +417,22 @@ export class Hud {
   private syncTools(): void {
     const g = this.game;
     const key = `${g.tool}|${this.openCat}|${g.layer}`;
+    let toolCat = -1;
+    for (let ci = 0; ci < DOCK.length && toolCat < 0; ci++) if (g.tool !== 'inspect' && DOCK[ci].items.some((it) => it.tool && it.tool.id === g.tool)) toolCat = ci;
     for (const el of Array.from(this.dockEl.querySelectorAll<HTMLElement>('.dock-btn'))) {
       const ci = Number(el.dataset.cat);
-      const hasTool = DOCK[ci].items.some((it) => it.tool && it.tool.id === g.tool);
-      el.classList.toggle('active', ci === this.openCat || (hasTool && g.tool !== 'inspect') || (ci === 0 && g.tool === 'inspect' && this.openCat < 0));
+      el.classList.toggle('active', ci === this.openCat || ci === toolCat || (ci === 0 && g.tool === 'inspect' && this.openCat < 0));
+      el.classList.toggle('in-use', ci === toolCat);
     }
     if (key === this.lastUi) return;
     this.lastUi = key;
     this.renderTray();
+    const cur = this.findTool(g.tool);
+    this.activeEl.textContent = '';
+    if (cur && g.tool !== 'inspect') {
+      this.activeEl.classList.remove('hidden');
+      this.activeEl.append(h('span', null, 'Ferramenta ativa: '), h('b', null, cur.def.label), h('button', { class: 'x', title: 'Voltar a observar (Esc ou clique direito)', onclick: () => this.endTool() }, '×'));
+    } else this.activeEl.classList.add('hidden');
     const found = this.findTool(g.tool);
     const o = this.optsEl;
     o.textContent = '';

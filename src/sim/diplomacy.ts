@@ -8,6 +8,7 @@ import { countryPopulation, dissolve, rulerSlot, transferSettlement } from './po
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { eraOf, fortFactor, militaryTech } from './tech';
+import { T, hasTrait, rulerWarFactor } from './traits';
 import { Building, COHORTS, Death, Job, Mem, TRAIT_COUNT, Trait } from './types';
 
 /**
@@ -157,7 +158,11 @@ export function diplomacyMonthly(sim: Simulation): void {
       const aggr = 1 + aggressionOf(sim, att) * 1.5 + (isAutocracy(att.gov) ? 0.4 : 0) - (isDemocracy(att.gov) && isDemocracy(def.gov) ? 0.8 : 0);
       const hostility = r.opinion < -40 ? 1 : r.opinion < -15 ? 0.15 : 0;
       const claim = att.claims.some((id) => sim.settlements[id]?.polity === def.id);
-      const chance = 0.004 * rules.aggression * Math.max(0, aggr) * hostility * (claim ? 2 : 1);
+      // The ruler's character weighs heavily: pacifists rarely start wars, the mad start them for nothing.
+      const rs = rulerSlot(sim, att);
+      const character = rs >= 0 ? rulerWarFactor(sim.people, rs) : 1;
+      const madness = rs >= 0 && hasTrait(sim.people, rs, T.MAD) && r.opinion < 20 ? 0.25 : 0;
+      const chance = 0.004 * rules.aggression * Math.max(0, aggr) * (hostility + madness) * (claim ? 2 : 1) * character;
       if (chance > 0 && sim.rng.chance(chance)) {
         declareWar(sim, att, def, warCause(sim, att, def, claim));
         break;

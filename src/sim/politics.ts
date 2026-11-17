@@ -10,6 +10,7 @@ import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
+import { T, hasTrait, leadBonus, rulerApproval } from './traits';
 import { Building, Job, Mem, Sex, Skill, TRAIT_COUNT, Trait } from './types';
 
 export { polityDisplayName };
@@ -74,6 +75,7 @@ export function createPolity(sim: Simulation, s: Settlement, name?: string): Pol
     parentCountry: -1,
     knownDeposits: 0,
     grievances: {},
+    nationDay: 0,
   };
   sim.polities.push(polity);
   s.polity = id;
@@ -119,6 +121,7 @@ function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
     parentCountry: -1,
     knownDeposits: 0,
     grievances: {},
+    nationDay: (p.stage ?? 0) >= 2 ? 1 : 0,
   };
 }
 
@@ -248,7 +251,8 @@ export function leadScore(sim: Simulation, i: number): number {
     p.traits[tb + Trait.SOCIABILITY] * 0.2 +
     p.traits[tb + Trait.INTELLECT] * 0.15 +
     Math.min(25, p.wealth[i] * 2) +
-    ((p.flags[i] & PFlag.NOTABLE) !== 0 ? 10 : 0)
+    ((p.flags[i] & PFlag.NOTABLE) !== 0 ? 10 : 0) +
+    leadBonus(p, i)
   );
 }
 
@@ -591,6 +595,8 @@ export function countryPoliticsMonthly(sim: Simulation, p: Polity): void {
   target -= Math.max(0, p.policy.tax - 0.35) * 0.6;
   const honeymoon = clamp01(1 - (sim.day - p.rulerSince) / 365);
   target += 0.08 * honeymoon;
+  // The ruler's character: charisma and generosity win hearts, cruelty and greed lose them.
+  if (ruler >= 0) target += rulerApproval(sim.people, ruler);
   target = clamp(target, 0.05, 0.92);
   p.approval = clamp(p.approval + (target - p.approval) * 0.07, 0.02, 0.98);
 
@@ -598,6 +604,7 @@ export function countryPoliticsMonthly(sim: Simulation, p: Polity): void {
   let unrest = 0.55 * (0.5 - p.approval) + 0.35 * hunger + (e.crisis > 0 ? 0.12 : 0) + Math.max(0, e.unemployment - 0.1) * 0.8;
   if (autocratic && p.eco.literacy > 0.5) unrest += 0.1 * (p.eco.literacy - 0.5);
   unrest -= 0.25 * p.policy.spend[Spend.SECURITY];
+  if (ruler >= 0 && hasTrait(sim.people, ruler, T.CRUEL)) unrest += 0.06;
   p.unrest = clamp(p.unrest + (clamp01(unrest) - p.unrest) * 0.1, 0, 1);
 
   if (p.stage >= 3) {

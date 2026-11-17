@@ -5,6 +5,7 @@ import { PFlag } from './People';
 import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
+import { T, deathFactor, fertilityFactor, hasTrait, workFactor } from './traits';
 import { COHORTS, COHORT_YEARS, Death, Goal, JOB_COUNT, JOB_EDUCATION, JOB_SKILL, Job, Mem, SKILL_COUNT, Sex, Skill, TRAIT_COUNT, Trait, isFoodJob } from './types';
 
 /**
@@ -255,7 +256,7 @@ function lifeStage(sim: Simulation, s: Settlement, i: number, age: number): bool
   }
   if (age >= 17.5 && age < 18.5 && p.edu[i] === 2 && s.tech[Tech.UNIVERSITY] && job === Job.NONE) {
     const tb = i * TRAIT_COUNT;
-    const chance = clamp01(0.08 + 0.5 * edu * edu + p.traits[tb + Trait.INTELLECT] / 250 + s.econ.wealth * 0.2);
+    const chance = hasTrait(p, i, T.DIM) ? 0 : clamp01(0.08 + 0.5 * edu * edu + p.traits[tb + Trait.INTELLECT] / 250 + s.econ.wealth * 0.2 + (hasTrait(p, i, T.CLEVER) ? 0.3 : 0));
     if (sim.rng.chance(chance)) {
       setJob(sim, s, i, Job.STUDENT);
       return true;
@@ -290,16 +291,19 @@ export function updatePerson(sim: Simulation, i: number): void {
   const nf = n / 100;
 
   // ── health ──
-  const ageWear = age < 45 || !rules.aging ? 1 : Math.max(0.45, 1 - (age - 45) * 0.012 * (1 - 0.4 * s.econ.medicine));
-  const targetHealth = 100 * clamp(0.3 + 0.7 * nf, 0, 1) * (0.85 + 0.15 * s.diet) * (1 - 0.3 * s.coldStress) * ageWear;
+  const ageWear = age < 45 || !rules.aging ? 1 : Math.max(0.45, 1 - (age - 45) * 0.012 * (1 - 0.4 * s.econ.medicine) * (hasTrait(p, i, T.LONG_LIVED) ? 0.5 : 1));
+  const cold = s.coldStress * (hasTrait(p, i, T.HARDY) ? 0.4 : 1);
+  let targetHealth = 100 * clamp(0.3 + 0.7 * nf, 0, 1) * (0.85 + 0.15 * s.diet) * (1 - 0.3 * cold) * ageWear;
+  if (hasTrait(p, i, T.HEALTHY)) targetHealth = Math.min(100, targetHealth + 12);
+  if (hasTrait(p, i, T.FRAGILE)) targetHealth -= 10;
   let health = p.health[i] + (targetHealth - p.health[i]) * 0.35;
   if (s.epidemic && rng.float() < s.epidemic.infected * 0.5) health *= 0.8;
   p.health[i] = clamp(health, 1, 100);
 
   // ── death ──
-  let hazard = baseMortality(age, rules.aging) * conditionRisk(s, nf, age, rules.famine) * (1.6 - 0.6 * (p.health[i] / 100)) * rules.mortality;
+  let hazard = baseMortality(age, rules.aging) * conditionRisk(s, nf, age, rules.famine) * (1.6 - 0.6 * (p.health[i] / 100)) * rules.mortality * deathFactor(p, i, age);
   let epidemicHazard = 0;
-  if (s.epidemic) {
+  if (s.epidemic && !hasTrait(p, i, T.IMMUNE)) {
     epidemicHazard = s.epidemic.infected * s.epidemic.lethality * (age < 5 || age > 55 ? 1.6 : 1) * medicineFactor(s, age) * rules.mortality;
     hazard += epidemicHazard;
   }
@@ -329,7 +333,8 @@ export function updatePerson(sim: Simulation, i: number): void {
       if (husband >= 0 && p.settlement[husband] === p.settlement[i]) {
         const sinceBirth = p.lastBirth[i] > 0 ? (day - p.lastBirth[i]) / 30 : 999;
         if (sinceBirth >= birthSpacingMonths(s)) {
-          let chance = conceptionChance(age) * clamp((nf - 0.6) / 0.3, 0, 1) * rules.fertility;
+          let chance = conceptionChance(age) * clamp((nf - 0.6) / 0.3, 0, 1) * rules.fertility * fertilityFactor(p, i);
+          if (husband >= 0) chance *= fertilityFactor(p, husband);
           // Family planning: couples that have the children they want stop (mostly).
           const want = desiredChildren(s) + ((p.traits[tb + Trait.FAITH] + p.traits[tb + Trait.SOCIABILITY]) / 200);
           if (p.childCount[i] >= want) chance *= 0.04;
@@ -364,15 +369,22 @@ export function updatePerson(sim: Simulation, i: number): void {
     const skill = p.skills[i * SKILL_COUNT + sk];
     const ageF = age < 16 ? 0.6 : age < 58 ? 1 : Math.max(0.3, 1 - (age - 58) * 0.035);
     const dil = 1 + tr8(p.traits[tb + Trait.DILIGENCE]) * 0.15;
-    const output = (0.55 + (0.9 * skill) / 100) * (0.5 + 0.5 * (p.health[i] / 100)) * (0.6 + 0.4 * nf) * dil * ageF;
+    const output = (0.55 + (0.9 * skill) / 100) * (0.5 + 0.5 * (p.health[i] / 100)) * (0.6 + 0.4 * nf) * dil * ageF * workFactor(p, i);
     if (job !== Job.UNEMPLOYED) {
       t.labor[job] += output;
       t.heads[job] += 1;
       // Practice makes perfect, faster for the bright.
-      if (skill < 100 && rng.float() < 0.5) p.addSkill(i, sk, 1 + (p.traits[tb + Trait.INTELLECT] > 40 && rng.chance(0.4) ? 1 : 0));
+      const learn = hasTrait(p, i, T.CLEVER) ? 2 : hasTrait(p, i, T.DIM) ? 0.5 : 1;
+      if (skill < 100 && rng.float() < 0.5 * Math.min(1, learn)) p.addSkill(i, sk, Math.max(1, Math.round(learn)) + (p.traits[tb + Trait.INTELLECT] > 40 && rng.chance(0.4) ? 1 : 0));
       if ((job === Job.LEADER || job === Job.POLITICIAN || job === Job.BUSINESS) && rng.chance(0.3)) p.addSkill(i, Skill.LEAD, 1);
     } else t.heads[job] += 1;
-    p.wealth[i] = p.wealth[i] * 0.995 + 0.03 * (0.5 + skill / 100) * s.ration * JOB_PAY[job] * (0.6 + 0.8 * s.econ.wealth);
+    const greed = hasTrait(p, i, T.GREEDY) ? 2 : hasTrait(p, i, T.GENEROUS) ? 0.6 : 1;
+    p.wealth[i] = p.wealth[i] * 0.995 + 0.03 * (0.5 + skill / 100) * s.ration * JOB_PAY[job] * (0.6 + 0.8 * s.econ.wealth) * greed;
+    // The generous share with their spouse.
+    if (greed < 1 && p.spouse[i] !== 0) {
+      const sp = p.slotOf(p.spouse[i]);
+      if (sp >= 0) p.wealth[sp] += 0.01 * (0.5 + skill / 100) * s.ration * JOB_PAY[job];
+    }
   } else if (notWorking) {
     p.wealth[i] *= 0.998;
   }
@@ -395,13 +407,16 @@ export function updatePerson(sim: Simulation, i: number): void {
   // ── mood ──
   let grief = p.grief[i];
   if (grief > 0) {
-    grief = grief > 3 ? grief - 3 : 0;
+    const consolation = hasTrait(p, i, T.DEVOUT) ? 6 : 3;
+    grief = grief > consolation ? grief - consolation : 0;
     p.grief[i] = grief;
   }
   let mood = 50 + clamp(((nf - 0.7) / 0.3) * 25, -40, 25) + 8 * s.housed - 15 * s.coldStress - grief * 0.6;
   if (p.spouse[i] !== 0) mood += 6;
   if (p.friends[i * 3] !== 0) mood += 4;
   if (p.job[i] === Job.UNEMPLOYED) mood -= 14;
+  if (hasTrait(p, i, T.ATTRACTIVE)) mood += 4;
+  if (hasTrait(p, i, T.DEVOUT)) mood += 5;
   if (s.econ.education > 0.05) mood += (s.econ.happiness - 0.5) * 20;
   mood += p.traits[tb + Trait.SOCIABILITY] > 30 && s.last.people > 20 ? 3 : 0;
   p.mood[i] = clamp(mood, 0, 100);

@@ -210,6 +210,8 @@ export interface Polity {
   knownDeposits: number;
   /** Soldiers lost, civilians killed, cities taken: memory of wars against each country (id → grievance). */
   grievances: Record<string, number>;
+  /** Day the people became a nation on the map (0 = not yet). */
+  nationDay: number;
 }
 
 export interface Province {

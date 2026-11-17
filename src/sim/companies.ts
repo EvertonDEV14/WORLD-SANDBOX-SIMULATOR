@@ -7,6 +7,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
 import { countryProductivity } from './econ';
+import { T, hasTrait } from './traits';
 import { Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
 
 /**
@@ -172,7 +173,7 @@ function pickFounder(sim: Simulation, s: Settlement): number {
     const age = (sim.day - people.birthDay[i]) / DAYS_PER_YEAR;
     if (age < 22 || age > 62 || (people.flags[i] & PFlag.RULER) !== 0) continue;
     const tb = i * TRAIT_COUNT;
-    const sc = people.traits[tb + Trait.AMBITION] + people.traits[tb + Trait.INTELLECT] * 0.6 + people.traits[tb + Trait.COURAGE] * 0.3 + people.wealth[i] * 3 + sim.rng.float() * 40;
+    const sc = people.traits[tb + Trait.AMBITION] + people.traits[tb + Trait.INTELLECT] * 0.6 + people.traits[tb + Trait.COURAGE] * 0.3 + people.wealth[i] * 3 + sim.rng.float() * 40 + (hasTrait(people, i, T.AMBITIOUS) ? 40 : 0) + (hasTrait(people, i, T.CLEVER) ? 15 : 0);
     if (sc > bestScore) {
       bestScore = sc;
       best = i;

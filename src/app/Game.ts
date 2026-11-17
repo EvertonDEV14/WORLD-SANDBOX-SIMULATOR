@@ -8,6 +8,7 @@ import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
 import { addSpring, applyBrush, createVillage, nearestSettlement, placeDeposit, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
+import { erasePerson, eraseSettlement, spawnHuman } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
@@ -15,7 +16,8 @@ import { flagImage } from '../ui/flags';
 import { Scene, type Label } from './Scene';
 
 export type ToolId =
-  | 'inspect' | BrushOp | 'spring' | 'deposit' | 'band' | 'village' | 'protect' | 'unprotect' | 'animal'
+  | 'inspect' | 'selectPerson' | 'selectCountry' | 'human' | 'erasePerson' | 'eraseCity'
+  | BrushOp | 'spring' | 'deposit' | 'band' | 'village' | 'protect' | 'unprotect' | 'animal'
   | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave';
 
 const BRUSH_TOOLS = new Set<string>(['raise', 'lower', 'smooth', 'forest', 'clear', 'fertile', 'barren', 'warm', 'cool', 'wet', 'dry']);
@@ -87,6 +89,11 @@ export class Game {
   private placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
   private minimapImage: ImageData | null = null;
   minimapDirty = true;
+
+  /** Continuous creation of people while SHIFT and the button are held (like an autoclicker). */
+  private spawning = false;
+  private lastSpawn = 0;
+  spawned = 0;
 
   // Pointer state.
   private pointers = new Map<number, { x: number; y: number }>();
@@ -184,6 +191,11 @@ export class Game {
       const maxBacklog = Math.max(2, speed * 0.2);
       if (this.acc > maxBacklog) this.acc = maxBacklog;
       this.animTime += dt;
+    }
+    if (this.spawning && this.tool === 'human' && this.cursor.inside && now - this.lastSpawn > 85) {
+      this.lastSpawn = now;
+      const j = 0.35;
+      if (spawnHuman(this.sim, this.cursor.x + (Math.random() - 0.5) * j, this.cursor.y + (Math.random() - 0.5) * j) >= 0) this.spawned++;
     }
     const rate = dt > 0 ? steps / dt : 0;
     this.daysPerSecond += (rate - this.daysPerSecond) * (speed >= 30 ? 0.08 : 0.3);
@@ -664,9 +676,50 @@ export class Game {
     return { kind: 'tile', id: Math.floor(w.y) * this.world.w + Math.floor(w.x), x: Math.floor(w.x), y: Math.floor(w.y) };
   }
 
+  /** People (and animals) only: never selects towns, countries or ground by accident. */
+  private pickPerson(sx: number, sy: number): Selection | null {
+    const w = this.camera.screenToWorld(sx, sy);
+    if (w.y < 0 || w.y >= this.world.h) return null;
+    const px = 1 / this.camera.zoom;
+    let best: Selection | null = null;
+    let bd = 16 * px;
+    // Sprites stand on their feet: the body is above the anchor point.
+    const fig = Math.max(0.028, Math.min(0.075, 26 / this.camera.zoom));
+    for (const pp of this.scene.people) {
+      const d = this.world.dist(w.x, w.y, pp.x, pp.y - fig * 0.45);
+      if (d < bd) {
+        bd = d;
+        best = { kind: 'person', id: pp.uid, x: pp.x, y: pp.y };
+      }
+    }
+    for (const an of this.scene.movers.animalsDrawn) {
+      const d = this.world.dist(w.x, w.y, an.x, an.y - fig * 0.3);
+      if (d < bd) {
+        bd = d;
+        best = { kind: 'animal', id: an.uid, x: an.x, y: an.y };
+      }
+    }
+    return best;
+  }
+
+  /** Countries only: the nation whose land is under the cursor. */
+  private pickCountry(sx: number, sy: number): Selection | null {
+    const w = this.camera.screenToWorld(sx, sy);
+    if (w.y < 0 || w.y >= this.world.h) return null;
+    const i = Math.floor(w.y) * this.world.w + mod(Math.floor(w.x), this.world.w);
+    let s = this.sim.settlements[this.world.owner[i]];
+    if (!s || !s.alive) s = nearestSettlement(this.sim, w.x, w.y, Math.max(1, 20 / this.camera.zoom));
+    if (!s) return null;
+    const pol = this.sim.polities[s.polity];
+    if (!pol || !pol.alive) return null;
+    const cap = this.sim.settlements[pol.capital];
+    return { kind: 'polity', id: pol.id, x: cap ? cap.x : s.x, y: cap ? cap.y : s.y };
+  }
+
   // ───────────────────────────── tools ─────────────────────────────
 
   setTool(t: ToolId): void {
+    this.spawning = false;
     this.tool = t;
     this.canvas.style.cursor = t === 'inspect' ? 'grab' : 'crosshair';
   }
@@ -699,6 +752,9 @@ export class Game {
     if (drag) return; // one-shot tools act on click only
     const land = !this.world.isWater(Math.floor(y) * this.world.w + mod(Math.floor(x), this.world.w));
     switch (t) {
+      case 'human':
+        if (spawnHuman(sim, x, y) < 0) this.onToast('Humanos precisam de terra firme.');
+        break;
       case 'spring':
         if (addSpring(sim, x, y)) {
           this.onToast('Nascente criada. O rio correrá morro abaixo.');
@@ -796,6 +852,12 @@ export class Game {
         this.dragStart = null;
         return;
       }
+      // Right click: put the power away (back to observing), as in most god games.
+      if (e.button === 2 && this.tool !== 'inspect') {
+        this.setTool('inspect');
+        this.onToolUsed();
+        return;
+      }
       this.dragStart = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button };
       this.dragged = false;
       const rect = c.getBoundingClientRect();
@@ -804,6 +866,10 @@ export class Game {
       if (e.button === 0 && BRUSH_TOOLS.has(this.tool)) {
         this.useTool(w.x, w.y, false);
         this.lastBrush = performance.now();
+      }
+      if (e.button === 0 && this.tool === 'human' && e.shiftKey) {
+        this.spawning = true;
+        this.lastSpawn = 0;
       }
     });
     c.addEventListener('pointermove', (e) => {
@@ -828,7 +894,8 @@ export class Game {
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
       if (Math.hypot(e.clientX - this.dragStart.x, e.clientY - this.dragStart.y) > 5) this.dragged = true;
-      const painting = this.dragStart.button === 0 && BRUSH_TOOLS.has(this.tool);
+      const painting = this.dragStart.button === 0 && (BRUSH_TOOLS.has(this.tool) || this.spawning);
+      if (this.spawning) return;
       if (painting) {
         const nowT = performance.now();
         if (nowT - this.lastBrush > 70) {
@@ -847,6 +914,13 @@ export class Game {
       const start = this.dragStart;
       this.dragStart = null;
       c.style.cursor = this.tool === 'inspect' ? 'grab' : 'crosshair';
+      if (this.spawning) {
+        this.spawning = false;
+        if (this.spawned > 0) this.onToast(`${this.spawned} pessoas criadas.`);
+        this.spawned = 0;
+        this.onToolUsed();
+        return;
+      }
       const rect = c.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -856,7 +930,35 @@ export class Game {
       }
       if (this.dragged || start.button !== 0) return;
       if (this.tool === 'inspect') this.select(this.pick(sx, sy));
-      else {
+      else if (this.tool === 'selectPerson') {
+        const sel = this.pickPerson(sx, sy);
+        if (sel) this.select(sel);
+        else this.onToast('Nenhuma pessoa aqui. Aproxime o mapa para ver as pessoas.');
+      } else if (this.tool === 'selectCountry') {
+        const sel = this.pickCountry(sx, sy);
+        if (sel) this.select(sel);
+        else this.onToast('Esta terra não pertence a nenhum país.');
+      } else if (this.tool === 'erasePerson') {
+        const sel = this.pickPerson(sx, sy);
+        if (sel && sel.kind === 'person' && erasePerson(this.sim, sel.id)) {
+          if (this.selection && this.selection.kind === 'person' && this.selection.id === sel.id) this.select(null);
+          this.onToolUsed();
+        } else if (sel && sel.kind === 'animal') {
+          const a = this.sim.animals;
+          const i = a.slotOf(sel.id);
+          if (i >= 0) a.remove(i, this.sim.day, 'apagado por vontade divina');
+          this.onToolUsed();
+        } else this.onToast('Clique em cima de uma pessoa (aproxime o mapa).');
+      } else if (this.tool === 'eraseCity') {
+        const w = this.camera.screenToWorld(sx, sy);
+        const s = nearestSettlement(this.sim, w.x, w.y, Math.max(1.2, 18 / this.camera.zoom + 0.6));
+        if (s) {
+          if (this.selection && this.selection.kind === 'settlement' && this.selection.id === s.id) this.select(null);
+          eraseSettlement(this.sim, s);
+          this.minimapDirty = true;
+          this.onToolUsed();
+        } else this.onToast('Clique sobre uma cidade, vila ou acampamento.');
+      } else {
         const w = this.camera.screenToWorld(sx, sy);
         this.useTool(w.x, w.y, false);
       }
