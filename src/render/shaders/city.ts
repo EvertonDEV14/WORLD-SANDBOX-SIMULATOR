@@ -13,11 +13,19 @@ uniform sampler2D uUrban;      // district, density, wealth, style (era | walled
 uniform sampler2D uRoads;      // road bits, road class, rail bits, rail class
 uniform sampler2D uMinerals;   // deposit type, richness, tile flags
 uniform sampler2D uProvPalette;
+uniform sampler2D uCityInfo;   // per settlement: R = share on the electric grid
 uniform vec3 uDepositColors[18];
 
 const int D_NONE = 0, D_OLD = 1, D_RLOW = 2, D_RMID = 3, D_RHIGH = 4, D_COM = 5, D_CBD = 6, D_IND = 7, D_PORT = 8, D_AIR = 9, D_PARK = 10, D_SLUM = 11, D_CIVIC = 12, D_DEG = 13;
 
 vec4 urbanAt(vec2 p) { return texelFetch(uUrban, wrapI(ivec2(floor(p))), 0); }
+
+// Share of the town owning p that is on the electric grid (0 before electricity reaches it).
+float cityPower(vec2 p) {
+  uint id = texelFetch(uOwner, wrapI(ivec2(floor(p))), 0).r;
+  if (id == 0u) return 0.0;
+  return texelFetch(uCityInfo, ivec2(int(id & 255u), int(id >> 8u)), 0).r;
+}
 
 // Share of built-up land around p, interpolated between tile centres: 1 deep inside a town,
 // falling off across the tiles at its edge. Thresholded with noise it gives towns an irregular
@@ -167,6 +175,7 @@ vec4 cityAt(vec2 p, float px, float T, vec3 L, out float shade, out float glow) 
   if (cover <= 0.0) return vec4(0.0);
   float dens = u.g;
   float wealth = u.b;
+  float elec = cityPower(p);
   float era = mod(u.a * 255.0 + 0.5, 16.0);
   era = floor(era);
   vec3 far = districtFar(d, dens, wealth, era, T);
@@ -238,14 +247,21 @@ vec4 cityAt(vec2 p, float px, float T, vec3 L, out float shade, out float glow) 
           t *= 1.75;
         }
       }
-      // City lights: lamps along streets, windows of the denser blocks.
-      glow = streetMask * (era >= 9.0 ? 0.9 : era >= 7.0 ? 0.35 : 0.15) + (lot.x > 0.0 ? 0.35 * step(0.55, fract(lot.y * 13.7)) * dens : 0.0);
+      // City lights come with the grid: electric street lamps and lit windows. Before it, only the
+      // faint glow of oil lamps and hearths shows through some windows.
+      glow = streetMask * 0.95 * elec + (lot.x > 0.0 ? (0.06 + 0.42 * elec) * step(0.55, fract(lot.y * 13.7)) * (0.4 + 0.6 * dens) : 0.0);
+      // Street lamps: brighter pools of light at regular steps along the streets.
+      if (streetMask > 0.5 && elec > 0.0) {
+        vec2 lq = fract(p / (B * 0.5));
+        float lamp = 1.0 - smoothstep(0.0, 0.18, length(lq - 0.5));
+        glow += lamp * 1.4 * elec * step(hash12(floor(p / (B * 0.5))), elec);
+      }
     }
     col = mix(far, near, nearAmt);
   } else {
-    glow = 0.3 + 0.7 * dens;
+    glow = (0.3 + 0.7 * dens) * (0.12 + 0.88 * elec);
   }
-  glow *= (0.4 + 0.6 * wealth) * (era >= 9.0 ? 1.0 : 0.35) * cover;
+  glow *= (0.4 + 0.6 * wealth) * cover;
   if (d == D_SLUM) glow *= 0.5;
   if (d == D_PARK) glow *= 0.1;
   return vec4(col, cover);

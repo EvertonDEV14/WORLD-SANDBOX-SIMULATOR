@@ -458,12 +458,20 @@ export class Scene {
       }
 
       // ── fire light: visible from far away at night ──
-      if (hasFire && !pos.moving) {
+      // Fires and oil lamps light the places without electricity; the grid replaces them street by
+      // street (a fully electrified town has no bonfire, only electric light).
+      const elec = s.power;
+      if (hasFire && !pos.moving && elec < 0.97) {
         const lights = s.nomadic ? 0.05 : 0.05 + Math.min(0.5, Math.sqrt(pop) * 0.004);
         if (zoom >= 3 || night > 0.3) {
           const size = zoom >= ZOOM_BUILDINGS ? 0.07 : lights + 0.1;
-          this.glow.push(pos.x, pos.y, size, 0, Sprite.FIRE, s.id, 0, 0, 1.0, 0.55, 0.2, (0.25 + 0.75 * night) * (zoom >= ZOOM_BUILDINGS ? 1 : 0.8));
+          this.glow.push(pos.x, pos.y, size, 0, Sprite.FIRE, s.id, 0, 0, 1.0, 0.55, 0.2, (0.25 + 0.75 * night) * (zoom >= ZOOM_BUILDINGS ? 1 : 0.8) * (1 - elec));
         }
+      }
+      if (elec > 0.02 && !pos.moving && night > 0.2 && zoom < ZOOM_BUILDINGS) {
+        // Seen from afar, electrified towns shine white-gold at night.
+        const size = 0.08 + Math.min(0.9, Math.sqrt(pop) * 0.005);
+        this.glow.push(pos.x, pos.y, size, 0, Sprite.GLOW, s.id, 0, 0, 1.0, 0.86, 0.55, Math.min(1, elec * 1.1) * night * 0.8);
       }
 
       if (zoom < ZOOM_BUILDINGS) continue;
@@ -478,12 +486,15 @@ export class Scene {
           this.solid.push(pos.x + pl.dx, pos.y + pl.dy, pl.size, pl.rot, pl.kind, s.id, pl.height, 0, pl.r, pl.g, pl.b, fade);
         }
         this.drawnBuildings += layout.plots.length;
-        // Hearth glow inside the village at night once people master fire.
+        // Hearth glow inside the village at night once people master fire — or, once the grid
+        // reaches it, electric light in the windows and lamps along the paths.
         if (hasFire && night > 0.2 && era >= 1) {
           const n = Math.min(layout.dwellings.length, 40);
           for (let k = 0; k < n; k++) {
             const pl = layout.plots[layout.dwellings[(k * 7) % layout.dwellings.length]];
-            this.glow.push(pos.x + pl.dx, pos.y + pl.dy, 0.03, 0, Sprite.GLOW, k, 0, 0, 1.0, 0.6, 0.25, 0.35 * night);
+            const lit = hashFloat(s.id, k, 71) < s.power;
+            if (lit) this.glow.push(pos.x + pl.dx, pos.y + pl.dy, 0.035, 0, Sprite.GLOW, k, 0, 0, 1.0, 0.9, 0.62, 0.5 * night);
+            else this.glow.push(pos.x + pl.dx, pos.y + pl.dy, 0.03, 0, Sprite.GLOW, k, 0, 0, 1.0, 0.6, 0.25, 0.35 * night);
           }
         }
       }
@@ -755,6 +766,12 @@ export class Scene {
 
     // City people drawn by the movers are clickable too.
     for (const q of this.movers.people) this.people.push(q);
+    // Street lamps shine at night.
+    const lamps = this.movers.lamps;
+    for (let k = 0; k < lamps.length; k += 3) {
+      const night = opts.night(lamps[k], lamps[k + 1]);
+      if (night > 0.15) this.glow.push(lamps[k], lamps[k + 1], lamps[k + 2], 0, Sprite.GLOW, k, 0, 0, 1.0, 0.92, 0.65, 0.75 * night);
+    }
     this.movers.finish();
 
     // ── ruins ──

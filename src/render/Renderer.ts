@@ -69,6 +69,8 @@ export class Renderer {
   private overlayTex: WebGLTexture;
   private paletteTex: WebGLTexture;
   private provPaletteTex: WebGLTexture;
+  /** Per-settlement data for the shaders (R: share of the place on the electric grid). */
+  private cityInfoTex: WebGLTexture;
   private mineralTex: WebGLTexture | null = null;
   private mineralBuf = new Uint8Array(0);
   private biomeColors: Float32Array;
@@ -115,6 +117,9 @@ export class Renderer {
       ...rgba, filter: gl.NEAREST, wrapS: gl.CLAMP_TO_EDGE, wrapT: gl.CLAMP_TO_EDGE,
     });
     this.provPaletteTex = createTexture(gl, 256, 256, new Uint8Array(256 * 256 * 4), {
+      ...rgba, filter: gl.NEAREST, wrapS: gl.CLAMP_TO_EDGE, wrapT: gl.CLAMP_TO_EDGE,
+    });
+    this.cityInfoTex = createTexture(gl, 256, 256, new Uint8Array(256 * 256 * 4), {
       ...rgba, filter: gl.NEAREST, wrapS: gl.CLAMP_TO_EDGE, wrapT: gl.CLAMP_TO_EDGE,
     });
     this.depositColors = new Float32Array(18 * 3);
@@ -222,6 +227,13 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, data);
   }
 
+  /** 256×256 RGBA lookup: settlement id → R share on the electric grid. */
+  setCityInfo(data: Uint8Array): void {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.cityInfoTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  }
+
   /** 256×256 RGBA lookup: settlement id → colour of the polity it belongs to (alpha 255 = owned). */
   setPalette(data: Uint8Array): void {
     const gl = this.gl;
@@ -315,6 +327,7 @@ export class Renderer {
     bind('uOverlay', this.overlayTex);
     bind('uPalette', this.paletteTex);
     bind('uProvPalette', this.provPaletteTex);
+    bind('uCityInfo', this.cityInfoTex);
     bind('uUrban', this.layers.get('urban')?.tex);
     bind('uRoads', this.layers.get('roads')?.tex);
     bind('uMinerals', this.mineralTex ?? undefined);

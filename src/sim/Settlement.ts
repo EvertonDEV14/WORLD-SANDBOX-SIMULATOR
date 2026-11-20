@@ -196,6 +196,8 @@ export class Settlement {
   buildings = new Uint32Array(BUILDING_COUNT);
   /** Extraction points the town works (deposit tiles), organised by its mining centre. */
   mines: Mine[] = [];
+  /** Share of the place connected to the electric grid (0…1). */
+  power = 0;
   buildProgress = 0;
   buildTarget = -1;
   woodDebt = 0;
@@ -450,6 +452,7 @@ export function migrateSettlement(s: Settlement): void {
   s.resAccess = grow(s.resAccess, DEPOSIT_COUNT, Uint8Array);
   s.buildings = grow(s.buildings, BUILDING_COUNT, Uint32Array);
   if (!Array.isArray(s.mines)) s.mines = [];
+  if (typeof s.power !== 'number') s.power = 0;
   s.landmarks = grow(s.landmarks, LANDMARK_COUNT, Uint16Array);
   if (!s.econ) s.econ = emptyCityEconomy();
   s.econ = { ...emptyCityEconomy(), ...s.econ };

@@ -13,6 +13,7 @@ import { Landmark, type Settlement } from '../sim/Settlement';
 import { Tech, eraOf } from '../sim/tech';
 import { JOB_COUNT, Job, Sex } from '../sim/types';
 import { hasMiningCenter } from '../sim/mining';
+import { plantKind } from '../sim/power';
 import { District } from '../world/World';
 
 /**
@@ -148,6 +149,8 @@ export class Movers {
   people: { uid: number; x: number; y: number }[] = [];
   /** Clickable animals drawn this frame. */
   animalsDrawn: { uid: number; x: number; y: number }[] = [];
+  /** Night lights of street lamps drawn this frame (x, y, size): the scene adds their glow. */
+  lamps: number[] = [];
 
   private atlas = buildPixelAtlas();
   private cities = new Map<number, CityCache>();
@@ -210,6 +213,7 @@ export class Movers {
     this.air.clear();
     this.people = [];
     this.animalsDrawn = [];
+    this.lamps = [];
     this.uprightList = [];
     const sim = this.sim;
     if (sim.day - this.hubsStamp > 30 || this.hubsStamp < 0) this.refreshHubs();
@@ -776,6 +780,38 @@ export class Movers {
         if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
         this.pushHuman(x, y, fig, t * rush, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], left);
         this.people.push({ uid, x, y });
+      }
+      // ── street lamps, as far as the grid has reached, and the power plants ──
+      if (s.power > 0.03) {
+        const lampSize = fig * 1.25;
+        for (const tile of plan.tiles) {
+          const tx = (tile % world.w) + 0.5;
+          const ty = Math.floor(tile / world.w) + 0.5;
+          if (!cam.isVisible(tx, ty, 0.7)) continue;
+          for (let k = 0; k < 6; k++) {
+            if (hashFloat(tile, k, 81) > s.power) continue;
+            const [lx, ly] = this.streetPoint(tile, hashFloat(tile, k, 82), hashFloat(tile, k, 83), 0, k % 2 === 0);
+            if (!cam.isVisible(lx, ly, 0.1)) continue;
+            const r = this.rect('lamp');
+            this.uprightList.push({ y: ly, draw: () => this.upright.push(lx, ly, lampSize, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
+            this.lamps.push(lx + lampSize * 0.18, ly - lampSize * 0.72, lampSize * 0.9);
+          }
+        }
+      }
+      const plants = s.landmarks[Landmark.POWER_PLANT];
+      if (plants > 0) {
+        const kind = plantKind(sim, s);
+        const sites = plan.work.length > 0 ? plan.work : plan.tiles;
+        for (let k = 0; k < Math.min(3, plants); k++) {
+          const tile = sites[Math.floor(hashFloat(s.id, k, 84) * sites.length) % sites.length];
+          const px = (tile % world.w) + 0.3 + 0.4 * hashFloat(tile, k, 85);
+          const py = Math.floor(tile / world.w) + 0.4 + 0.4 * hashFloat(tile, k, 86);
+          if (!cam.isVisible(px, py, 0.4) || !this.onLand(px, py)) continue;
+          const name = kind === 'nuclear' ? 'plant:nuclear' : kind === 'hidrelétrica' ? 'plant:hydro' : kind === 'renovável' ? `plant:wind:${Math.floor(t * 3 + k) % 2}` : 'plant:thermal';
+          const r = this.rect(name);
+          const sz = clamp(52 / zoom, 0.09, 0.3) * (name === 'plant:hydro' ? 0.6 : 1);
+          this.uprightList.push({ y: py, draw: () => this.upright.push(px, py, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
+        }
       }
       // ── the crowd: groups of passers-by on every visible street, busier downtown ──
       const tilePop = s.population() / Math.max(1, plan.tiles.length);

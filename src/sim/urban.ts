@@ -276,7 +276,6 @@ export function updateLandmarks(sim: Simulation, s: Settlement): void {
   set(Landmark.HOSPITAL, k[Tech.VACCINES] ? Math.min(200, 1 + (pop / 120000) * (0.5 + (p ? p.eco.healthcare : 0))) : pop > 5000 ? 1 : 0);
   const workers = s.econ.jobMix[14] * s.econ.workers;
   set(Landmark.FACTORY, k[Tech.INDUSTRY] ? Math.min(80, workers / 2500) : 0);
-  set(Landmark.POWER_PLANT, k[Tech.ELECTRICITY] && pop > 80000 ? Math.min(8, 1 + pop / 3e6) : 0);
   set(Landmark.TRAIN_STATION, k[Tech.RAILWAY] && pop > 15000 && sim.hasRail(s.id) ? Math.min(10, 1 + pop / 4e6) : 0);
   set(Landmark.PORT, coastal && (k[Tech.NAVIGATION] || k[Tech.STEAM]) && pop > 15000 ? 1 : 0);
   set(Landmark.AIRPORT, k[Tech.AVIATION] && pop > 150000 ? (pop > 5e6 ? 2 : 1) : 0);

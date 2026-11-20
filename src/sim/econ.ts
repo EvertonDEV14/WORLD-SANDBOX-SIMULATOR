@@ -9,6 +9,7 @@ import type { Settlement } from './Settlement';
 import { ERA_PRODUCTIVITY, Tech, eraOf } from './tech';
 import { COHORTS, JOB_COUNT, Job } from './types';
 import { hasMiningCenter } from './mining';
+import { nationalPower } from './power';
 import { cityCap } from './rules';
 
 /**
@@ -84,7 +85,8 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const era = eraOf(cap.tech);
   const e = p.eco;
   const pol = p.policy;
-  const P = countryProductivity(p, era);
+  // Electricity multiplies what factories, offices and homes can do — once the grid reaches them.
+  const P = countryProductivity(p, era) * (cap.tech[Tech.ELECTRICITY] ? 0.8 + 0.2 * nationalPower(sim, p.id) : 1);
 
   // ── gather the cities ──
   const cities: Settlement[] = [];

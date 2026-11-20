@@ -81,6 +81,8 @@ export class Game {
   private running = false;
   private raf = 0;
   private lastPalette = -1;
+  /** Month (or palette change) the per-settlement shader data was last uploaded for. */
+  private lastCityInfo = '';
   private overlayStamp = 0;
   private overlayLayer: LayerId | null = null;
   private effectStart = new Map<number, number>();
@@ -222,6 +224,7 @@ export class Game {
     const yf = yearFrac(this.sim.day);
 
     this.syncPalette();
+    this.syncCityInfo();
     this.syncOverlay(now);
 
     // ── scene ──
@@ -345,6 +348,19 @@ export class Game {
 
   meteorSize(): number {
     return 0.5 + this.brushStrength * 2.5;
+  }
+
+  /** Per-settlement data the shaders read (electric grid), refreshed every month of game time. */
+  private syncCityInfo(): void {
+    const key = `${Math.floor(this.sim.day / 30)}:${this.sim.paletteVersion}`;
+    if (key === this.lastCityInfo) return;
+    this.lastCityInfo = key;
+    const data = new Uint8Array(256 * 256 * 4);
+    for (const s of this.sim.settlements) {
+      if (!s || !s.alive) continue;
+      data[s.id * 4] = Math.round(s.power * 255);
+    }
+    this.renderer.setCityInfo(data);
   }
 
   private syncPalette(): void {

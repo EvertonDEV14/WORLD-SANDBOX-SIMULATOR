@@ -1007,6 +1007,61 @@ function drawMiningCenter(P: Painter): void {
   P.fixed(20, 28, [168, 120, 70]);
 }
 
+// ───────────────────────────── electricity ─────────────────────────────
+
+function drawLamp(P: Painter): void {
+  P.fixedRect(7, 4, 1, 12, [60, 62, 68]);
+  P.fixedRect(7, 3, 4, 1, [60, 62, 68]);
+  P.fixedRect(9, 4, 3, 2, [250, 236, 170]);
+  P.fixedRect(6, 15, 3, 1, [50, 50, 56]);
+}
+
+function drawThermalPlant(P: Painter): void {
+  P.fixedRect(2, 18, 20, 13, [140, 132, 124]);
+  P.fixedRect(2, 17, 20, 1, [96, 90, 86]);
+  for (let k = 0; k < 4; k++) P.fixedRect(4 + k * 4, 22, 2, 4, [70, 84, 100]);
+  for (const x of [23, 27]) {
+    P.fixedRect(x, 6, 3, 25, [176, 168, 160]);
+    P.fixedRect(x, 8, 3, 1, [190, 60, 50]);
+    P.fixedRect(x, 12, 3, 1, [190, 60, 50]);
+  }
+  // Smoke.
+  const smoke: RGB = [196, 196, 196];
+  P.fixedRect(22, 3, 4, 2, smoke);
+  P.fixedRect(24, 1, 5, 2, shade(smoke, 0.9));
+  P.fixedRect(27, 3, 3, 2, smoke);
+}
+
+function drawNuclearPlant(P: Painter): void {
+  // Cooling tower: a waisted cylinder with steam.
+  for (let y = 8; y < 31; y++) {
+    const t = (y - 8) / 22;
+    const half = Math.round(6 - 2.4 * Math.sin(t * Math.PI * 0.9));
+    for (let x = 12 - half; x <= 12 + half; x++) P.fixed(x, y, x < 12 - half + 2 ? [220, 218, 212] : [190, 188, 182]);
+  }
+  P.fixedRect(5, 5, 14, 3, [236, 240, 244]);
+  P.fixedRect(8, 2, 9, 3, [226, 232, 238]);
+  // Reactor dome and building.
+  P.fixedRect(20, 22, 10, 9, [150, 154, 160]);
+  for (let y = 0; y < 5; y++) for (let x = 21 + y; x < 29 - y; x++) P.fixed(x, 21 - y, [176, 180, 186]);
+  P.fixedRect(22, 26, 2, 3, [70, 84, 100]);
+}
+
+function drawDam(P: Painter): void {
+  P.fixedRect(0, 4, 32, 9, [168, 164, 156]);
+  P.fixedRect(0, 4, 32, 1, [196, 192, 186]);
+  for (let k = 0; k < 4; k++) P.fixedRect(4 + k * 7, 8, 3, 5, [110, 150, 190]);
+  P.fixedRect(0, 13, 32, 3, [150, 196, 220]);
+}
+
+function drawWindTurbine(P: Painter, frame: number): void {
+  P.fixedRect(7, 10, 2, 22, [232, 234, 236]);
+  P.fixedRect(6, 8, 4, 3, [214, 216, 220]);
+  const hub = [8, 9];
+  const blades = frame === 0 ? [[0, -1], [-1, 1], [1, 1]] : [[1, -1], [-1, 0], [0, 1]];
+  for (const [dx, dy] of blades) for (let k = 1; k <= 7; k++) P.fixed(hub[0] + Math.round(dx * k * 0.95), hub[1] + Math.round(dy * k * 0.95), [244, 246, 248]);
+}
+
 /** A swimmer: head and arms above the water, a ring of ripples. */
 function drawSwimmer(P: Painter, frame: number): void {
   P.rect(6, 8, 4, 3, Mat.SKIN, 205);
@@ -1116,6 +1171,19 @@ export function buildPixelAtlas(): PixelAtlas {
   drawPit(P);
   P.begin('mine:center', 32, 32);
   drawMiningCenter(P);
+  // Electricity: street lamps and power plants.
+  P.begin('lamp');
+  drawLamp(P);
+  P.begin('plant:thermal', 32, 32);
+  drawThermalPlant(P);
+  P.begin('plant:nuclear', 32, 32);
+  drawNuclearPlant(P);
+  P.begin('plant:hydro', 32, 16);
+  drawDam(P);
+  for (let f = 0; f < 2; f++) {
+    P.begin(`plant:wind:${f}`, 16, 32);
+    drawWindTurbine(P, f);
+  }
   for (let f = 0; f < 2; f++) {
     P.begin(`swim:${f}`);
     drawSwimmer(P, f);

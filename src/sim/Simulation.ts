@@ -33,6 +33,7 @@ import { WildStock, claimTerritory, computeCatchment, nativeSpecies, territoryRa
 import { Building, COHORTS, COHORT_YEARS, DEATH_NAMES, Death, Good, Job, Mem, Sex, Skill, TRAIT_COUNT } from './types';
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
 import { closeAllMines } from './mining';
+import { powerMonthly, powerYearly } from './power';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
 import { polityDisplayName } from './country';
@@ -138,6 +139,8 @@ export class Simulation {
   firstSpecies = new Set<string>();
   worldEra = 0;
   flags = { firstVillage: false, firstChiefdom: false, firstKingdom: false };
+  /** One-off world milestones already announced (first power plant, a country electrified…). */
+  milestones = new Set<string>();
   stats = { births: 0, deaths: 0, marriages: 0, settlementsFounded: 0 };
   /** Deaths of individually simulated people by cause (index = Death code). */
   deathsByCause = new Float64Array(DEATH_NAMES.length);
@@ -313,6 +316,7 @@ export class Simulation {
   private monthly(s: Settlement): void {
     updateCrowd(this, s);
     runSettlementMonth(this, s);
+    powerMonthly(this, s);
     if (!s.travel) {
       researchMonth(this, s);
       nomadCheck(this, s);
@@ -395,6 +399,7 @@ export class Simulation {
     economyYearEnd(this);
     natureYearly(this);
     climateYearly(this);
+    powerYearly(this);
     pruneRoads(this);
   }
 

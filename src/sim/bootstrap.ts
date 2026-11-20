@@ -14,13 +14,14 @@ import { findLeaderCandidate, setRuler, targetPolicy } from './politics';
 import { updateProvinces } from './provinces';
 import { adoptSpecies } from './research';
 import { buildNextRoad, planRoads } from './roads';
-import type { Settlement } from './Settlement';
+import { Landmark, type Settlement } from './Settlement';
 import { applyLanduse, type Simulation } from './Simulation';
 import { yearlyMarriages } from './social';
 import { ERA_NAMES, Era, TECHS, TECH_COUNT, Tech, eraOf } from './tech';
 import { computeCatchment, reachOf, recomputeAllTerritory, routeOpen, territoryRadius } from './territory';
 import { BUILDINGS, Building, COHORTS, COHORT_YEARS, Good, Sex } from './types';
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
+import { nationalPower } from './power';
 
 /**
  * Worlds that begin in a later age.
@@ -417,6 +418,7 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
       if (s && (urbanMode(s) || s.population() > 900)) {
         layoutCity(sim, s);
         updateLandmarks(sim, s);
+        startPower(s, era);
       }
     }
   }
@@ -492,6 +494,19 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
     { headline: `Começa a história na ${ERA_NAMES[era]}`, category: 'mundo' },
   );
   sim.paletteVersion++;
+  // Milestones the world reached before the story starts are not news.
+  if (sim.settlements.some((s) => s && s.alive && s.landmarks[Landmark.POWER_PLANT] > 0)) sim.milestones.add('firstPowerPlant');
+  for (const p of out) if (nationalPower(sim, p.id) >= 0.85) sim.milestones.add(`electrified:${p.id}`);
   yield ['Pronto.', 1];
   return out;
+}
+
+/** Cities of an industrial or later start already have power plants and part (or all) of a grid. */
+function startPower(s: Settlement, era: number): void {
+  if (!s.tech[Tech.ELECTRICITY]) return;
+  const pop = s.population();
+  const done = era >= 11 ? 0.97 : era >= 10 ? 0.85 : 0.25;
+  s.power = Math.min(1, done * (pop > 50000 ? 1 : pop > 5000 ? 0.85 : 0.6));
+  const cap = s.tech[Tech.NUCLEAR] ? 1500000 : s.tech[Tech.COMBUSTION] ? 600000 : 220000;
+  if (pop >= 6000) s.landmarks[Landmark.POWER_PLANT] = Math.min(12, Math.max(1, Math.ceil((pop * s.power) / cap)));
 }
