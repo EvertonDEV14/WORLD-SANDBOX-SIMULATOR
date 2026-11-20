@@ -191,7 +191,12 @@ export class Simulation {
   customNames = new Map<number, string>();
 
   private neighborCache = new Map<number, number[]>();
-  private nativeCache = new Map<number, { crops: number[]; animals: number[] }>();
+  /**
+   * Native species of each settlement's land, cached for the day only: territories change all the
+   * time, and a cache that outlived them would make a loaded game (which starts with an empty
+   * cache) diverge from the one that was saved.
+   */
+  private nativeCache = new Map<number, { day: number; crops: number[]; animals: number[] }>();
   private usedStyles = new Set<number>();
 
   constructor(
@@ -860,8 +865,8 @@ export class Simulation {
 
   private natives(s: Settlement): { crops: number[]; animals: number[] } {
     let n = this.nativeCache.get(s.id);
-    if (!n) {
-      n = nativeSpecies(this, s);
+    if (!n || n.day !== this.day) {
+      n = { day: this.day, ...nativeSpecies(this, s) };
       this.nativeCache.set(s.id, n);
     }
     return n;

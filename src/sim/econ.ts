@@ -8,6 +8,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { ERA_PRODUCTIVITY, Tech, eraOf } from './tech';
 import { COHORTS, JOB_COUNT, Job } from './types';
+import { cityCap } from './rules';
 
 /**
  * National economies.
@@ -559,8 +560,9 @@ function migrate(sim: Simulation, p: Polity, cities: Settlement[], era: number):
   if (avg <= 0) return;
   const dests: Settlement[] = [];
   const weights: number[] = [];
+  const cap = cityCap(sim.config.rules);
   for (const s of cities) {
-    if (s.econ.attract > avg * 1.05 && !s.nomadic) {
+    if (s.econ.attract > avg * 1.05 && !s.nomadic && s.population() < cap * 0.97) {
       dests.push(s);
       weights.push((s.econ.attract - avg) * Math.pow(s.population(), 0.6));
     }

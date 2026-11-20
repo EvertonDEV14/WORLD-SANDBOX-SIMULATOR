@@ -197,6 +197,9 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   const world = new World(state.world);
   const d = state.sim;
   const sim = new Simulation(world, normalizeConfig((d.config ?? {}) as Partial<SimConfig>));
+  // Worlds saved before the city size limit existed keep growing as they did.
+  const savedRules = ((d.config ?? {}) as Partial<SimConfig>).rules as Partial<SimConfig['rules']> | undefined;
+  if (!savedRules || savedRules.maxCityPop === undefined) sim.config.rules.maxCityPop = 0;
   const any = sim as unknown as Record<string, unknown>;
   sim.day = d.day as number;
   sim.rng = new Rng(1);

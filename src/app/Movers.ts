@@ -104,6 +104,28 @@ const WHITE3: C3 = [1, 1, 1];
 interface CityCache {
   stamp: number;
   tiles: number[];
+  /** Built-up tiles by use: where people live, work, shop, study or rest. */
+  homes: number[];
+  work: number[];
+  shops: number[];
+  civic: number[];
+  parks: number[];
+}
+
+/** Where each trade spends the working day (0 industry, 1 commerce, 2 public services, 3 outskirts, 4 leisure). */
+function workKind(job: number): number {
+  switch (job) {
+    case Job.WORKER: case Job.MINER: case Job.BUILDER: case Job.SMITH: case Job.ENGINEER: case Job.DRIVER: case Job.WOODCUTTER:
+      return 0;
+    case Job.MERCHANT: case Job.BUSINESS: case Job.CLERK: case Job.PROGRAMMER: case Job.ARTIST: case Job.ARTISAN:
+      return 1;
+    case Job.TEACHER: case Job.DOCTOR: case Job.HEALER: case Job.SCIENTIST: case Job.POLITICIAN: case Job.POLICE: case Job.SCHOLAR: case Job.LEADER: case Job.STUDENT: case Job.SOLDIER:
+      return 2;
+    case Job.FARMER: case Job.HERDER: case Job.FORAGER: case Job.HUNTER: case Job.FISHER:
+      return 3;
+    default:
+      return 4;
+  }
 }
 
 interface Port {
@@ -538,10 +560,15 @@ export class Movers {
   // ───────────────────────────── towns ─────────────────────────────
 
   private cityTiles(s: Settlement): number[] {
+    return this.cityPlan(s).tiles;
+  }
+
+  /** The built-up tiles of a town, sorted by use (cached until the town is laid out again). */
+  private cityPlan(s: Settlement): CityCache {
     const c = this.cities.get(s.id);
-    if (c && c.stamp === s.urbanDay) return c.tiles;
+    if (c && c.stamp === s.urbanDay) return c;
     const world = this.sim.world;
-    const tiles: number[] = [];
+    const out: CityCache = { stamp: s.urbanDay, tiles: [], homes: [], work: [], shops: [], civic: [], parks: [] };
     const r = Math.ceil(Math.sqrt(s.urbanTiles) + 3);
     const cx = Math.round(s.x);
     const cy = Math.round(s.y);
@@ -551,11 +578,88 @@ export class Movers {
       for (let dx = -r; dx <= r; dx++) {
         const i = y * world.w + mod(cx + dx, world.w);
         const d = world.urban[i * 4];
-        if (world.owner[i] === s.id && d !== District.NONE && d !== District.AIRPORT && d !== District.PORT) tiles.push(i);
+        if (world.owner[i] !== s.id || d === District.NONE || d === District.AIRPORT || d === District.PORT) continue;
+        out.tiles.push(i);
+        if (d === District.OLD_TOWN || d === District.RES_LOW || d === District.RES_MID || d === District.RES_HIGH || d === District.SLUM || d === District.DEGRADED) out.homes.push(i);
+        if (d === District.INDUSTRIAL) out.work.push(i);
+        if (d === District.COMMERCIAL || d === District.CBD || d === District.OLD_TOWN) out.shops.push(i);
+        if (d === District.CIVIC || d === District.CBD || d === District.COMMERCIAL) out.civic.push(i);
+        if (d === District.PARK) out.parks.push(i);
       }
     }
-    this.cities.set(s.id, { stamp: s.urbanDay, tiles });
-    return tiles;
+    // Towns without a district of some kind use what they have.
+    if (out.homes.length === 0) out.homes = out.tiles;
+    if (out.shops.length === 0) out.shops = out.tiles;
+    if (out.work.length === 0) out.work = out.shops;
+    if (out.civic.length === 0) out.civic = out.shops;
+    if (out.parks.length === 0) out.parks = out.homes;
+    this.cities.set(s.id, out);
+    return out;
+  }
+
+  /** Moves a point onto the nearest street of the tile under it (streets differ by district). */
+  private snapStreet(x: number, y: number, horizontal: boolean): [number, number] {
+    const world = this.sim.world;
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (ty < 0 || ty >= world.h) return [x, y];
+    const d = world.urban[(ty * world.w + mod(tx, world.w)) * 4];
+    if (d === District.NONE) return [x, y];
+    const B = BLOCK[d] ?? 0.12;
+    const sw = d === District.SLUM ? 0.1 : d === District.OLD_TOWN ? 0.14 : 0.17;
+    if (horizontal) {
+      const k = Math.round(y / B - sw * 0.5);
+      return [x, clamp((k + sw * 0.5) * B, ty + 0.002, ty + 0.998)];
+    }
+    const k = Math.round(x / B - sw * 0.5);
+    return [clamp((k + sw * 0.5) * B, tx + 0.002, tx + 0.998), y];
+  }
+
+  /** A point inside a tile (on one of its streets), fixed by two hashes. */
+  private spotIn(tile: number, h1: number, h2: number, horizontal: boolean): [number, number] {
+    const w = this.sim.world.w;
+    return this.snapStreet((tile % w) + 0.12 + 0.76 * h1, Math.floor(tile / w) + 0.12 + 0.76 * h2, horizontal);
+  }
+
+  /** The nearest of a few candidate tiles (people work and shop close to home). */
+  private nearTile(list: number[], from: number, seed: number, salt: number): number {
+    const w = this.sim.world.w;
+    let best = list[0];
+    let bd = Infinity;
+    const fx = from % w;
+    const fy = Math.floor(from / w);
+    for (let k = 0; k < 4; k++) {
+      const t = list[Math.floor(hashFloat(seed, salt + k, 57) * list.length) % list.length];
+      let dx = Math.abs((t % w) - fx);
+      if (dx > w / 2) dx = w - dx;
+      const d = dx + Math.abs(Math.floor(t / w) - fy);
+      if (d < bd) {
+        bd = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Walking from a to b along the streets: first along a street of a's row, then along a street of
+   * b's column (k: 0…1 of the way). Returns the point and whether it moves left.
+   */
+  private walk(ax: number, ay: number, bx: number, by: number, k: number): [number, number, boolean] {
+    const w = this.sim.world.w;
+    let dx = bx - ax;
+    if (dx > w / 2) dx -= w;
+    else if (dx < -w / 2) dx += w;
+    const dy = by - ay;
+    const l1 = Math.abs(dx);
+    const l2 = Math.abs(dy);
+    const s = k * (l1 + l2);
+    if (s <= l1) {
+      const [x, y] = this.snapStreet(ax + Math.sign(dx) * s, ay, true);
+      return [x, y, dx < 0];
+    }
+    const [x, y] = this.snapStreet(ax + dx, ay + Math.sign(dy) * (s - l1), false);
+    return [x, y, dx < 0];
   }
 
   /** Whether a town is burning or was just hit by a disaster (its people run in the streets). */
@@ -603,6 +707,7 @@ export class Movers {
     const day = sim.day;
     const fig = this.figure(zoom);
     const vsize = clamp(9 / zoom, 0.014, 0.2);
+    let crowdDrawn = 0;
     for (const s of sim.settlements) {
       if (!s || !s.alive || s.nomadic || s.urbanTiles === 0) continue;
       if (!cam.isVisible(s.x, s.y, Math.sqrt(s.urbanTiles) + 3)) continue;
@@ -616,52 +721,108 @@ export class Movers {
       const panic = this.cityInDanger(s);
       const sleeping = panic ? 1 : night > 0.65 ? 0.25 : 1;
       const rush = panic ? 4 : 1;
-      // ── the people we follow, on the streets near their homes ──
+      const plan = this.cityPlan(s);
+      const world = sim.world;
+      // ── the people we follow: a home, a place of work or study, errands; families together ──
       for (const i of s.members) {
         const uid = p.uid[i];
-        const tile = tiles[Math.floor(hashFloat(uid, 1, 51) * tiles.length)];
-        const horizontal = hashFloat(uid, 2, 51) < 0.5;
-        const speed = 0.012 * (0.7 + 0.6 * hashFloat(uid, 3, 51)) * rush;
-        const dir = hashFloat(uid, 4, 51) < 0.5 ? -1 : 1;
-        const [x, y] = this.streetPoint(tile, hashFloat(uid, 5, 51), hashFloat(uid, 6, 51), t * speed * dir, horizontal);
-        if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
-        if (sleeping < 1 && hashFloat(uid, 7, 51) > sleeping) continue;
+        const hh = p.household[i];
         const age = (day - p.birthDay[i]) / DAYS_PER_YEAR;
-        this.pushHuman(x, y, fig, t * rush, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], dir < 0 && horizontal);
+        const child = age < 16;
+        const home = plan.homes[Math.floor(hashFloat(hh, 1, 52) * plan.homes.length) % plan.homes.length];
+        const hx = (home % world.w) + 0.5;
+        const hy = Math.floor(home / world.w) + 0.5;
+        // Nobody walks more than a few tiles from home: skip households far off screen.
+        if (!cam.isVisible(hx, hy, 3.5)) continue;
+        // Children keep their household's rhythm (and walk with their parents and siblings).
+        const who = child ? hh : uid;
+        const period = 48 + 30 * hashFloat(who, 3, 51);
+        const tt = (t * rush) / period + hashFloat(who, 4, 51);
+        const cycle = Math.floor(tt);
+        const ph = tt - cycle;
+        const outdoors = panic || hashFloat(uid, cycle, 53) < sleeping;
+        if (!outdoors) continue;
+        if (!panic && (ph < 0.06 || ph >= 0.92)) continue; // at home, indoors
+        const kind = child ? (age < 6 ? 4 : 2) : workKind(p.job[i]);
+        const list = kind === 0 ? plan.work : kind === 1 ? plan.shops : kind === 2 ? plan.civic : kind === 3 ? plan.homes : plan.parks;
+        const dest = kind === 3 ? plan.homes[Math.floor(hashFloat(uid, 6, 52) * plan.homes.length) % plan.homes.length] : this.nearTile(list, home, who, 10);
+        const errandList = cycle % 3 === 0 ? plan.parks : plan.shops;
+        const errand = this.nearTile(errandList, dest, who, 20 + (cycle % 5) * 4);
+        const hz = hashFloat(who, 5, 52) < 0.5;
+        const [ax, ay] = this.spotIn(home, hashFloat(hh, 7, 52), hashFloat(hh, 8, 52), hz);
+        const [bx, by] = this.spotIn(dest, hashFloat(who, 9, 52), hashFloat(who, 10, 52), !hz);
+        const [ex, ey] = this.spotIn(errand, hashFloat(who, cycle, 54), hashFloat(who, cycle + 1, 54), hz);
+        let x: number;
+        let y: number;
+        let left: boolean;
+        if (ph < 0.26) [x, y, left] = this.walk(ax, ay, bx, by, (ph - 0.06) / 0.2);
+        else if (ph < 0.5) {
+          // At work or school: errands along the nearby streets.
+          const a = Math.sin((ph - 0.26) * 26 + uid);
+          [x, y] = this.snapStreet(bx + a * 0.14, by, true);
+          left = Math.cos((ph - 0.26) * 26 + uid) < 0;
+        } else if (ph < 0.62) [x, y, left] = this.walk(bx, by, ex, ey, (ph - 0.5) / 0.12);
+        else if (ph < 0.72) {
+          const a = Math.sin((ph - 0.62) * 40 + uid * 1.7);
+          [x, y] = this.snapStreet(ex + a * 0.06, ey, true);
+          left = a < 0;
+        } else [x, y, left] = this.walk(ex, ey, ax, ay, (ph - 0.72) / 0.2);
+        // Family members walk side by side.
+        const side = (hashFloat(uid, 9, 51) - 0.5) * 0.016;
+        x += side * 0.4;
+        y += side;
+        if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
+        this.pushHuman(x, y, fig, t * rush, uid, age, p.sex[i] === Sex.FEMALE, p.job[i], era, (p.flags[i] & PFlag.RULER) !== 0, p.look[i * 4], p.look[i * 4 + 1], p.look[i * 4 + 2], left);
         this.people.push({ uid, x, y });
       }
-      // ── the crowd: anonymous passers-by in proportion to the town's size and its trades ──
-      const crowd = Math.min(260, Math.round(Math.sqrt(s.population()) * 0.6 * sleeping));
+      // ── the crowd: groups of passers-by on every visible street, busier downtown ──
+      const tilePop = s.population() / Math.max(1, plan.tiles.length);
       const mix = s.econ.jobMix;
       let mixSum = 0;
       for (let j = 0; j < JOB_COUNT; j++) mixSum += mix[j];
-      for (let k = 0; k < crowd; k++) {
-        const h = style * 7919 + k;
-        const tile = tiles[Math.floor(hashFloat(h, 1, 61) * tiles.length)];
-        const horizontal = hashFloat(h, 2, 61) < 0.5;
-        const speed = 0.012 * (0.7 + 0.6 * hashFloat(h, 3, 61)) * rush;
-        const dir = hashFloat(h, 4, 61) < 0.5 ? -1 : 1;
-        const [x, y] = this.streetPoint(tile, hashFloat(h, 5, 61), hashFloat(h, 6, 61), t * speed * dir, horizontal);
-        if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
-        const ageR = hashFloat(h, 7, 61);
-        const age = ageR < 0.2 ? 6 + ageR * 40 : ageR < 0.85 ? 18 + (ageR - 0.2) * 70 : 64 + (ageR - 0.85) * 120;
-        let job: number = Job.NONE;
-        if (mixSum > 0 && age >= 18 && age < 65) {
-          let r = hashFloat(h, 8, 61) * mixSum;
-          for (let j = 0; j < JOB_COUNT; j++) {
-            r -= mix[j];
-            if (r <= 0) {
-              job = j;
-              break;
-            }
+      for (const tile of plan.tiles) {
+        if (crowdDrawn > 1400) break;
+        const tx = (tile % world.w) + 0.5;
+        const ty = Math.floor(tile / world.w) + 0.5;
+        if (!cam.isVisible(tx, ty, 0.8)) continue;
+        const d = world.urban[tile * 4];
+        const busy = d === District.CBD || d === District.COMMERCIAL ? 1.7 : d === District.OLD_TOWN ? 1.3 : d === District.INDUSTRIAL ? 0.7 : d === District.PARK ? 0.9 : 1;
+        const groups = Math.min(12, Math.round((1 + Math.sqrt(tilePop) * 0.11) * busy * sleeping));
+        for (let g = 0; g < groups; g++) {
+          const h = tile * 131 + g;
+          const size = 1 + Math.floor(Math.pow(hashFloat(h, 9, 61), 2.2) * 4);
+          const horizontal = hashFloat(h, 2, 61) < 0.5;
+          const speed = 0.011 * (0.6 + 0.8 * hashFloat(h, 3, 61)) * rush;
+          const dir = hashFloat(h, 4, 61) < 0.5 ? -1 : 1;
+          const [x0, y0] = this.streetPoint(tile, hashFloat(h, 5, 61), hashFloat(h, 6, 61), t * speed * dir, horizontal);
+          for (let m = 0; m < size; m++) {
+            const hm = h * 7 + m;
+            const off = (m - (size - 1) / 2) * 0.008;
+            const x = horizontal ? x0 - dir * Math.abs(off) * 0.6 : x0 + off;
+            const y = horizontal ? y0 + off : y0 - dir * Math.abs(off) * 0.6;
+            if (!cam.isVisible(x, y, 0.2) || !this.onLand(x, y)) continue;
+            const ageR = hashFloat(hm, 7, 61);
+            const age = ageR < 0.2 ? 6 + ageR * 40 : ageR < 0.85 ? 18 + (ageR - 0.2) * 70 : 64 + (ageR - 0.85) * 120;
+            let job: number = Job.NONE;
+            if (mixSum > 0 && age >= 18 && age < 65) {
+              let r = hashFloat(hm, 8, 61) * mixSum;
+              for (let j = 0; j < JOB_COUNT; j++) {
+                r -= mix[j];
+                if (r <= 0) {
+                  job = j;
+                  break;
+                }
+              }
+            } else if (age < 18) job = Job.STUDENT;
+            else if (age >= 65) job = Job.RETIRED;
+            const female = hashFloat(hm, 9, 61) < 0.5;
+            const skin = clamp(baseSkin + Math.round((hashFloat(hm, 10, 61) - 0.5) * 3), 0, 7);
+            const hair = skin >= 4 ? (hashFloat(hm, 11, 61) < 0.8 ? 0 : 1) : Math.floor(hashFloat(hm, 11, 61) * 6);
+            const hairStyle = female ? 4 + Math.floor(hashFloat(hm, 12, 61) * 4) : Math.floor(hashFloat(hm, 12, 61) * 4);
+            this.pushHuman(x, y, fig, t * rush, hm, age, female, job, era, false, skin, hair, hairStyle, dir < 0 && horizontal);
+            crowdDrawn++;
           }
-        } else if (age < 18) job = Job.STUDENT;
-        else if (age >= 65) job = Job.RETIRED;
-        const female = hashFloat(h, 9, 61) < 0.5;
-        const skin = clamp(baseSkin + Math.round((hashFloat(h, 10, 61) - 0.5) * 3), 0, 7);
-        const hair = skin >= 4 ? (hashFloat(h, 11, 61) < 0.8 ? 0 : 1) : Math.floor(hashFloat(h, 11, 61) * 6);
-        const hairStyle = female ? 4 + Math.floor(hashFloat(h, 12, 61) * 4) : Math.floor(hashFloat(h, 12, 61) * 4);
-        this.pushHuman(x, y, fig, t * rush, h, age, female, job, era, false, skin, hair, hairStyle, dir < 0 && horizontal);
+        }
       }
       // ── cars in the streets of motorised towns ──
       if (s.tech[Tech.COMBUSTION]) {

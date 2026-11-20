@@ -31,6 +31,8 @@ export interface WorldRules {
   climateChange: boolean;
   /** Multiplier on the speed of technological change. */
   techSpeed: number;
+  /** Most people a single city may hold (0 = no limit); beyond it, people found new towns nearby. */
+  maxCityPop: number;
 }
 
 export const DEFAULT_RULES: WorldRules = {
@@ -48,6 +50,7 @@ export const DEFAULT_RULES: WorldRules = {
   revolts: true,
   climateChange: true,
   techSpeed: 1,
+  maxCityPop: 100000,
 };
 
 export interface RuleDef {
@@ -78,7 +81,13 @@ export const RULE_DEFS: RuleDef[] = [
   { key: 'electionYears', label: 'Intervalo entre eleições', hint: 'Anos entre eleições nas democracias.', kind: 'range', min: 2, max: 8, step: 1, format: (v) => `${v} anos` },
   { key: 'techSpeed', label: 'Desenvolvimento tecnológico', hint: 'Velocidade das descobertas.', kind: 'range', min: 0.25, max: 4, step: 0.25, format: mult },
   { key: 'climateChange', label: 'Mudança climática', hint: 'Emissões industriais aquecem o planeta aos poucos.', kind: 'bool' },
+  { key: 'maxCityPop', label: 'População máxima por cidade', hint: 'Acima do limite, parte do povo funda cidades vizinhas e a cidade deixa de receber migrantes.', kind: 'range', min: 25000, max: 1000000, step: 25000, format: (v) => (v === 0 || v >= 1000000 ? 'sem limite' : `${Math.round(v / 1000)} mil`) },
 ];
+
+/** The population limit of a city in force (Infinity when there is none). */
+export function cityCap(rules: WorldRules): number {
+  return rules.maxCityPop > 0 && rules.maxCityPop < 1000000 ? rules.maxCityPop : Infinity;
+}
 
 export const RULE_PRESETS: { name: string; hint: string; rules: Partial<WorldRules> }[] = [
   { name: 'Mundo pacífico', hint: 'Sem guerras, revoltas nem catástrofes frequentes.', rules: { wars: false, aggression: 0.2, revolts: false, disasters: 0.4, randomEvents: false } },

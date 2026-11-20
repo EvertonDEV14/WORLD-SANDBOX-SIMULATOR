@@ -178,6 +178,8 @@ type Step = [string, number];
 
 function* bootstrapSteps(sim: Simulation, era: number, countries: number): Generator<Step, Polity[], void> {
   const world = sim.world;
+  // Historical and modern worlds come with their real metropolises: no city size limit.
+  sim.config.rules.maxCityPop = 0;
   const rng = sim.rng;
   const area = (world.w * world.h) / (1024 * 512);
   const nCountries = countries > 0 ? countries : Math.round(clamp(22 * area, 6, 40));

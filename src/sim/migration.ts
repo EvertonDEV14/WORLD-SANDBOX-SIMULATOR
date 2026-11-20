@@ -9,6 +9,7 @@ import { Tech, waterReachOf } from './tech';
 import { claimTerritory, releaseTerritory, routeOpen, shrinkTerritory, siteQuality, territoryRadius } from './territory';
 import { clearCity } from './urban';
 import { Building, COHORTS, GOOD_COUNT, Mem, TRAIT_COUNT, Trait } from './types';
+import { cityCap } from './rules';
 
 /**
  * Movement of peoples: seasonal relocation of nomadic bands, settling down, and the splitting of
@@ -176,26 +177,30 @@ export function maybeSplit(sim: Simulation, s: Settlement): void {
   const pop = s.population();
   const minPop = s.nomadic ? 38 : 110;
   if (pop < minPop) return;
+  // A city at the world's population limit sends people out to found towns nearby.
+  const cap = cityCap(sim.config.rules);
+  const full = pop > cap * 0.95;
   // Market towns are fed by trade; new villages are founded from the countryside.
-  if (pop > 20000 && s.tech[Tech.COINAGE]) return;
+  if (pop > 20000 && s.tech[Tech.COINAGE] && !full) return;
   const restless = s.members.length > 0 ? s.last.restless / s.members.length : 0;
   const crowded = pop > s.capacity * 0.95 || s.ration < 0.87 || restless > 0.3;
-  const tooBig = pop > socialLimit(s);
+  const tooBig = pop > socialLimit(s) || full;
   // Young families want fields of their own: farming villages bud off daughter villages nearby —
   // the way farming spread across whole continents. The god-game pace makes it brisker.
   const budding = !crowded && !tooBig && !s.nomadic && s.tech[Tech.AGRICULTURE] === 1 && pop >= BUD_POP && pop < 60000 && sim.rng.chance(budChance(sim, s));
   if (!crowded && !tooBig && !budding) return;
   if (sim.day - s.lastMoveDay < 200 && s.nomadic) return;
 
-  const frac = s.nomadic ? sim.rng.range(0.38, 0.5) : sim.rng.range(0.1, 0.22);
+  let frac = s.nomadic ? sim.rng.range(0.38, 0.5) : sim.rng.range(0.1, 0.22);
+  if (full) frac = Math.max(frac, (pop - cap * 0.8) / pop);
   const groupSize = Math.max(15, pop * frac);
   const radius = territoryRadius(groupSize, s.nomadic || !s.tech[Tech.AGRICULTURE]);
   const rMax = s.tech[Tech.SAILING] ? 80 : s.nomadic ? 42 : 34;
   const site = findSite(sim, s, s.x, s.y, s.nomadic ? 13 : 9, rMax, 18, radius);
-  if (!site || site.q < groupSize * 1.05) {
+  if (!site || site.q < groupSize * (full ? 0.3 : 1.05)) {
     // Nowhere to go: the hungriest drift to kin who are better off; try again in a few years.
-    s.nextSplitTry = sim.day + 365 * (2 + sim.rng.int(4));
-    if (s.ration < 0.82) emigrate(sim, s);
+    s.nextSplitTry = sim.day + 365 * (full ? 1 : 2 + sim.rng.int(4));
+    if (s.ration < 0.82 || full) emigrate(sim, s);
     return;
   }
   splitOff(sim, s, site.x, site.y, groupSize / pop);
@@ -321,7 +326,7 @@ function emigrate(sim: Simulation, s: Settlement): void {
   for (const nid of sim.neighbors(s)) {
     const o = sim.settlements[nid];
     if (!o || !o.alive || o.travel || o.culture !== s.culture) continue;
-    if (o.ration >= 0.96 && o.population() < o.capacity * 0.8) {
+    if (o.ration >= 0.96 && o.population() < o.capacity * 0.8 && o.population() < cityCap(sim.config.rules) * 0.8) {
       dest = o;
       break;
     }

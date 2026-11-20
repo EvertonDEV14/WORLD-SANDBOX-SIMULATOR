@@ -19,6 +19,20 @@ const int D_NONE = 0, D_OLD = 1, D_RLOW = 2, D_RMID = 3, D_RHIGH = 4, D_COM = 5,
 
 vec4 urbanAt(vec2 p) { return texelFetch(uUrban, wrapI(ivec2(floor(p))), 0); }
 
+// Share of built-up land around p, interpolated between tile centres: 1 deep inside a town,
+// falling off across the tiles at its edge. Thresholded with noise it gives towns an irregular
+// fringe of houses, yards and fields instead of the straight edges of the tiles.
+float urbanMask(vec2 p) {
+  vec2 q = p - 0.5;
+  vec2 b = floor(q) + 0.5;
+  vec2 f = fract(q);
+  float m00 = step(0.002, urbanAt(b).r);
+  float m10 = step(0.002, urbanAt(b + vec2(1.0, 0.0)).r);
+  float m01 = step(0.002, urbanAt(b + vec2(0.0, 1.0)).r);
+  float m11 = step(0.002, urbanAt(b + vec2(1.0, 1.0)).r);
+  return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);
+}
+
 float blockSize(int d) {
   if (d == D_OLD) return 0.07;
   if (d == D_RLOW) return 0.11;
@@ -145,6 +159,12 @@ vec4 cityAt(vec2 p, float px, float T, vec3 L, out float shade, out float glow) 
   vec4 u = urbanAt(p);
   int d = int(u.r * 255.0 + 0.5);
   if (d == D_NONE) return vec4(0.0);
+  // Organic outline: the edge of town frays into gardens and fields.
+  // The mask is 0.5 on the boundary between a town tile and open land, so the threshold sits above
+  // it: the fringe eats into the outer part of the edge tiles, never into the heart of town.
+  float thr = 0.62 + 0.34 * (texture(uNoise, p * 0.83).g - 0.5) + 0.14 * (texture(uNoise, p * 3.7).r - 0.5);
+  float cover = d == D_AIR ? 1.0 : smoothstep(thr - 0.035, thr + 0.035, urbanMask(p));
+  if (cover <= 0.0) return vec4(0.0);
   float dens = u.g;
   float wealth = u.b;
   float era = mod(u.a * 255.0 + 0.5, 16.0);
@@ -225,10 +245,10 @@ vec4 cityAt(vec2 p, float px, float T, vec3 L, out float shade, out float glow) 
   } else {
     glow = 0.3 + 0.7 * dens;
   }
-  glow *= (0.4 + 0.6 * wealth) * (era >= 9.0 ? 1.0 : 0.35);
+  glow *= (0.4 + 0.6 * wealth) * (era >= 9.0 ? 1.0 : 0.35) * cover;
   if (d == D_SLUM) glow *= 0.5;
   if (d == D_PARK) glow *= 0.1;
-  return vec4(col, 1.0);
+  return vec4(col, cover);
 }
 
 // ── roads and railways ──

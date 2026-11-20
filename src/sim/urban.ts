@@ -25,10 +25,14 @@ export function urbanMode(s: Settlement): boolean {
   return !s.nomadic && s.population() >= URBAN_MIN_POP;
 }
 
-/** People living on one built-up tile (1 km²). */
-export function densityPerTile(era: number, wealth: number): number {
-  const base = era <= 6 ? 11000 : era <= 8 ? 14000 : era === 9 ? 13000 : era === 10 ? 8000 : 6500;
-  return base * (1 + 0.7 * (1 - wealth));
+/**
+ * Built-up tiles (≈ km²) of a town. Small towns are spread out — houses with yards and gardens —
+ * and big cities are denser, so the area grows like pop^0.6: about 3 tiles at 1,200 people, 12 at
+ * 13,000, 40 at 100,000 and 160 at a million. Modern, richer cities sprawl a little more.
+ */
+export function urbanTilesFor(pop: number, era: number, wealth: number): number {
+  const sprawl = era >= 10 ? 1.2 + 0.3 * wealth : era >= 9 ? 1.1 : 1;
+  return clamp(Math.round(0.04 * Math.pow(Math.max(1, pop), 0.6) * sprawl), 1, 4000);
 }
 
 const heap = new MinHeap(1024);
@@ -61,7 +65,10 @@ export function layoutCity(sim: Simulation, s: Settlement): void {
     if (existing.length > 0) markAll(sim, cx, cy, r0);
     return;
   }
-  const want = clamp(Math.ceil(pop / densityPerTile(era, wealth)), 1, 4000);
+  const want = urbanTilesFor(pop, era, wealth);
+  // How crowded each built-up tile is: sparse in small towns, packed in big cities.
+  const perTile = pop / want;
+  const crowd = clamp(perTile / 6000, 0.22, 1);
   // Grow outwards from the centre over buildable land (cheapest paths first: flat, near water).
   const order: number[] = [];
   const seen = new Set<number>();
@@ -142,8 +149,9 @@ export function layoutCity(sim: Simulation, s: Settlement): void {
     let district: number;
     let style = era;
     if (era < 9) {
-      district = r < 0.7 || n < 4 ? District.OLD_TOWN : District.RES_LOW;
-      if (k === 0 && pop > 4000) district = District.OLD_TOWN;
+      // A compact old core; around it, houses with yards — more of them in small towns.
+      district = r < clamp(perTile / 4500, 0.25, 0.7) || n < 3 ? District.OLD_TOWN : District.RES_LOW;
+      if (k === 0) district = District.OLD_TOWN;
     } else {
       // Historic centres survive modernisation.
       if (old === District.OLD_TOWN && oldStyle < 9 && r < 0.2) district = District.OLD_TOWN;
@@ -170,7 +178,7 @@ export function layoutCity(sim: Simulation, s: Settlement): void {
       if (district === District.OLD_TOWN) style = Math.min(oldStyle, era);
     }
     if (district === District.CBD || district === District.RES_HIGH) style = Math.max(style, 10);
-    let density = Math.round(255 * clamp(Math.pow(1 - r, 0.6) * (district === District.RES_LOW ? 0.5 : 1) + (district === District.CBD ? 0.25 : 0), 0.08, 1));
+    let density = Math.round(255 * clamp((Math.pow(1 - r, 0.6) * (district === District.RES_LOW ? 0.5 : 1) + (district === District.CBD ? 0.25 : 0)) * (0.35 + 0.65 * crowd), 0.08, 1));
     if (district === District.PARK) density = 30;
     let tw = wealth + (district === District.CBD ? 0.2 : district === District.COMMERCIAL ? 0.08 : district === District.SLUM ? -0.5 : district === District.RES_LOW && wealth > 0.5 ? 0.12 : 0) + (hsh - 0.5) * 0.15;
     tw = clamp01(tw);
