@@ -2,6 +2,7 @@ import { clamp, clamp01 } from '../core/math';
 import { Deposit, DEPOSITS } from '../world/resources';
 import { DAYS_PER_YEAR } from './Clock';
 import { gearStrength } from './equipment';
+import { breakBridges } from './roads';
 import { Spend, isAutocracy, isDemocracy, polityDisplayName, relKey, type Bloc, type Polity, type Relation, type War } from './country';
 import { moveCrowd } from './econ';
 import { PFlag } from './People';
@@ -436,6 +437,8 @@ function battle(sim: Simulation, war: War, att: Polity, target: Settlement, fron
   const capH = sim.settlements[holder.capital];
   if (!capA || !capH) return [0, 0];
   const share = 1 / Math.max(1, fronts + 1);
+  // Defenders blow up bridges and armies fight over them.
+  breakBridges(sim, target.x, target.y, 5, 0.12);
   const soldiersA = att.army.soldiers * share;
   const soldiersH = holder.army.soldiers * 0.3 + target.population() * 0.01;
   const fort = fortFactor(target.tech, target.buildings[Building.PALISADE] > 0);

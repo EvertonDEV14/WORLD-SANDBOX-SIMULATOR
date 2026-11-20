@@ -113,10 +113,28 @@ let cameFrom = new Int32Array(0);
 let seen = new Int32Array(0);
 let stamp = 0;
 
+/**
+ * Longest stretch of water a people can bridge (tiles): none before masonry, stone arches over a
+ * river or a narrow strait, then steel trusses and, in modern times, long spans. The open sea is
+ * never bridged.
+ */
+export function bridgeSpan(s: Settlement): number {
+  if (s.tech[Tech.MECHANIZATION]) return 5;
+  if (s.tech[Tech.STEEL]) return 3;
+  if (s.tech[Tech.MASONRY]) return 1;
+  return 0;
+}
+
+/** Water a bridge may cross: lakes and shallow straits, not the open sea. */
+function bridgeable(world: Simulation['world'], i: number): boolean {
+  return world.cover[i * 4 + 2] > 127 || world.elevation[i] > -60;
+}
+
 /** A* over the tile grid from one town to another. */
 function findPath(sim: Simulation, a: Settlement, b: Settlement): number[] | null {
   const world = sim.world;
   const { w, h } = world;
+  const span = Math.max(bridgeSpan(a), bridgeSpan(b));
   if (gCost.length !== w * h) {
     gCost = new Float32Array(w * h);
     cameFrom = new Int32Array(w * h);
@@ -160,8 +178,11 @@ function findPath(sim: Simulation, a: Settlement, b: Settlement): number[] | nul
       const j = ny * w + mod(x + DX8[d], w);
       const ej = world.elevation[j];
       let cost: number;
-      if (ej < 0 || world.cover[j * 4 + 2] > 127) cost = 14; // bridge or causeway
-      else {
+      if (ej < 0 || world.cover[j * 4 + 2] > 127) {
+        // A bridge: only where this people can build one, never across the open sea.
+        if (span === 0 || !bridgeable(world, j)) continue;
+        cost = 14;
+      } else {
         cost = 1 + Math.abs(ej - ei) / 40 + (ej > 2200 ? 2 : 0);
         if (world.river[j * 2 + 1] > 0) cost += 1.5;
         if (world.cover[j * 4 + 3] > 120) cost += 1.5; // marsh
@@ -250,10 +271,19 @@ export function buildNextRoad(sim: Simulation): void {
       sim.roadIndex.set(key, -1);
       return;
     }
+    // The longest stretch of water on the way must be within reach of the builders' bridges.
     let bridges = 0;
-    for (const i of path) if (sim.world.elevation[i] < 0 || sim.world.cover[i * 4 + 2] > 127) bridges++;
-    if (bridges > 12) {
-      // Too much water to bridge.
+    let run = 0;
+    let longest = 0;
+    for (const i of path) {
+      if (sim.world.elevation[i] < 0 || sim.world.cover[i * 4 + 2] > 127) {
+        bridges++;
+        run++;
+        if (run > longest) longest = run;
+      } else run = 0;
+    }
+    const span = Math.max(bridgeSpan(a), bridgeSpan(b));
+    if (longest > span || bridges > span * 3) {
       sim.roadIndex.set(key, -1);
       return;
     }
@@ -279,7 +309,8 @@ export function hasRail(sim: Simulation, sid: number): boolean {
 export function pruneRoads(sim: Simulation): void {
   const before = sim.roadEdges.length;
   sim.roadEdges = sim.roadEdges.filter((e) => sim.settlements[e.a]?.alive && sim.settlements[e.b]?.alive);
-  if (sim.roadEdges.length === before) return;
+  // Every twenty years, routes that could not be built are tried again (new bridges, new towns).
+  if (sim.roadEdges.length === before && sim.year % 20 !== 0) return;
   // Forget failed searches too: towns change and new routes may open.
   sim.roadIndex.clear();
   sim.roadEdges.forEach((e, k) => {
@@ -333,4 +364,41 @@ export function cutRoads(sim: Simulation, x: number, y: number, radius: number):
   });
   sim.roadQueue = sim.roadQueue.filter((j) => sim.settlements[j.a]?.alive && sim.settlements[j.b]?.alive);
   return cut;
+}
+
+/**
+ * Bridges brought down by an earthquake, a flood or a battle: each bridge with water tiles within
+ * `radius` falls with probability `chance`; its link is forgotten until it is rebuilt.
+ * Returns how many fell.
+ */
+export function breakBridges(sim: Simulation, x: number, y: number, radius: number, chance: number): number {
+  const world = sim.world;
+  const w = world.w;
+  let broken = 0;
+  for (const e of sim.roadEdges) {
+    if (e.bridges === 0) continue;
+    let near = false;
+    for (const i of e.path) {
+      if (!(world.elevation[i] < 0 || world.cover[i * 4 + 2] > 127)) continue;
+      if (world.dist(i % w, (i / w) | 0, x, y) <= radius) {
+        near = true;
+        break;
+      }
+    }
+    if (!near || !sim.rng.chance(chance)) continue;
+    // The deck goes into the water: the tiles over water lose their road and rails.
+    for (const i of e.path) {
+      if (!(world.elevation[i] < 0 || world.cover[i * 4 + 2] > 127)) continue;
+      world.roads.fill(0, i * 4, i * 4 + 4);
+      const px = i % w;
+      const py = (i / w) | 0;
+      world.markDirty('roads', px, py, px, py);
+    }
+    broken++;
+    const a = sim.settlements[e.a];
+    const b = sim.settlements[e.b];
+    if (a && b) sim.events.add(sim.day, 'disaster', `A ponte entre ${a.name} e ${b.name} desabou.`, (a.x + b.x) / 2, (a.y + b.y) / 2, 1, a.id);
+  }
+  if (broken > 0) cutRoads(sim, x, y, radius);
+  return broken;
 }

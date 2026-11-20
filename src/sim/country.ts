@@ -210,6 +210,8 @@ export interface Polity {
   parentCountry: number;
   /** Bit mask of mineral types (Deposit ids) this country has found and exploits. */
   knownDeposits: number;
+  /** Islands and continents (landmass ids) this people knows, reached by its explorers. */
+  knownLands: number[];
   /** Soldiers lost, civilians killed, cities taken: memory of wars against each country (id → grievance). */
   grievances: Record<string, number>;
   /** Day the people became a nation on the map (0 = not yet). */

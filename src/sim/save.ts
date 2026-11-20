@@ -184,6 +184,8 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       customNames: sim.customNames,
       // ── version 3: the sandbox expansion ──
       milestones: sim.milestones,
+      expeditions: sim.expeditions,
+      nextExpeditionId: sim.nextExpeditionId,
     },
   };
   return pack(state);
@@ -259,6 +261,8 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   if (d.rulersPast instanceof Map) sim.rulersPast = d.rulersPast as Simulation['rulersPast'];
   if (d.customNames instanceof Map) sim.customNames = d.customNames as Simulation['customNames'];
   if (d.milestones instanceof Set) sim.milestones = d.milestones as Set<string>;
+  sim.expeditions = arr('expeditions');
+  sim.nextExpeditionId = (d.nextExpeditionId as number) ?? 1;
   if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);
   if (d.commodityPrice) sim.commodityPrice = d.commodityPrice as Simulation['commodityPrice'];
   sim.topCompany = (d.topCompany as number) ?? -1;

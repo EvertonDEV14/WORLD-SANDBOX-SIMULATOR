@@ -8,7 +8,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { animalsDisaster } from './animals';
 import { abandon } from './migration';
-import { cutRoads } from './roads';
+import { breakBridges, cutRoads } from './roads';
 import { recomputeTerritory, releaseTerritory } from './territory';
 import { District } from '../world/World';
 import { BUILDING_COUNT, Building, COHORTS, Death, Mem } from './types';
@@ -81,6 +81,8 @@ export function earthquake(sim: Simulation, x: number, y: number, magnitude: num
   y = clamp(Math.round(y), 0, world.h - 1);
   const radius = 6 * Math.pow(Math.max(0.2, magnitude - 4.5), 1.3);
   sim.addEffect('quake', x, y, radius);
+  // Strong quakes bring bridges down near the epicentre.
+  if (magnitude >= 6) breakBridges(sim, x, y, radius * 0.6, Math.min(0.8, (magnitude - 5.5) * 0.25));
   animalsDisaster(sim, x, y, radius * 0.5, 0.1, 'terremoto');
   let dead = 0;
   let wrecked = 0;
@@ -428,6 +430,7 @@ export function stepFires(sim: Simulation): void {
 
 export function flood(sim: Simulation, x: number, y: number, radius: number, divine: boolean): void {
   sim.addEffect('flood', x, y, radius);
+  breakBridges(sim, x, y, radius, 0.2);
   animalsDisaster(sim, x, y, radius, 0.3, 'enchente');
   let dead = 0;
   const hit: string[] = [];

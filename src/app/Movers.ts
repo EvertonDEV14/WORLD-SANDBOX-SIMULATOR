@@ -257,6 +257,7 @@ export class Movers {
     if (sim.day - this.hubsStamp > 30 || this.hubsStamp < 0) this.refreshHubs();
     if (zoom >= 3) this.planes(cam, animTime, zoom);
     if (zoom >= 2.5) this.ships(cam, animTime, zoom);
+    if (zoom >= 1.5) this.expeditionShips(cam, animTime, zoom);
     if (zoom >= 30) this.roadTraffic(cam, animTime, zoom);
     if (zoom >= 12) this.minerals(cam, animTime, zoom);
     if (zoom >= 45) {
@@ -1022,6 +1023,28 @@ export class Movers {
         if (bubble) up.push(x + side * size * 0.3, y - size * 0.92, size * 0.6, 0, bubble, null, flags, 0.95, WHITE3, WHITE3, WHITE3, WHITE3);
       },
     });
+  }
+
+  // ───────────────────────────── expeditions ─────────────────────────────
+
+  /** Explorers and settlers crossing the sea to new lands. */
+  private expeditionShips(cam: Camera, t: number, zoom: number): void {
+    const sim = this.sim;
+    const world = sim.world;
+    const size = clamp(26 / zoom, 0.1, 2);
+    for (const e of sim.expeditions) {
+      const f = clamp((sim.day - e.start) / Math.max(1, e.arrive - e.start), 0, 1);
+      let dx = e.x1 - e.x0;
+      if (dx > world.w / 2) dx -= world.w;
+      else if (dx < -world.w / 2) dx += world.w;
+      const x = e.x0 + dx * f;
+      const y = e.y0 + (e.y1 - e.y0) * f + Math.sin(t * 1.3 + e.id) * size * 0.04;
+      if (!cam.isVisible(x, y, 1)) continue;
+      const kind = e.ship === 0 ? 'canoe' : e.ship === 3 ? 'ferry' : 'sailboat';
+      const ang = Math.atan2(e.y1 - e.y0, dx);
+      const paint = e.kind === 'colonia' ? rgb(160, 110, 70) : rgb(236, 232, 220);
+      this.ground.push(x, y, size * (e.ship === 0 ? 0.7 : e.ship === 3 ? 1.2 : 1), ang, this.rect(kind), null, 0, 1, paint, paint, paint, paint);
+    }
   }
 
   // ───────────────────────────── minerals and mines ─────────────────────────────

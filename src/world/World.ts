@@ -162,6 +162,8 @@ export class World {
   readonly w: number;
   readonly h: number;
   readonly n: number;
+  /** Bumped whenever the relief changes (derived maps such as landmasses must be rebuilt). */
+  terrainVersion = 0;
 
   /** Metres above sea level; negative is below sea level (water). */
   elevation: Float32Array;
@@ -440,6 +442,7 @@ export class World {
   // ───────────── dirty tracking ─────────────
 
   markDirty(layer: TileLayer, x0: number, y0: number, x1: number, y1: number): void {
+    if (layer === 'elevation') this.terrainVersion++;
     y0 = clamp(y0, 0, this.h - 1);
     y1 = clamp(y1, 0, this.h - 1);
     if (x0 < 0 || x1 >= this.w || x1 - x0 >= this.w - 1) {

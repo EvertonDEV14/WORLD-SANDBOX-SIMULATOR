@@ -74,6 +74,7 @@ export function createPolity(sim: Simulation, s: Settlement, name?: string): Pol
     independence: sim.day,
     parentCountry: -1,
     knownDeposits: 0,
+    knownLands: [],
     grievances: {},
     nationDay: 0,
   };
@@ -121,6 +122,7 @@ function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
     independence: p.founded ?? 0,
     parentCountry: -1,
     knownDeposits: 0,
+    knownLands: [],
     grievances: {},
     nationDay: (p.stage ?? 0) >= 2 ? 1 : 0,
   };

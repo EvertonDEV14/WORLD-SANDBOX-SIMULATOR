@@ -494,8 +494,13 @@ void main() {
   col = mix(col, wcol, waterCov);
   // Bridges: roads and rails carried over rivers, lakes and straits.
   if (waterCov > 0.05 && (rd.x > 0.0 || rd.z > 0.0)) {
+    float cov = max(rd.x, rd.z);
     vec3 deck = srgb(150., 148., 142.) * (uAmbient * 0.9 + uSunColor * 0.8 * sunVis);
-    col = mix(col, deck, max(rd.x, rd.z) * waterCov);
+    // Darker railings along the edges of the deck, and its shadow on the water.
+    float rail = smoothstep(0.08, 0.3, cov) * (1.0 - smoothstep(0.45, 0.8, cov));
+    deck = mix(deck, deck * 0.5, rail * 0.8);
+    col = mix(col, col * 0.62, (1.0 - smoothstep(0.0, 0.25, cov)) * step(0.001, cov) * waterCov);
+    col = mix(col, deck, smoothstep(0.08, 0.35, cov) * waterCov);
   }
 
   // Lava glows by itself.

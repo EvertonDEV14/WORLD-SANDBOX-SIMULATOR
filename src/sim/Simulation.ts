@@ -35,6 +35,7 @@ import { layoutCity, updateLandmarks, urbanMode } from './urban';
 import { closeAllMines } from './mining';
 import { powerMonthly, powerYearly } from './power';
 import { equipmentMonthly } from './equipment';
+import { expeditionsDaily, expeditionsYearly, overseasMigration, type Expedition } from './expeditions';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
 import { polityDisplayName } from './country';
@@ -142,6 +143,14 @@ export class Simulation {
   flags = { firstVillage: false, firstChiefdom: false, firstKingdom: false };
   /** One-off world milestones already announced (first power plant, a country electrified…). */
   milestones = new Set<string>();
+  /** Ships at sea: explorers and settlers (see expeditions.ts). */
+  expeditions: Expedition[] = [];
+  nextExpeditionId = 1;
+  /** Island or continent of each tile (derived from the terrain; not saved). */
+  landmass: Int32Array | null = null;
+  landmassStamp = -1;
+  /** Coastal land tiles (derived with the landmasses). */
+  coastTiles: Int32Array | null = null;
   stats = { births: 0, deaths: 0, marriages: 0, settlementsFounded: 0 };
   /** Deaths of individually simulated people by cause (index = Death code). */
   deathsByCause = new Float64Array(DEATH_NAMES.length);
@@ -227,6 +236,7 @@ export class Simulation {
   /** Advances the world by one day. */
   stepDay(): void {
     const d = ++this.day;
+    expeditionsDaily(this);
 
     // Groups on the move reach their destination.
     if (this.travelling.size > 0) {
@@ -402,6 +412,8 @@ export class Simulation {
     natureYearly(this);
     climateYearly(this);
     powerYearly(this);
+    expeditionsYearly(this);
+    for (const p of this.polities) if (p.alive && p.stage >= 2) overseasMigration(this, p);
     pruneRoads(this);
   }
 

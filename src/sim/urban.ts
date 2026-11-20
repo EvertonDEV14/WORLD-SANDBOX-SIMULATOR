@@ -293,6 +293,10 @@ export function updateLandmarks(sim: Simulation, s: Settlement): void {
   set(Landmark.PARKING, era >= 10 && pop > 100000 && wealth > 0.3 ? Math.min(60, pop / 250000) : 0);
   set(Landmark.PARLIAMENT, isCapital && p && p.stage >= 3 ? 1 : 0);
   set(Landmark.SPACEPORT, isCapital && k[Tech.SPACEFLIGHT] && p && p.eco.gdp > 2e11 ? 1 : 0);
+  // Bridges on the roads that leave the city.
+  let bridges = 0;
+  for (const e of sim.roadEdges) if (e.bridges > 0 && (e.a === s.id || e.b === s.id)) bridges++;
+  set(Landmark.BRIDGE, bridges);
   // One mining centre runs all the city's mines.
   set(Landmark.MINING_CENTER, s.mines.length > 0 ? 1 : 0);
 }
