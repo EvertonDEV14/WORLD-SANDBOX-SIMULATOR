@@ -86,7 +86,7 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
       { id: 'clear', label: 'Remover floresta', hint: 'Derruba a mata.', radius: true, strength: 'Intensidade' },
       { id: 'fertile', label: 'Fertilizar solo', hint: 'Enriquece o solo: lavouras futuras renderão mais.', radius: true, strength: 'Intensidade' },
       { id: 'barren', label: 'Empobrecer solo', hint: 'Esgota o solo.', radius: true, strength: 'Intensidade' },
-      { id: 'deposit', label: 'Criar jazida mineral', hint: 'Coloca um depósito mineral no subsolo. Só será útil a quem souber explorá-lo.', radius: true, extra: 'deposit' },
+      { id: 'deposit', label: 'Espalhar minerais', hint: 'Faz surgir pequenos depósitos minerais no solo, conforme o terreno (metais nas serras, carvão e argila nas planícies, sal nas regiões secas, ouro nos rios). Os povos que souberem explorá-los abrem minas.', radius: true, strength: 'Quantidade', extra: 'deposit' },
       { id: 'protect', label: 'Criar reserva natural', hint: 'Protege a área: nada de lavouras, cidades ou corte de árvores. A floresta se recupera mais depressa.', radius: true },
       { id: 'unprotect', label: 'Remover proteção', hint: 'Libera a área para uso humano.', radius: true },
       { id: 'animal', label: 'Criar animais', hint: 'Faz surgir animais da espécie escolhida. Animais domésticos passam a pertencer ao povoado mais próximo.', extra: 'animal' },
@@ -357,7 +357,7 @@ export class Hud {
       const lg = h('div', { class: 'legend' });
       for (const d of DEPOSITS) if (d.id > 0) lg.appendChild(h('span', { html: `<i style="background:rgb(${d.color.join(',')})"></i>${esc(d.name)}` }));
       m.appendChild(lg);
-      m.appendChild(h('p', { class: 'note', style: 'padding:0 6px' }, 'Cores fortes: jazidas já descobertas; listradas: em exploração.'));
+      m.appendChild(h('p', { class: 'note', style: 'padding:0 6px' }, 'Cores fortes: depósitos já descobertos; listrados: minas em operação.'));
     }
     m.appendChild(h('hr'));
     const chk = (label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement => {
@@ -490,7 +490,8 @@ export class Hud {
     }
     if (t.extra === 'deposit') {
       const sel = h('select');
-      for (const d of DEPOSITS) sel.appendChild(h('option', { value: d.id }, d.id === 0 ? 'Remover jazida' : d.name));
+      sel.appendChild(h('option', { value: -1 }, 'Conforme o terreno'));
+      for (const d of DEPOSITS) sel.appendChild(h('option', { value: d.id }, d.id === 0 ? 'Remover minerais' : d.name));
       sel.value = String(g.depositType);
       sel.addEventListener('change', () => (g.depositType = Number(sel.value)));
       o.appendChild(h('div', { class: 'field' }, h('label', null, 'Mineral'), sel));

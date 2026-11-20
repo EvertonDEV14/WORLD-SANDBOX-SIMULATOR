@@ -16,8 +16,9 @@ export interface Geology {
  * Places mineral deposits according to geology rather than at random:
  * metal ores follow mountain belts and volcanic arcs, diamonds sit in old cratons, coal and
  * hydrocarbons in sedimentary lowlands and shelves, bauxite under tropical weathering, lithium
- * and salt in dry closed basins. Within each favourable zone, ore fields are clustered by noise,
- * and thresholds are calibrated so every mineral ends up with its intended rarity on any planet.
+ * and salt in dry closed basins. Within each favourable zone, deposits are small clusters of a few
+ * tiles, and thresholds are calibrated so every mineral ends up with its intended rarity on any
+ * planet.
  */
 /** Share of land tiles that should carry a deposit of abundance 1. */
 const BASE_SHARE = 0.0075;
@@ -69,8 +70,10 @@ export function placeDeposits(b: WorldBuffers, geo: Geology, progress: (f: numbe
     }
     return true;
   };
+  // High-frequency noise: ore comes in small scattered deposits of a few tiles (veins, outcrops,
+  // pockets), thicker where the geology favours the mineral — never in vast continuous fields.
   const score = (r: number, x: number, y: number): number => {
-    const nz = noises[r].fbm(x, y, 1 / 13, 2) * 0.5 + 0.5;
+    const nz = noises[r].fbm(x, y, 1 / 3.2, 2) * 0.5 + 0.5;
     return Math.min(1, suit[r]) * nz;
   };
 

@@ -71,6 +71,8 @@ interface Sites {
   farm: [number, number][];
   water: [number, number][];
   build: [number, number] | null;
+  /** The town's mine entrances (where its miners go). */
+  mines: [number, number][];
   /** Felled stands: tile and number of stumps to show. */
   stumps: [number, number][];
 }
@@ -135,7 +137,7 @@ export class Scene {
     const world = sim.world;
     const day = sim.day;
     const building = s.buildTarget >= 0 && s.buildProgress > 0;
-    const key = `${s.buildTarget}:${building ? 1 : 0}:${Math.round(s.x * 4)}:${Math.round(s.y * 4)}`;
+    const key = `${s.buildTarget}:${building ? 1 : 0}:${Math.round(s.x * 4)}:${Math.round(s.y * 4)}:${s.mines.map((m) => m.t).join(',')}`;
     const hit = this.sites.get(s.id);
     if (hit && day - hit.stamp < 30 && hit.key === key) return hit;
     const c = s.catchment;
@@ -193,7 +195,9 @@ export class Scene {
       build = [s.x + Math.cos(ang) * r, s.y + Math.sin(ang) * r];
       if (!mv.onLand(build[0], build[1])) build = [s.x + Math.cos(ang) * r * 0.4, s.y + Math.sin(ang) * r * 0.4];
     }
-    const out: Sites = { stamp: day, key, wood, farm, water, build, stumps };
+    // Mine entrances, at the same spots the mines are drawn (app/Movers.ts).
+    const mines: [number, number][] = s.mines.map((m) => [(m.t % world.w) + 0.3 + 0.4 * hashFloat(m.t, 1, 94), Math.floor(m.t / world.w) + 0.35 + 0.4 * hashFloat(m.t, 2, 94) + 0.03]);
+    const out: Sites = { stamp: day, key, wood, farm, water, build, mines, stumps };
     this.sites.set(s.id, out);
     return out;
   }
@@ -610,7 +614,11 @@ export class Scene {
             } else if (job === Job.HUNTER) { wander(5.5, 1.8); act = 'hunt'; }
             else if (job === Job.FORAGER) { wander(3.6, 0.8); act = 'gather'; }
             else if (job === Job.HERDER) { wander(3, 0.6); act = 'herd'; }
-            else if (job === Job.MINER) { wander(2.2, 0.5); act = 'mine'; }
+            else if (job === Job.MINER) {
+              const mn = pick(sites.mines);
+              if (mn) { tx = mn[0] + (hashFloat(uid, 1, 16) - 0.5) * 0.1; ty = mn[1] + (hashFloat(uid, 2, 16) - 0.3) * 0.06; } else wander(2.2, 0.5);
+              act = 'mine';
+            }
             else if (job === Job.SMITH || job === Job.ARTISAN) { wander(0.08, 0); act = 'craft'; }
             else if (job === Job.SOLDIER) { wander(0.6, 0.2); act = 'guard'; }
             else { wander(layout.extent + 0.15, 0); act = 'chat'; }

@@ -337,14 +337,7 @@ void main() {
     ground = mix(ground, city.rgb, city.a);
     F *= 1.0 - city.a * (int(urbanAt(p).r * 255.0 + 0.5) == D_PARK ? 0.3 : 0.92);
   }
-  // Mines and quarries.
-  if (uZoom > 2.0) {
-    vec4 mine = mineAt(p, px);
-    if (mine.a > 0.0) {
-      ground = mix(ground, mine.rgb, mine.a * smoothstep(2.0, 5.0, uZoom));
-      F *= 1.0 - mine.a;
-    }
-  }
+  // Mines are drawn as small pixel-art pits, shafts and wells on their deposits (app/Movers.ts).
   // Roads and railways cut through fields and forests.
   vec4 rd = roadsAt(p, px);
   if (rd.x > 0.0) {

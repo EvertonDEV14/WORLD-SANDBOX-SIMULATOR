@@ -9,6 +9,7 @@ import { Tech, eraOf, farmLaborPerTile, farmYieldFactor, toolTier } from './tech
 import { computeCatchment } from './territory';
 import { BUILDINGS, Building, COHORTS, Good, Job, JOB_COUNT, isFoodJob } from './types';
 import { urbanHousing, urbanMode } from './urban';
+import { depositTech, hasMiningCenter, manageMines, mineYield } from './mining';
 import { TileFlag } from '../world/World';
 
 /**
@@ -264,18 +265,25 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
     }
 
     // ── stone, clay and ores ──
+    // Quarries and clay pits are everywhere; ores come only from the town's mines.
+    manageMines(sim, s, labor[Job.MINER]);
     if (labor[Job.MINER] > 0) {
-      const L = labor[Job.MINER] * toolF * (s.tech[Tech.WHEEL] ? 1.3 : 1);
+      const L = labor[Job.MINER] * toolF * (s.tech[Tech.WHEEL] ? 1.3 : 1) * (hasMiningCenter(s) ? 1.25 : 1);
       const targets: [number, number][] = [];
       if (c.stone > 0) targets.push([Good.STONE, 2.5 * c.stone]);
       if (c.clay > 0 && (s.tech[Tech.POTTERY] || s.tech[Tech.SHELTER])) targets.push([Good.CLAY, 2.5 * c.clay]);
-      const ore = (dep: number): number => 1.6 * Math.min(1.5, 0.5 + c.deposits[dep] / 400);
-      if (s.tech[Tech.COPPER] && c.deposits[Deposit.COPPER] > 0) targets.push([Good.COPPER, ore(Deposit.COPPER)]);
-      if (s.tech[Tech.BRONZE] && c.deposits[Deposit.TIN] > 0) targets.push([Good.TIN, ore(Deposit.TIN)]);
-      if (s.tech[Tech.IRON] && c.deposits[Deposit.IRON] > 0) targets.push([Good.IRON, ore(Deposit.IRON)]);
-      if (s.tech[Tech.COPPER] && c.deposits[Deposit.GOLD] > 0) targets.push([Good.GOLD, ore(Deposit.GOLD) * 0.2]);
-      if (s.tech[Tech.COPPER] && c.deposits[Deposit.SILVER] > 0) targets.push([Good.SILVER, ore(Deposit.SILVER) * 0.3]);
-      if (c.deposits[Deposit.SALT] > 0) targets.push([Good.SALT, 1.5]);
+      const ore = (dep: number): number => {
+        const y = mineYield(s, dep, sim.world);
+        return y > 0 ? 1.6 * Math.min(1.5, 0.5 + y * 0.5) : 0;
+      };
+      const ores: [number, number, number][] = [
+        [Deposit.COPPER, Good.COPPER, 1], [Deposit.TIN, Good.TIN, 1], [Deposit.IRON, Good.IRON, 1],
+        [Deposit.GOLD, Good.GOLD, 0.2], [Deposit.SILVER, Good.SILVER, 0.3], [Deposit.SALT, Good.SALT, 0.9],
+      ];
+      for (const [dep, good, k] of ores) {
+        const r = ore(dep);
+        if (r > 0) targets.push([good, r * k]);
+      }
       if (targets.length > 0) {
         const each = L / targets.length;
         for (const [good, rate] of targets) s.goods[good] += each * rate;
@@ -486,6 +494,8 @@ function chooseProject(s: Settlement, pop: number): number {
   if (pop >= 220 && c && !c.freshWater && b[Building.WELL] < Math.ceil(pop / 400)) return Building.WELL;
   if (pop >= 220 && c && c.freshWater && b[Building.WELL] < Math.ceil(pop / 900)) return Building.WELL;
   if (s.tech[Tech.COPPER] && (s.metalAccess[0] || s.metalAccess[2]) && b[Building.SMITHY] < 1 + Math.floor(pop / 1800)) return Building.SMITHY;
+  // One mining centre organises all the town's mines.
+  if (s.mines.length > 0 && pop >= 60 && b[Building.MINE_CENTER] < 1) return Building.MINE_CENTER;
   if (pop >= 320 && s.tech[Tech.POLISHED_STONE] && b[Building.PALISADE] < 1) return Building.PALISADE;
   // Replace old dwellings with better ones once everyone is housed.
   if (!town) {
@@ -651,9 +661,10 @@ function planLabor(sim: Simulation, s: Settlement, pop: number, need: number, wo
     const shortTools = clamp01(1 - s.goods[Good.TOOLS] / Math.max(1, workers));
     give(Job.ARTISAN, workers * (0.03 + 0.07 * shortTools) + 0.3);
   }
-  if (s.tech[Tech.COPPER] && (c.deposits[Deposit.COPPER] > 0 || c.deposits[Deposit.TIN] > 0 || c.deposits[Deposit.IRON] > 0)) {
-    give(Job.MINER, workers * 0.03 + 0.5);
-  }
+  // Any workable deposit in the town's land draws miners (who then open the mines).
+  let workable = false;
+  for (let dep = 1; dep < c.deposits.length && !workable; dep++) if (c.deposits[dep] > 0 && s.tech[depositTech(dep)]) workable = true;
+  if (workable) give(Job.MINER, workers * 0.03 + 0.5);
   if (s.tech[Tech.COPPER] && s.buildings[Building.SMITHY] > 0 && s.goods[Good.COPPER] + s.goods[Good.IRON] > 1) give(Job.SMITH, workers * 0.02 + 0.5);
   // In a market economy the rest of the workforce does what the national economy offers:
   // shops, offices, factories, schools, hospitals, the army — or nothing (unemployment).

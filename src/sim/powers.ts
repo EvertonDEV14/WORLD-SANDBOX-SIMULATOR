@@ -8,6 +8,7 @@ import { CLIMATE_H, CLIMATE_W } from '../world/World';
 import { drownIfSubmerged } from './disasters';
 import { abandon } from './migration';
 import type { Simulation } from './Simulation';
+import { mineralsForTerrain } from './mining';
 import { applyLanduse } from './Simulation';
 import { SPECIES } from './animals';
 import { DAYS_PER_YEAR } from './Clock';
@@ -277,26 +278,73 @@ export function rehydrate(sim: Simulation): { lakes: number; rivers: number } | 
   return res;
 }
 
-/** Plants a mineral deposit. */
-export function placeDeposit(sim: Simulation, x: number, y: number, type: number, radius: number): void {
+/**
+ * Scatters small mineral deposits over the brush (or clears them). With `type` −1 each deposit is
+ * a mineral the terrain favours — metals in hills and mountains, coal, clay and limestone in
+ * lowlands, salt and lithium in dry basins, bauxite in the wet tropics, gold along rivers, oil and
+ * gas offshore. Returns how many deposit tiles were placed (or removed).
+ */
+export function scatterMinerals(sim: Simulation, x: number, y: number, type: number, radius: number, density = 0.5): number {
   const world = sim.world;
   const cx = mod(Math.round(x), world.w);
   const cy = clamp(Math.round(y), 0, world.h - 1);
   const r = Math.ceil(radius);
-  for (let dy = -r; dy <= r; dy++) {
-    const yy = cy + dy;
-    if (yy < 0 || yy >= world.h) continue;
-    for (let dx = -r; dx <= r; dx++) {
-      const d = Math.hypot(dx, dy);
-      if (d > radius) continue;
-      const i = yy * world.w + mod(cx + dx, world.w);
-      if (world.elevation[i] < -180) continue;
-      world.deposit[i * 2] = type;
-      world.deposit[i * 2 + 1] = type === 0 ? 0 : Math.round(120 + 135 * (1 - d / Math.max(1, radius)));
+  const rng = sim.rng;
+  let count = 0;
+  if (type === 0) {
+    for (let dy = -r; dy <= r; dy++) {
+      const yy = cy + dy;
+      if (yy < 0 || yy >= world.h) continue;
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.hypot(dx, dy) > radius) continue;
+        const i = yy * world.w + mod(cx + dx, world.w);
+        if (world.deposit[i * 2] === 0) continue;
+        world.deposit[i * 2] = 0;
+        world.deposit[i * 2 + 1] = 0;
+        count++;
+      }
+    }
+  } else {
+    // A few small deposits (1–3 tiles) rather than a solid field.
+    const clusters = Math.max(1, Math.round((Math.PI * radius * radius) * 0.06 * (0.4 + density)));
+    for (let k = 0; k < clusters; k++) {
+      const a = rng.float() * Math.PI * 2;
+      const d = Math.sqrt(rng.float()) * radius;
+      let tx = mod(Math.round(cx + Math.cos(a) * d), world.w);
+      let ty = clamp(Math.round(cy + Math.sin(a) * d), 1, world.h - 2);
+      const i0 = ty * world.w + tx;
+      if (world.elevation[i0] < -180 || world.cover[i0 * 4 + 2] > 127) continue;
+      let dep = type;
+      if (dep < 0) {
+        const opts = mineralsForTerrain(world, i0);
+        let total = 0;
+        for (const [, w] of opts) total += w;
+        let pick = rng.float() * total;
+        dep = opts[0][0];
+        for (const [id, w] of opts) {
+          pick -= w;
+          if (pick <= 0) {
+            dep = id;
+            break;
+          }
+        }
+      }
+      const size = 1 + rng.int(3);
+      for (let n = 0; n < size; n++) {
+        const i = ty * world.w + tx;
+        if (world.elevation[i] >= -180 && world.cover[i * 4 + 2] <= 127) {
+          world.deposit[i * 2] = dep;
+          world.deposit[i * 2 + 1] = 90 + rng.int(150);
+          count++;
+        }
+        tx = mod(tx + rng.int(3) - 1, world.w);
+        ty = clamp(ty + rng.int(3) - 1, 1, world.h - 2);
+      }
     }
   }
-  world.markDirty('deposit', cx - r, cy - r, cx + r, cy + r);
+  world.markDirty('deposit', cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2);
   for (const s of sim.settlements) if (s && s.alive && world.dist(s.x, s.y, cx, cy) < s.radius + r + 1) sim.refreshCatchment(s);
+  return count;
 }
 
 /** A spring: a permanent source of water that feeds a new river downhill. */

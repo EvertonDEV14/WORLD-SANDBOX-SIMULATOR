@@ -306,8 +306,22 @@ export const Building = {
   WELL: 11,
   CORRAL: 12,
   DOCK: 13,
+  /** Organises the extraction of the town's deposits (one per town). */
+  MINE_CENTER: 14,
+  /** Grinds grain into flour. */
+  MILL: 15,
+  /** Bakes flour into bread. */
+  BAKERY: 16,
+  /** Slaughters and cuts meat; salts and smokes it. */
+  BUTCHER: 17,
+  /** Stalls where food and goods change hands. */
+  MARKET: 18,
+  /** Stores food and goods. */
+  WAREHOUSE: 19,
+  /** Turns milk into cheese and butter. */
+  DAIRY: 20,
 } as const;
-export const BUILDING_COUNT = 14;
+export const BUILDING_COUNT = 21;
 
 export interface BuildingDef {
   id: number;
@@ -337,6 +351,13 @@ export const BUILDINGS: BuildingDef[] = [
   { id: 11, name: 'Poço', housing: 0, work: 4, wood: 2, stone: 8, clay: 0, hides: 0 },
   { id: 12, name: 'Curral', housing: 0, work: 3, wood: 12, stone: 0, clay: 0, hides: 0 },
   { id: 13, name: 'Cais', housing: 0, work: 6, wood: 20, stone: 2, clay: 0, hides: 0 },
+  { id: 14, name: 'Centro de mineração', housing: 0, work: 6, wood: 14, stone: 8, clay: 0, hides: 0 },
+  { id: 15, name: 'Moinho', housing: 0, work: 5, wood: 14, stone: 6, clay: 0, hides: 0 },
+  { id: 16, name: 'Padaria', housing: 0, work: 3, wood: 6, stone: 6, clay: 6, hides: 0 },
+  { id: 17, name: 'Açougue', housing: 0, work: 3, wood: 8, stone: 4, clay: 2, hides: 0 },
+  { id: 18, name: 'Mercado', housing: 0, work: 3, wood: 12, stone: 2, clay: 0, hides: 0 },
+  { id: 19, name: 'Armazém', housing: 0, work: 5, wood: 16, stone: 6, clay: 0, hides: 0 },
+  { id: 20, name: 'Queijaria', housing: 0, work: 3, wood: 8, stone: 4, clay: 4, hides: 0 },
 ];
 
 // ───────────── settlement size classes ─────────────

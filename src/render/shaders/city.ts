@@ -1,6 +1,6 @@
 /**
- * GLSL for everything people build on the land: city neighbourhoods, roads, railways, bridges,
- * mines and the frontiers of provinces. Included by the terrain shader.
+ * GLSL for everything people build on the land: city neighbourhoods, roads, railways, bridges
+ * and the frontiers of provinces. Included by the terrain shader.
  *
  * Cities come from the urban layer (one texel per km²: district, density, wealth, era of
  * construction). Seen from far away a neighbourhood is a tint; closer, it resolves into a street
@@ -306,32 +306,6 @@ vec3 roadColor(float cls, float era) {
   if (cls >= 3.0) return srgb(78., 78., 82.);
   if (cls >= 2.0) return srgb(168., 152., 124.);
   return srgb(150., 124., 92.);
-}
-
-// ── mines ──
-
-// Open pit or oil field on a mined tile: x = coverage, rgb in return colour.
-vec4 mineAt(vec2 p, float px) {
-  vec4 m = texelFetch(uMinerals, wrapI(ivec2(floor(p))), 0) * 255.0 + 0.5;
-  int dep = int(m.r);
-  int flags = int(m.b);
-  if (dep == 0 || (flags & 4) == 0) return vec4(0.0);
-  vec2 c = floor(p) + 0.5 + (hash22(floor(p) + 17.0) - 0.5) * 0.3;
-  float r = length(p - c);
-  float R = 0.18 + 0.12 * (m.g / 255.0);
-  vec3 tint = lin(uDepositColors[clamp(dep, 0, 17)] / 255.0);
-  if (dep == 7 || dep == 8) {
-    // Oil and gas: a cleared pad with wells.
-    float pad = 1.0 - smoothstep(R - px, R + px, r);
-    vec3 col = mix(srgb(150., 140., 120.), srgb(60., 54., 50.), step(0.8, fract(r * 18.0)));
-    return vec4(col, pad * 0.9);
-  }
-  float pit = 1.0 - smoothstep(R - px, R + px, r);
-  float terrace = 0.75 + 0.25 * step(0.5, fract(r * 40.0));
-  vec3 rock = mix(srgb(150., 140., 128.), tint, 0.55) * terrace * mix(0.7, 1.0, r / R);
-  // Water at the bottom of deep pits.
-  rock = mix(rock, srgb(60., 110., 120.), (1.0 - smoothstep(0.0, R * 0.25, r)) * 0.8);
-  return vec4(rock, pit);
 }
 
 vec4 provColor(vec2 p) {

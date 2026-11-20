@@ -32,6 +32,7 @@ import { TECH_COUNT, Tech } from './tech';
 import { WildStock, claimTerritory, computeCatchment, nativeSpecies, territoryRadius } from './territory';
 import { Building, COHORTS, COHORT_YEARS, DEATH_NAMES, Death, Good, Job, Mem, Sex, Skill, TRAIT_COUNT } from './types';
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
+import { closeAllMines } from './mining';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
 import { polityDisplayName } from './country';
@@ -491,6 +492,7 @@ export class Simulation {
   }
 
   removeSettlement(s: Settlement): void {
+    closeAllMines(this, s);
     const pol = this.polities[s.polity];
     if (pol) pol.settlements = pol.settlements.filter((id) => id !== s.id);
     this.settlements[s.id] = null;

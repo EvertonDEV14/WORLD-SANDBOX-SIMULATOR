@@ -142,6 +142,18 @@ export interface Epidemic {
   start: number;
 }
 
+/** An extraction point: a pit, shaft or well on a deposit tile. */
+export interface Mine {
+  /** Tile index. */
+  t: number;
+  /** Mineral (Deposit id). */
+  dep: number;
+  /** Fraction of a richness unit already taken this cycle. */
+  wear: number;
+  /** Day it opened. */
+  since: number;
+}
+
 export class Settlement {
   id = 0;
   /** Index into the simulation's append-only list of place names (survives the settlement). */
@@ -182,6 +194,8 @@ export class Settlement {
   fishStock = 1;
 
   buildings = new Uint32Array(BUILDING_COUNT);
+  /** Extraction points the town works (deposit tiles), organised by its mining centre. */
+  mines: Mine[] = [];
   buildProgress = 0;
   buildTarget = -1;
   woodDebt = 0;
@@ -329,8 +343,9 @@ export const Landmark = {
   PARLIAMENT: 19,
   SPACEPORT: 20,
   BRIDGE: 21,
+  MINING_CENTER: 22,
 } as const;
-export const LANDMARK_COUNT = 22;
+export const LANDMARK_COUNT = 23;
 
 /** [pre-modern name, modern name] */
 export const LANDMARK_NAMES: [string, string][] = [
@@ -356,6 +371,7 @@ export const LANDMARK_NAMES: [string, string][] = [
   ['Paço real', 'Sede do governo'],
   ['Centro de lançamento', 'Centro de lançamento espacial'],
   ['Pontes', 'Pontes'],
+  ['Centro de mineração', 'Centro de mineração'],
 ];
 
 export interface CityEconomy {
@@ -432,6 +448,8 @@ export function migrateSettlement(s: Settlement): void {
     t.heads = grow(t.heads, JOB_COUNT, Float32Array);
   }
   s.resAccess = grow(s.resAccess, DEPOSIT_COUNT, Uint8Array);
+  s.buildings = grow(s.buildings, BUILDING_COUNT, Uint32Array);
+  if (!Array.isArray(s.mines)) s.mines = [];
   s.landmarks = grow(s.landmarks, LANDMARK_COUNT, Uint16Array);
   if (!s.econ) s.econ = emptyCityEconomy();
   s.econ = { ...emptyCityEconomy(), ...s.econ };

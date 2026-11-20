@@ -8,6 +8,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { ERA_PRODUCTIVITY, Tech, eraOf } from './tech';
 import { COHORTS, JOB_COUNT, Job } from './types';
+import { hasMiningCenter } from './mining';
 import { cityCap } from './rules';
 
 /**
@@ -46,38 +47,6 @@ const MINE_VALUE: Record<number, number> = {
   [Deposit.CLAY]: 3000,
 };
 
-/** Technology needed before a mineral is worth extracting. */
-export function depositTech(dep: number): number {
-  switch (dep) {
-    case Deposit.COAL:
-      return Tech.STEAM;
-    case Deposit.OIL:
-    case Deposit.GAS:
-      return Tech.COMBUSTION;
-    case Deposit.BAUXITE:
-      return Tech.ELECTRICITY;
-    case Deposit.URANIUM:
-      return Tech.NUCLEAR;
-    case Deposit.LITHIUM:
-      return Tech.COMPUTERS;
-    case Deposit.NICKEL:
-      return Tech.STEEL;
-    case Deposit.IRON:
-      return Tech.IRON;
-    case Deposit.TIN:
-      return Tech.BRONZE;
-    case Deposit.COPPER:
-    case Deposit.GOLD:
-    case Deposit.SILVER:
-      return Tech.COPPER;
-    default:
-      return Tech.STONE_TOOLS;
-  }
-}
-
-/** Minerals whose discovery is national news. */
-const STRATEGIC = new Set<number>([Deposit.OIL, Deposit.GAS, Deposit.GOLD, Deposit.COAL, Deposit.URANIUM, Deposit.LITHIUM, Deposit.DIAMOND, Deposit.IRON, Deposit.BAUXITE]);
-
 function eraScale(era: number): number {
   return ERA_PRODUCTIVITY[era] / ERA_PRODUCTIVITY[11];
 }
@@ -92,49 +61,15 @@ export function countryProductivity(p: Polity, era: number): number {
   return ERA_PRODUCTIVITY[era] * (0.1 + 0.9 * Math.pow(clamp01(capital), 1.6)) * (e.crisis > 0 ? 0.93 : 1);
 }
 
-/** Value of minerals a settlement extracts per year; marks mines and announces discoveries. */
-function settlementMining(sim: Simulation, p: Polity, s: Settlement, era: number): number {
-  const c = s.catchment;
-  if (!c) return 0;
-  let value = 0;
-  const scale = eraScale(era) * 2 + 0.002;
-  for (let dep = 1; dep < DEPOSITS.length; dep++) {
-    const rich = c.deposits[dep];
-    if (rich <= 0 || !s.tech[depositTech(dep)]) continue;
-    const tiles = rich / 255;
-    value += tiles * MINE_VALUE[dep] * scale * sim.commodityPrice[dep] * (s.tech[Tech.STEAM] ? 1.5 : 1) * (s.tech[Tech.MECHANIZATION] ? 1.6 : 1);
-    if ((p.knownDeposits & (1 << dep)) === 0) {
-      p.knownDeposits |= 1 << dep;
-      markMines(sim, s, dep);
-      if (STRATEGIC.has(dep) && p.stage >= 3) {
-        const def = DEPOSITS[dep];
-        sim.events.news(sim.day, 'discovery', `Descoberta de ${def.name.toLowerCase()} em ${s.name} anima a economia de ${polityDisplayName(p)}.`, s.x, s.y, dep === Deposit.OIL || dep === Deposit.GOLD || dep === Deposit.URANIUM ? 2 : 1, {
-          country: p.id,
-          settlement: s.id,
-          headline: `${p.name} descobre ${def.name.toLowerCase()}`,
-        });
-      }
-    } else if (sim.rng.chance(0.02)) markMines(sim, s, dep);
-  }
-  return value;
-}
-
-/** Flags the deposit tiles of a mineral in a settlement's land as discovered and mined. */
-function markMines(sim: Simulation, s: Settlement, dep: number): void {
+/** Value of the minerals a settlement's mines extract per year (Int$). */
+function settlementMining(sim: Simulation, _p: Polity, s: Settlement, era: number): number {
+  if (s.mines.length === 0) return 0;
   const world = sim.world;
-  const r = Math.ceil(s.reach) + 1;
-  const cx = Math.round(s.x);
-  const cy = Math.round(s.y);
-  for (let dy = -r; dy <= r; dy++) {
-    const y = cy + dy;
-    if (y < 0 || y >= world.h) continue;
-    for (let dx = -r; dx <= r; dx++) {
-      const i = y * world.w + (((cx + dx) % world.w) + world.w) % world.w;
-      if (world.owner[i] !== s.id || world.deposit[i * 2] !== dep) continue;
-      world.tileFlags[i] |= TileFlag.DISCOVERED | TileFlag.MINE;
-    }
-  }
-  world.markDirty('deposit', cx - r, cy - r, cx + r, cy + r);
+  // Mechanised mines are open pits and big shafts, far larger than the pits of old.
+  const scale = (eraScale(era) * 2 + 0.002) * (s.tech[Tech.STEAM] ? 1.5 : 1) * (s.tech[Tech.MECHANIZATION] ? 10 : 1) * (hasMiningCenter(s) ? 1.25 : 1);
+  let value = 0;
+  for (const m of s.mines) value += (0.4 + world.deposit[m.t * 2 + 1] / 255) * MINE_VALUE[m.dep] * scale * sim.commodityPrice[m.dep];
+  return value;
 }
 
 // ───────────────────────────── the national accounts ─────────────────────────────

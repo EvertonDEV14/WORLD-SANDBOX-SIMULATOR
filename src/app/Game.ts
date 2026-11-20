@@ -7,7 +7,7 @@ import { DEPOSITS } from '../world/resources';
 import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
-import { addSpring, applyBrush, createVillage, nearestSettlement, placeDeposit, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
+import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMinerals, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
 import { erasePerson, eraseSettlement, isNation, spawnHuman } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
@@ -52,7 +52,8 @@ export class Game {
   tool: ToolId = 'inspect';
   brushRadius = 6;
   brushStrength = 0.5;
-  depositType = 1;
+  /** Mineral the brush scatters (−1: whatever the terrain favours, 0: remove). */
+  depositType = -1;
   villagePop = 200;
   bandSize = 30;
   animalSpecies = 0;
@@ -858,8 +859,10 @@ export class Game {
         } else this.onToast('Uma nascente precisa de terra firme.');
         break;
       case 'deposit':
-        placeDeposit(sim, x, y, this.depositType, this.toolRadius());
-        this.onToast(this.depositType === 0 ? 'Jazida removida.' : `Jazida de ${DEPOSITS[this.depositType].name.toLowerCase()} criada.`);
+        {
+          const n = scatterMinerals(sim, x, y, this.depositType, this.toolRadius(), this.brushStrength);
+          this.onToast(this.depositType === 0 ? (n > 0 ? 'Minerais removidos.' : 'Não há minerais aqui.') : n > 0 ? (this.depositType < 0 ? `${n} depósitos minerais surgiram no solo.` : `${n} depósitos de ${DEPOSITS[this.depositType].name.toLowerCase()} surgiram no solo.`) : 'Minerais não aparecem aqui.');
+        }
         this.overlayStamp = 0;
         break;
       case 'band': {

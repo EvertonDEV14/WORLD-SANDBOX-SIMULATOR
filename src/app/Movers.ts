@@ -12,6 +12,7 @@ import type { Simulation } from '../sim/Simulation';
 import { Landmark, type Settlement } from '../sim/Settlement';
 import { Tech, eraOf } from '../sim/tech';
 import { JOB_COUNT, Job, Sex } from '../sim/types';
+import { hasMiningCenter } from '../sim/mining';
 import { District } from '../world/World';
 
 /**
@@ -215,6 +216,7 @@ export class Movers {
     if (zoom >= 3) this.planes(cam, animTime, zoom);
     if (zoom >= 2.5) this.ships(cam, animTime, zoom);
     if (zoom >= 30) this.roadTraffic(cam, animTime, zoom);
+    if (zoom >= 12) this.minerals(cam, animTime, zoom);
     if (zoom >= 45) {
       this.cityLife(cam, animTime, zoom, night);
       this.animals(cam, animTime, zoom);
@@ -919,6 +921,100 @@ export class Movers {
         if (bubble) up.push(x + side * size * 0.3, y - size * 0.92, size * 0.6, 0, bubble, null, flags, 0.95, WHITE3, WHITE3, WHITE3, WHITE3);
       },
     });
+  }
+
+  // ───────────────────────────── minerals and mines ─────────────────────────────
+
+  /** Ore lying in its small deposits, the mines that work them and the carts hauling ore to town. */
+  private minerals(cam: Camera, t: number, zoom: number): void {
+    const sim = this.sim;
+    const world = sim.world;
+    const hw = cam.halfW() + 1;
+    const hh = cam.halfH() + 1;
+    const x0 = Math.floor(cam.x - hw);
+    const x1 = Math.ceil(cam.x + hw);
+    const y0 = Math.max(0, Math.floor(cam.y - hh));
+    const y1 = Math.min(world.h - 1, Math.ceil(cam.y + hh));
+    const size = clamp(20 / zoom, 0.03, 0.1);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 30000) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * world.w + mod(x, world.w);
+          const dep = world.deposit[i * 2];
+          if (dep === 0 || world.urban[i * 4] !== 0 || world.elevation[i] < 0) continue;
+          // A few lumps of ore per deposit tile, fewer as it is worked out.
+          const n = 1 + Math.min(3, Math.floor(world.deposit[i * 2 + 1] / 70));
+          for (let k = 0; k < n; k++) {
+            const px = x + 0.12 + 0.76 * hashFloat(i, k, 91);
+            const py = y + 0.16 + 0.76 * hashFloat(i, k, 92);
+            if (!cam.isVisible(px, py, 0.1) || !this.onLand(px, py)) continue;
+            const r = this.rect(`ore:${dep}:${(i + k) & 1}`);
+            const sz = size * (0.8 + 0.4 * hashFloat(i, k, 93));
+            this.uprightList.push({
+              y: py,
+              draw: () => {
+                this.upright.shadow(px, py, sz * 0.45, sz * 0.1, 0.7);
+                this.upright.push(px, py, sz, 0, r, null, PixFlag.UPRIGHT | ((i + k) & 2 ? PixFlag.FLIP : 0), 1, WHITE3, WHITE3, WHITE3, WHITE3);
+              },
+            });
+          }
+        }
+      }
+    }
+    // The mines, their mining centre and the ore going to town.
+    const msize = clamp(30 / zoom, 0.05, 0.16);
+    for (const s of sim.settlements) {
+      if (!s || !s.alive || s.mines.length === 0) continue;
+      if (!cam.isVisible(s.x, s.y, Math.max(s.reach, s.radius) + 3)) continue;
+      const modern = s.tech[Tech.MECHANIZATION] === 1;
+      const truck = eraOf(s.tech) >= 10;
+      for (const m of s.mines) {
+        const mx = (m.t % world.w) + 0.3 + 0.4 * hashFloat(m.t, 1, 94);
+        const my = Math.floor(m.t / world.w) + 0.35 + 0.4 * hashFloat(m.t, 2, 94);
+        const oil = m.dep === 7 || m.dep === 8;
+        if (cam.isVisible(mx, my, 0.3)) {
+          const name = oil ? 'mine:well' : modern ? 'mine:pit' : 'mine:shaft';
+          const r = this.rect(name);
+          const sz = name === 'mine:pit' ? msize * 0.8 : msize;
+          this.uprightList.push({ y: my, draw: () => this.upright.push(mx, my, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
+        }
+        // Ore carts (lorries in modern times) shuttle between the mine and the town.
+        if (zoom >= 25 && !oil) {
+          const ph = (t * 0.035 + hashFloat(m.t, 3, 94)) % 2;
+          const k = ph < 1 ? ph : 2 - ph;
+          let dx = s.x - mx;
+          if (dx > world.w / 2) dx -= world.w;
+          else if (dx < -world.w / 2) dx += world.w;
+          const cx = mx + dx * k;
+          const cy = my + (s.y - my) * k;
+          if (cam.isVisible(cx, cy, 0.2) && this.onLand(cx, cy)) {
+            const ang = Math.atan2(s.y - my, dx) + (ph < 1 ? 0 : Math.PI);
+            const vsize = clamp(9 / zoom, 0.014, 0.2);
+            const paint = truck ? rgb(196, 150, 40) : rgb(120, 84, 50);
+            this.ground.push(cx, cy, vsize * (truck ? 1 : 0.9), ang, this.rect(truck ? 'truck' : 'cart'), null, 0, 1, paint, paint, paint, paint);
+          }
+        }
+      }
+      if (hasMiningCenter(s)) {
+        // The mining centre stands at the edge of town on the side of the mines.
+        const m = s.mines[0];
+        const tx = (m.t % world.w) + 0.5;
+        const ty = Math.floor(m.t / world.w) + 0.5;
+        let dx = tx - s.x;
+        if (dx > world.w / 2) dx -= world.w;
+        else if (dx < -world.w / 2) dx += world.w;
+        const dy = ty - s.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const reach = s.urbanTiles > 0 ? Math.sqrt(s.urbanTiles) * 0.55 + 0.2 : 0.3 + Math.sqrt(s.buildingCount()) * 0.045;
+        const px = s.x + (dx / len) * Math.min(reach, len * 0.6);
+        const py = s.y + (dy / len) * Math.min(reach, len * 0.6);
+        if (cam.isVisible(px, py, 0.3) && this.onLand(px, py)) {
+          const r = this.rect('mine:center');
+          const sz = clamp(48 / zoom, 0.08, 0.28);
+          this.uprightList.push({ y: py, draw: () => this.upright.push(px, py, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
+        }
+      }
+    }
   }
 
   // ───────────────────────────── animals ─────────────────────────────

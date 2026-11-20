@@ -1,3 +1,4 @@
+import { DEPOSITS, Deposit } from '../world/resources';
 /**
  * Pixel art, drawn by code.
  *
@@ -856,6 +857,156 @@ const TOOL_ART: [string, (P: Painter) => void][] = [
   }],
 ];
 
+// ───────────────────────────── minerals and mines ─────────────────────────────
+
+const ROCK_L: RGB = [158, 156, 150];
+const ROCK_M: RGB = [124, 122, 120];
+const ROCK_D: RGB = [86, 84, 86];
+const ROCK_O: RGB = [52, 50, 54];
+
+function shade(c: RGB, k: number): RGB {
+  return [Math.min(255, Math.round(c[0] * k)), Math.min(255, Math.round(c[1] * k)), Math.min(255, Math.round(c[2] * k))];
+}
+
+/** A rock with its outline; rows from the bottom of the cell. */
+function rock(P: Painter, x0: number, w: number, h: number, body: RGB = ROCK_M): void {
+  const bottom = 15;
+  for (let r = 0; r < h; r++) {
+    const y = bottom - r;
+    const inset = r === h - 1 ? 2 : r === h - 2 ? 1 : 0;
+    for (let x = x0 + inset; x < x0 + w - inset; x++) {
+      const edge = x === x0 + inset || x === x0 + w - inset - 1 || r === h - 1;
+      const lightSide = x < x0 + w / 2 && r > h / 2;
+      P.fixed(x, y, edge ? ROCK_O : lightSide ? shade(body, 1.22) : r < 2 ? shade(body, 0.75) : body);
+    }
+  }
+}
+
+/** A mineral as it shows on the surface: ore in grey rock, crystals, coal, salt, clay, an oil seep. */
+function drawOre(P: Painter, dep: number, color: [number, number, number], v: number): void {
+  const c: RGB = [color[0], color[1], color[2]];
+  const hi = shade(c, 1.35);
+  if (dep === Deposit.OIL || dep === Deposit.GAS) {
+    // A dark seep (oil) or a pale vent (gas) in the ground.
+    const pool: RGB = dep === Deposit.OIL ? [26, 22, 28] : [150, 186, 200];
+    for (let x = 3; x < 13; x++) P.fixed(x, 14, pool);
+    for (let x = 4; x < 12; x++) P.fixed(x, 13, pool);
+    for (let x = 4; x < 12; x++) P.fixed(x, 15, shade(pool, 0.8));
+    P.fixed(6, 13, dep === Deposit.OIL ? [80, 70, 110] : [230, 246, 250]);
+    if (dep === Deposit.GAS) for (let k = 0; k < 3; k++) P.fixed(7 + k, 10 - k * 2, [200, 220, 230]);
+    return;
+  }
+  if (dep === Deposit.CLAY) {
+    for (let r = 0; r < 4; r++) for (let x = 3 + r; x < 13 - r; x++) P.fixed(x, 15 - r, r === 3 ? hi : shade(c, 0.9 + r * 0.05));
+    if (v) P.fixed(9, 13, shade(c, 0.6));
+    return;
+  }
+  if (dep === Deposit.SALT || dep === Deposit.LIMESTONE) {
+    // Pale blocks and cubes.
+    const base = dep === Deposit.SALT ? ([232, 230, 222] as RGB) : ([206, 198, 176] as RGB);
+    P.fixedRect(3, 12, 4, 4, base);
+    P.fixedRect(8, 11, 5, 5, shade(base, 0.92));
+    P.fixedRect(3, 12, 4, 1, shade(base, 1.08));
+    P.fixedRect(8, 11, 5, 1, shade(base, 1.08));
+    P.fixedRect(6, 13, 1, 3, ROCK_O);
+    if (v) P.fixedRect(5, 9, 3, 3, shade(base, 1.04));
+    return;
+  }
+  if (dep === Deposit.COAL) {
+    rock(P, 3, 10, 6, [52, 52, 58]);
+    P.fixed(6, 12, [96, 96, 108]);
+    P.fixed(9, 11, [96, 96, 108]);
+    if (v) rock(P, 10, 5, 3, [46, 46, 52]);
+    return;
+  }
+  if (dep === Deposit.DIAMOND || dep === Deposit.GEMS) {
+    // Crystals sprouting from a rock.
+    rock(P, 2, 11, 4);
+    const crys = (x: number, h: number): void => {
+      for (let r = 0; r < h; r++) {
+        const y = 11 - r;
+        P.fixed(x, y, r === h - 1 ? hi : c);
+        P.fixed(x + 1, y, r === h - 1 ? c : shade(c, 0.72));
+      }
+      P.fixed(x, 11 - h, hi);
+    };
+    crys(4, v ? 5 : 6);
+    crys(7, v ? 7 : 4);
+    if (!v) crys(10, 3);
+    return;
+  }
+  // Metal ores: grey rock with specks of the metal.
+  rock(P, 3, 10, v ? 6 : 7);
+  const spots = v ? [[5, 12], [8, 11], [10, 13], [6, 14]] : [[5, 11], [7, 13], [9, 10], [10, 12], [8, 14]];
+  for (const [x, y] of spots) {
+    P.fixed(x, y, c);
+    P.fixed(x + 1, y, shade(c, 0.75));
+    P.fixed(x, y - 1, hi);
+  }
+  if (v) rock(P, 11, 4, 3, ROCK_D);
+}
+
+/** A mine shaft: a timber frame over a dark entrance, a heap of spoil and a cart of ore. */
+function drawShaft(P: Painter): void {
+  for (let r = 0; r < 3; r++) for (let x = 1 + r; x < 15 - r; x++) P.fixed(x, 15 - r, [120, 100, 76]);
+  P.fixedRect(5, 9, 6, 5, [24, 20, 22]);
+  P.fixedRect(4, 7, 1, 7, WOOD);
+  P.fixedRect(11, 7, 1, 7, WOOD);
+  P.fixedRect(3, 7, 10, 1, WOOD_D);
+  P.fixedRect(6, 11, 4, 1, [70, 60, 50]);
+  P.fixedRect(12, 12, 3, 2, [90, 92, 98]);
+  P.fixed(12, 11, [168, 120, 70]);
+  P.fixed(13, 11, [190, 180, 160]);
+}
+
+/** An oil well: a pumpjack on its pad. */
+function drawPumpjack(P: Painter): void {
+  P.fixedRect(2, 14, 12, 2, [128, 122, 112]);
+  P.fixedRect(4, 9, 2, 5, DARK);
+  P.fixedRect(3, 8, 9, 1, [196, 150, 40]);
+  P.fixedRect(11, 8, 2, 3, [196, 150, 40]);
+  P.fixedRect(12, 11, 1, 3, DARK);
+  P.fixedRect(7, 11, 3, 3, [90, 90, 96]);
+}
+
+/** An open pit: terraces stepping down to the ore. */
+function drawPit(P: Painter): void {
+  const cols: RGB[] = [[150, 128, 98], [128, 108, 84], [104, 88, 70], [80, 68, 58]];
+  for (let k = 0; k < 4; k++) {
+    const w = 28 - k * 6;
+    const h = 8 - k * 2;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const dx = (x - w / 2 + 0.5) / (w / 2);
+      const dy = (y - h / 2 + 0.5) / (h / 2);
+      if (dx * dx + dy * dy <= 1) P.fixed(16 - w / 2 + x, 15 - (8 - h) / 2 - (h - 1) + y, cols[k]);
+    }
+  }
+  P.fixedRect(20, 8, 4, 2, [196, 150, 40]);
+  P.fixed(21, 10, DARK);
+  P.fixed(23, 10, DARK);
+}
+
+/** The mining centre: offices and a headframe whose wheel lowers the cages. */
+function drawMiningCenter(P: Painter): void {
+  // Building.
+  P.fixedRect(2, 20, 16, 11, [150, 120, 96]);
+  P.fixedRect(1, 18, 18, 2, [110, 70, 52]);
+  for (let k = 0; k < 3; k++) P.fixedRect(4 + k * 5, 23, 3, 3, [60, 80, 100]);
+  P.fixedRect(8, 27, 3, 4, [70, 50, 36]);
+  // Headframe.
+  for (let y = 6; y < 31; y++) {
+    const off = Math.floor((31 - y) / 6);
+    P.fixed(21 + off, y, WOOD_D);
+    P.fixed(29 - off, y, WOOD_D);
+  }
+  for (let y = 10; y < 31; y += 5) P.fixedRect(22, y, 7, 1, WOOD);
+  P.fixedRect(22, 4, 7, 2, [70, 70, 76]);
+  P.fixed(25, 3, [150, 150, 156]);
+  P.fixedRect(24, 2, 3, 1, [150, 150, 156]);
+  P.fixedRect(19, 29, 4, 2, [90, 92, 98]);
+  P.fixed(20, 28, [168, 120, 70]);
+}
+
 /** A swimmer: head and arms above the water, a ring of ripples. */
 function drawSwimmer(P: Painter, frame: number): void {
   P.rect(6, 8, 4, 3, Mat.SKIN, 205);
@@ -949,6 +1100,22 @@ export function buildPixelAtlas(): PixelAtlas {
     P.begin(name);
     draw(P);
   }
+  // Minerals on the ground, two shapes each, and the works that extract them.
+  for (const d of DEPOSITS) {
+    if (d.id === 0) continue;
+    for (let v = 0; v < 2; v++) {
+      P.begin(`ore:${d.id}:${v}`);
+      drawOre(P, d.id, d.color, v);
+    }
+  }
+  P.begin('mine:shaft');
+  drawShaft(P);
+  P.begin('mine:well');
+  drawPumpjack(P);
+  P.begin('mine:pit', 32, 16);
+  drawPit(P);
+  P.begin('mine:center', 32, 32);
+  drawMiningCenter(P);
   for (let f = 0; f < 2; f++) {
     P.begin(`swim:${f}`);
     drawSwimmer(P, f);
