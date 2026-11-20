@@ -6,7 +6,7 @@ import { FLAG_EMBLEMS, FLAG_PATTERNS, Gov, type Polity } from '../sim/country';
 import { declareWar, endWarsOf, getRelation } from '../sim/diplomacy';
 import { holdElection } from '../sim/elections';
 import { changeGovernment } from '../sim/politics';
-import { isNation, makeRuler, removeFromOffice } from '../sim/sandbox';
+import { erasePerson, isNation, makeRuler, removeFromOffice } from '../sim/sandbox';
 import { TRAITS, hasTrait, setTrait } from '../sim/traits';
 import { worldSummary } from '../sim/queries';
 import { RULE_DEFS, RULE_PRESETS, type WorldRules } from '../sim/rules';
@@ -68,7 +68,8 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
   {
     name: 'Observar', icon: 'eye', tools: [
       { id: 'inspect', label: 'Observar e selecionar', hint: 'Clique em uma pessoa, um povoado ou no terreno para ver suas informações. Arraste para mover o mapa.' },
-      { id: 'selectPerson', label: 'Selecionar pessoas', hint: 'Seleciona somente pessoas e animais — nunca cidades ou países por engano. Aproxime o mapa para vê-los.' },
+      { id: 'selectPerson', label: 'Selecionar pessoas', hint: 'Somente pessoas e animais — nunca cidades ou países por engano. Clique para abrir a ficha; SHIFT + clique soma (ou tira) da seleção; arraste para selecionar uma área (de longe, os habitantes das cidades da área); duplo clique seleciona a família. A barra de seleção mostra quantos são e o que fazer com todos.' },
+      { id: 'relocate', label: 'Mudar seleção para…', hint: 'Clique no mapa: as pessoas selecionadas se mudam para a comunidade mais próxima do ponto, ou fundam ali uma colônia do seu povo.' },
       { id: 'selectCountry', label: 'Selecionar países', hint: 'Clique em qualquer ponto do território para ver o país: população, capital, estados, cidades e governante.' },
     ],
   },
@@ -106,7 +107,7 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
   },
   {
     name: 'Humanidade', icon: 'people', tools: [
-      { id: 'human', label: 'Criar humano', hint: 'Cada clique cria uma pessoa. Segure SHIFT e mantenha o botão pressionado (ou arraste) para criar várias seguidas. Perto de uma comunidade, a pessoa se junta a ela; longe, funda um acampamento de barracas que pode crescer até virar uma nação.' },
+      { id: 'human', label: 'Criar humano', hint: 'Cada clique cria uma pessoa. SHIFT + clique cria 100 pessoas em volta do ponto, aos poucos, em cerca de um segundo e meio (o jogo continua respondendo). Perto de uma comunidade, as pessoas se juntam a ela; longe, fundam um acampamento de barracas que pode crescer até virar uma nação.' },
       { id: 'erasePerson', label: 'Borracha de pessoas', hint: 'Clique em uma pessoa (ou animal) para removê-la do mundo. A família e a comunidade sentem a perda.' },
       { id: 'eraseCity', label: 'Borracha de cidades', hint: 'Clique em uma cidade, vila ou acampamento para apagá-la por inteiro: pessoas, construções, bairros, rebanhos e território. O país perde a cidade na hora.' },
       { id: 'village', label: 'Criar povoado', hint: 'Funda um povoado permanente, que herda os conhecimentos do povo mais próximo. Sem agricultura, um povoado grande não consegue se alimentar e tende a se dispersar.', extra: 'village' },
@@ -185,6 +186,9 @@ export class Hud {
   private editTraits = false;
   /** Shown while the world has no people: how to create the first humans. */
   private welcomeEl!: HTMLElement;
+  /** Bar with the number of picked people and what can be done to all of them. */
+  private selBarEl!: HTMLElement;
+  private selBarKey = '';
   private layerMenu!: HTMLElement;
   private mainMenu!: HTMLElement;
   private minimap!: HTMLCanvasElement;
@@ -276,6 +280,7 @@ export class Hud {
     this.optsEl = h('div', { class: 'toolopts glass hidden' });
     // The active power is always visible, with a way out.
     this.activeEl = h('div', { class: 'active-tool glass hidden' });
+    this.selBarEl = h('div', { class: 'sel-bar glass hidden' });
 
     // Info panel.
     this.panelEl = h('div', { class: 'panel glass hidden' });
@@ -328,7 +333,8 @@ export class Hud {
         },
       }, 'Criar humano'),
     );
-    this.root.append(top, this.dockEl, this.trayEl, this.activeEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.welcomeEl, this.layerMenu, this.mainMenu);
+    this.root.append(top, this.dockEl, this.trayEl, this.activeEl, this.selBarEl, this.optsEl, this.panelEl, this.feedEl, mm, this.toastEl, this.welcomeEl, this.layerMenu, this.mainMenu);
+    g.onPicked = () => this.renderSelBar();
     this.buildLayerMenu();
     this.syncTools();
   }
@@ -544,10 +550,14 @@ export class Hud {
       const v = settlementPanel(sim, sel.id, this.panelTab);
       if (!v) return null;
       if (modern) v.tabs = [...v.tabs, 'Cidade'];
-      if (this.panelTab === 0) v.html += `<div class="actions"><button class="btn small" data-act="rename-city">Renomear cidade</button></div>`;
+      if (this.panelTab === 0) v.html += `<div class="actions"><button class="btn small" data-act="rename-city">Renomear cidade</button><button class="btn small" data-act="pick-town">Selecionar habitantes</button></div>`;
       return v;
     }
-    if (sel.kind === 'polity') return countryPanel(sim, sel.id, this.panelTab);
+    if (sel.kind === 'polity') {
+      const v = countryPanel(sim, sel.id, this.panelTab);
+      if (v && this.panelTab === 0) v.html += `<div class="actions"><button class="btn small" data-act="pick-nation">Selecionar cidadãos</button></div>`;
+      return v;
+    }
     if (sel.kind === 'company') return companyPanel(sim, sel.id);
     if (sel.kind === 'animal') return animalPanel(sim, sel.id);
     return tilePanel(sim, sel.x, sel.y);
@@ -618,6 +628,15 @@ export class Hud {
     const sel = g.selection;
     const p = this.selectedPolity();
     switch (name) {
+      case 'pick-family':
+        if (sel?.kind === 'person') this.toast(`Família selecionada: ${g.pickFamily(sel.id)} pessoas.`);
+        break;
+      case 'pick-town':
+        if (sel?.kind === 'settlement') this.toast(`${g.pickTown(sel.id)} habitantes selecionados.`);
+        break;
+      case 'pick-nation':
+        if (sel?.kind === 'polity') this.toast(`${g.pickNation(sel.id)} cidadãos selecionados.`);
+        break;
       case 'rename-person':
         if (sel?.kind === 'person') {
           const v = await this.askText('Novo nome da pessoa', sim.nameOfUid(sel.id));
@@ -977,6 +996,7 @@ export class Hud {
     if (!body || !tabsEl) return;
     // Controls of the rules window are live: rebuild only on demand.
     if (this.winId === 'rules' && !force) return;
+    if (this.winId === 'selection') this.winState.picked = Array.from(this.game.picked);
     const { tabs, html } = windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
     if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;
@@ -1072,6 +1092,65 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), 3800);
   }
 
+  // ───────────────────────────── many people at once ─────────────────────────────
+
+  /** The bar of the picked people: how many, and what can be done to all of them at once. */
+  private renderSelBar(): void {
+    const g = this.game;
+    const n = g.picked.size;
+    const key = `${n}:${g.tool}`;
+    if (key === this.selBarKey) return;
+    this.selBarKey = key;
+    const bar = this.selBarEl;
+    bar.classList.toggle('hidden', n === 0);
+    if (n === 0) return;
+    bar.textContent = '';
+    const traitSel = h('select', { title: 'Traço a aplicar a todos' });
+    for (const d of TRAITS) traitSel.appendChild(h('option', { value: d.id }, `${d.body ? 'Corpo' : 'Mente'}: ${d.name}`));
+    const apply = (on: boolean): void => {
+      const t = Number(traitSel.value);
+      const slots = g.pickedSlots();
+      for (const i of slots) setTrait(g.sim, i, t, on);
+      this.toast(`${TRAITS[t].name}: ${on ? 'adicionado a' : 'removido de'} ${slots.length} ${slots.length === 1 ? 'pessoa' : 'pessoas'}.`);
+      this.panelHtml = '';
+    };
+    const erase = h('button', { class: 'btn small danger' }, 'Apagar');
+    confirmClick(erase, `Apagar ${n}?`, () => {
+      const slots = g.pickedSlots();
+      for (const i of slots) erasePerson(g.sim, g.sim.people.uid[i]);
+      g.clearPicked();
+      this.toast(`${slots.length} ${slots.length === 1 ? 'pessoa apagada' : 'pessoas apagadas'}.`);
+    });
+    bar.append(
+      h('b', null, `${n.toLocaleString('pt-BR')} ${n === 1 ? 'humano selecionado' : 'humanos selecionados'}`),
+      h('button', { class: 'btn small', onclick: () => this.openWindow('selection') }, 'Lista'),
+      traitSel,
+      h('button', { class: 'btn small', title: 'Adicionar o traço a todos', onclick: () => apply(true) }, '+ Traço'),
+      h('button', { class: 'btn small', title: 'Remover o traço de todos', onclick: () => apply(false) }, '− Traço'),
+      h('button', {
+        class: 'btn small',
+        onclick: () => {
+          for (const i of g.pickedSlots()) g.sim.people.flags[i] |= PFlag.FAVORITE | PFlag.NOTABLE;
+          this.toast('Todos foram para os favoritos.');
+        },
+      }, '★ Favoritar'),
+      h('button', {
+        class: 'btn small' + (g.tool === 'relocate' ? ' active' : ''),
+        title: 'Clique depois no mapa: os selecionados se mudam para lá (ou fundam uma colônia)',
+        onclick: () => {
+          g.setTool('relocate');
+          this.lastUi = '';
+          this.syncTools();
+          this.selBarKey = '';
+          this.renderSelBar();
+          this.toast('Clique no mapa onde os selecionados devem morar.');
+        },
+      }, 'Mudar para…'),
+      erase,
+      h('button', { class: 'x', title: 'Limpar a seleção', onclick: () => g.clearPicked() }, '×'),
+    );
+  }
+
   // ───────────────────────────── periodic refresh ─────────────────────────────
 
   private refresh(): void {
@@ -1092,6 +1171,8 @@ export class Hud {
     this.statSet.textContent = `${num(w.settlements)}${w.camps > 0 ? ` + ${num(w.camps)} bandos` : ''}`;
     this.statPol.textContent = num(sim.polities.filter((p) => isNation(sim, p)).length);
     this.welcomeEl.classList.toggle('hidden', sim.people.count > 0 || sim.aliveSettlements() > 0 || g.tool === 'human');
+    if (g.picked.size > 0) g.pickedSlots();
+    this.renderSelBar();
     if (this.game.selection) this.renderPanel();
     this.refreshWorld();
     this.refreshWindow();

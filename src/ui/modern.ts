@@ -358,6 +358,8 @@ export function animalPanel(sim: Simulation, uid: number): PanelView | null {
 export interface WindowState {
   sub: number;
   filter: string;
+  /** People picked on the map (for the selection window). */
+  picked?: number[];
 }
 
 export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
@@ -370,6 +372,7 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'relations', label: 'Relações internacionais', subtitle: 'Guerras, alianças, acordos e blocos' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
+  { id: 'selection', label: 'Seleção', subtitle: 'Os humanos que você selecionou' },
 ];
 
 function newsItem(sim: Simulation, e: SimEvent): string {
@@ -384,6 +387,36 @@ function newsItem(sim: Simulation, e: SimEvent): string {
 
 export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs: string[]; html: string } {
   switch (id) {
+    case 'selection': {
+      const p = sim.people;
+      const slots = (st.picked ?? []).map((u) => p.slotOf(u)).filter((i) => i >= 0);
+      if (slots.length === 0) return { tabs: [], html: note('Ninguém selecionado. Use a ferramenta “Selecionar pessoas”: clique (SHIFT soma), arraste uma área ou dê duplo clique para a família.') };
+      // Who they are: where they live and what they do.
+      const towns = new Map<number, number>();
+      const jobs = new Map<string, number>();
+      let age = 0;
+      for (const i of slots) {
+        towns.set(p.settlement[i], (towns.get(p.settlement[i]) ?? 0) + 1);
+        const s = sim.settlements[p.settlement[i]];
+        const job = jobName(p.job[i], p.sex[i] === Sex.FEMALE, s ? eraOf(s.tech) : 0);
+        jobs.set(job, (jobs.get(job) ?? 0) + 1);
+        age += (sim.day - p.birthDay[i]) / DAYS_PER_YEAR;
+      }
+      let html = kv([
+        ['Selecionados', `<b>${num(slots.length)}</b>`],
+        ['Idade média', `${num(age / slots.length, 1)} anos`],
+        ['Cidades', [...towns.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, n]) => `${sLink(sim, id)} (${n})`).join(', ')],
+        ['Ocupações', [...jobs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([j, n]) => `${esc(j)} (${n})`).join(', ')],
+      ]);
+      html += `<table class="tbl"><tr><th>Nome</th><th class="r">Idade</th><th>Ocupação</th><th>Cidade</th></tr>`;
+      for (const i of slots.slice(0, 300)) {
+        const s = sim.settlements[p.settlement[i]];
+        html += `<tr><td>${pLink(sim, p.uid[i])}</td><td class="r">${Math.floor((sim.day - p.birthDay[i]) / DAYS_PER_YEAR)}</td><td>${esc(jobName(p.job[i], p.sex[i] === Sex.FEMALE, s ? eraOf(s.tech) : 0))}</td><td>${s ? sLink(sim, s.id) : '—'}</td></tr>`;
+      }
+      html += '</table>';
+      if (slots.length > 300) html += note(`E mais ${num(slots.length - 300)} pessoas.`);
+      return { tabs: [], html };
+    }
     case 'news': {
       const tabs = ['Tudo', ...NEWS_CATEGORIES.filter((c) => c.id !== 'mundo').map((c) => c.label)];
       const cat: NewsCategory | null = st.sub === 0 ? null : NEWS_CATEGORIES.filter((c) => c.id !== 'mundo')[st.sub - 1].id;
@@ -529,7 +562,7 @@ export function personModernHtml(sim: Simulation, uid: number): string {
   const ruled = sim.rulerCountryOf(uid);
   if (ruled >= 0) rows.push(['Governa', cLink(sim, ruled)]);
   const fav = (p.flags[i] & PFlag.FAVORITE) !== 0;
-  return kv(rows) + `<div class="actions"><button class="btn small" data-act="fav-person">${fav ? '★ Favorito' : '☆ Favoritar'}</button><button class="btn small" data-act="rename-person">Renomear</button></div>`;
+  return kv(rows) + `<div class="actions"><button class="btn small" data-act="fav-person">${fav ? '★ Favorito' : '☆ Favoritar'}</button><button class="btn small" data-act="rename-person">Renomear</button><button class="btn small" data-act="pick-family">Selecionar família</button></div>`;
 }
 
 export function ideologyOf(econ: number, social: number): string {

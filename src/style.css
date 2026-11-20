@@ -303,3 +303,9 @@ article.news.i3 h4 a { color: #f0d488; }
 .trait.edit:hover img { opacity: 1; filter: none; }
 .ruler-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ruler-actions select { flex: 1 1 140px; min-width: 0; }
+
+/* ── selection of many people ── */
+.sel-bar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 136px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border-radius: 10px; border-color: #f4c542; max-width: calc(100vw - 32px); font-size: 12.5px; }
+.sel-bar b { color: #f4c542; margin-right: 4px; }
+.sel-bar select { max-width: 190px; }
+.sel-bar .btn.active { border-color: var(--accent); background: var(--accent-soft); }

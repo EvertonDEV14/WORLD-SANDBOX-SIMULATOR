@@ -420,7 +420,7 @@ export class Scene {
    * @param animTime seconds of animation clock (stops while the game is paused)
    * @param nightAt  returns 0..1 darkness at a longitude/latitude (people sleep at night)
    */
-  build(cam: Camera, animTime: number, opts: { showLabels: boolean; night: (x: number, y: number) => number }): void {
+  build(cam: Camera, animTime: number, opts: { showLabels: boolean; night: (x: number, y: number) => number; picked?: Set<number> }): void {
     this.movers.build(cam, animTime, cam.zoom, opts.night(cam.x, cam.y));
     const sim = this.sim;
     const world = sim.world;
@@ -766,6 +766,12 @@ export class Scene {
 
     // City people drawn by the movers are clickable too.
     for (const q of this.movers.people) this.people.push(q);
+    // People picked by the player stand on a golden ring.
+    const picked = opts.picked;
+    if (picked && picked.size > 0) {
+      const fig = Math.max(0.028, Math.min(0.075, 26 / zoom));
+      for (const q of this.people) if (picked.has(q.uid)) this.movers.pushMarker(q.x, q.y, fig);
+    }
     // Street lamps shine at night.
     const lamps = this.movers.lamps;
     for (let k = 0; k < lamps.length; k += 3) {

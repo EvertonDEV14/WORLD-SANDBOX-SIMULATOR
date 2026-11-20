@@ -49,10 +49,10 @@ function nearest(sim: Simulation, x: number, y: number, range: number): Settleme
   return best;
 }
 
-/** Founds a tiny community (a camp of tents) around a first inhabitant. */
-function foundCommunity(sim: Simulation, x: number, y: number): Settlement {
+/** Founds a tiny community (a camp of tents) around a first inhabitant (or settlers from `from`). */
+function foundCommunity(sim: Simulation, x: number, y: number, from: Settlement | null = null): Settlement {
   const world = sim.world;
-  const kin = nearest(sim, x, y, KIN_RANGE);
+  const kin = from ?? nearest(sim, x, y, KIN_RANGE);
   let culture: number;
   if (kin) culture = kin.culture;
   else {
@@ -61,6 +61,7 @@ function foundCommunity(sim: Simulation, x: number, y: number): Settlement {
     culture = sim.createCulture(pickStyle(sim.rng, world.tempMean(i), world.precip(i), used), 0).id;
   }
   const s = sim.createSettlement(x, y, culture, kin ? kin.polity : -1, false, kin ? kin.id : 0);
+  if (kin && from) s.metalAccess.set(kin.metalAccess);
   if (kin) {
     s.tech.set(kin.tech);
     s.crops.set(kin.crops);
@@ -77,7 +78,7 @@ function foundCommunity(sim: Simulation, x: number, y: number): Settlement {
   s.goods[Good.TOOLS] = 2;
   s.food[0] = 3;
   s.food[2] = 2;
-  s.metalAccess.fill(0);
+  if (!from) s.metalAccess.fill(0);
   claimTerritory(sim, s);
   computeCatchment(sim, s);
   if (adoptSpecies(sim, s, true)) computeCatchment(sim, s);
@@ -92,25 +93,30 @@ function foundCommunity(sim: Simulation, x: number, y: number): Settlement {
  * Places one person at a point of the map. Near an existing community they join it; otherwise they
  * found a new one. Returns the person's slot, or −1 if nobody can be placed there (water).
  */
+/** Dry ground at or near a point (a click right at the shore moves inland), or null. */
+function landNear(world: Simulation['world'], x: number, y: number): { x: number; y: number } | null {
+  if (world.landAt(x, y)) return { x, y };
+  for (const r of [0.15, 0.3, 0.5]) {
+    for (let a = 0; a < 8; a++) {
+      const qx = x + Math.cos((a * Math.PI) / 4) * r;
+      const qy = y + Math.sin((a * Math.PI) / 4) * r;
+      if (world.landAt(qx, qy)) return { x: qx, y: qy };
+    }
+  }
+  return null;
+}
+
+/**
+ * Places one person at a point of the map. Near an existing community they join it; otherwise they
+ * found a new one. Returns the person's slot, −2 when the person joined the town's crowd (beyond
+ * the people the simulation follows one by one), or −1 if nobody can be placed there (water).
+ */
 export function spawnHuman(sim: Simulation, x: number, y: number): number {
   const world = sim.world;
-  // People stand on dry ground as the map shows it; a click right at the shore moves them inland.
-  if (!world.landAt(x, y)) {
-    let found = false;
-    for (const r of [0.15, 0.3, 0.5]) {
-      for (let a = 0; a < 8 && !found; a++) {
-        const qx = x + Math.cos((a * Math.PI) / 4) * r;
-        const qy = y + Math.sin((a * Math.PI) / 4) * r;
-        if (world.landAt(qx, qy)) {
-          x = qx;
-          y = qy;
-          found = true;
-        }
-      }
-      if (found) break;
-    }
-    if (!found) return -1;
-  }
+  const at = landNear(world, x, y);
+  if (!at) return -1;
+  x = at.x;
+  y = at.y;
   const xi = mod(Math.round(x), world.w);
   const yi = clamp(Math.round(y), 1, world.h - 2);
   if (world.isWater(yi * world.w + xi) && world.isWater(clamp(Math.floor(y), 1, world.h - 2) * world.w + mod(Math.floor(x), world.w))) return -1;
@@ -118,6 +124,13 @@ export function spawnHuman(sim: Simulation, x: number, y: number): number {
   if (!s) s = foundCommunity(sim, x, y);
   const p = sim.people;
   const rng = sim.rng;
+  // Past the number of people simulated one by one, newcomers join the town's crowd (they are
+  // still born, work, eat and age — as part of the statistical population).
+  if (!sim.canAddIndividual(s)) {
+    s.agg[3 + rng.int(3)] += 1;
+    s.food[0] += 1.5;
+    return -2;
+  }
   // Keep the sexes balanced so that families can form.
   let men = 0;
   let women = 0;
@@ -180,6 +193,36 @@ export function seedSandbox(sim: Simulation, groups: number, perGroup = 6): Sett
     if (s) out.push(s);
   }
   return out;
+}
+
+/**
+ * Moves people to another place (the player's selection): they join the community there, or found
+ * a new one — a colony of their own people, with what their town knows.
+ */
+export function relocatePeople(sim: Simulation, slots: number[], x: number, y: number): { moved: number; to: Settlement | null } {
+  const world = sim.world;
+  const p = sim.people;
+  const live = slots.filter((i) => p.alive[i]);
+  if (live.length === 0) return { moved: 0, to: null };
+  const at = landNear(world, x, y);
+  if (!at) return { moved: 0, to: null };
+  let dest = nearest(sim, at.x, at.y, JOIN_RANGE);
+  if (!dest) {
+    const origin = sim.settlements[p.settlement[live[0]]] ?? null;
+    dest = foundCommunity(sim, at.x, at.y, origin);
+  }
+  let moved = 0;
+  for (const i of live) {
+    if (p.settlement[i] === dest.id) continue;
+    sim.movePerson(i, dest, true);
+    moved++;
+  }
+  if (moved > 0) {
+    dest.note(sim.day, `${moved} ${moved === 1 ? 'pessoa chegou' : 'pessoas chegaram'} por vontade divina.`);
+    sim.events.add(sim.day, 'god', `${moved} ${moved === 1 ? 'pessoa se muda' : 'pessoas se mudam'} para ${dest.name} por vontade divina.`, dest.x, dest.y, moved >= 20 ? 1 : 0, dest.id);
+    if (dest.leaderUid === 0 || p.slotOf(dest.leaderUid) < 0) chooseLeader(sim, dest, 0);
+  }
+  return { moved, to: dest };
 }
 
 /** Removes a person from the world (the eraser). Family and community react as to a death. */

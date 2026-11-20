@@ -1171,6 +1171,16 @@ export function buildPixelAtlas(): PixelAtlas {
   drawPit(P);
   P.begin('mine:center', 32, 32);
   drawMiningCenter(P);
+  // Selection ring under a picked person (flat on the ground).
+  P.begin('sel', 16, 8);
+  for (let x = 0; x < 16; x++) {
+    for (let y = 0; y < 8; y++) {
+      const dx = (x - 7.5) / 7.5;
+      const dy = (y - 3.5) / 3.5;
+      const d = dx * dx + dy * dy;
+      if (d <= 1 && d >= 0.45) P.fixed(x, y, d > 0.8 ? [150, 110, 20] : [250, 206, 70]);
+    }
+  }
   // Electricity: street lamps and power plants.
   P.begin('lamp');
   drawLamp(P);

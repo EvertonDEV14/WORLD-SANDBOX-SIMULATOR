@@ -8,7 +8,7 @@ import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
 import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMinerals, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
-import { erasePerson, eraseSettlement, isNation, spawnHuman } from '../sim/sandbox';
+import { erasePerson, eraseSettlement, isNation, relocatePeople, spawnHuman } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
@@ -16,7 +16,7 @@ import { flagImage } from '../ui/flags';
 import { Scene, type Label } from './Scene';
 
 export type ToolId =
-  | 'inspect' | 'selectPerson' | 'selectCountry' | 'human' | 'erasePerson' | 'eraseCity'
+  | 'inspect' | 'selectPerson' | 'selectCountry' | 'human' | 'erasePerson' | 'eraseCity' | 'relocate'
   | BrushOp | 'spring' | 'deposit' | 'band' | 'village' | 'protect' | 'unprotect' | 'animal'
   | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave';
 
@@ -94,9 +94,14 @@ export class Game {
   minimapDirty = true;
 
   /** Continuous creation of people while SHIFT and the button are held (like an autoclicker). */
-  private spawning = false;
-  private lastSpawn = 0;
-  spawned = 0;
+  /** Batches of humans being created with SHIFT + click: 100 people over about 1.5 s. */
+  private spawnBatches: { points: [number, number][]; start: number; done: number; made: number; crowd: number }[] = [];
+  /** People picked by the player (uids), many at once with the person-selection tool. */
+  picked = new Set<number>();
+  /** Called whenever the set of picked people changes. */
+  onPicked: () => void = () => {};
+  /** Box being dragged with the person-selection tool (screen pixels). */
+  private boxSel: { x0: number; y0: number; x1: number; y1: number } | null = null;
 
   // Pointer state.
   private pointers = new Map<number, { x: number; y: number }>();
@@ -197,11 +202,7 @@ export class Game {
       if (this.acc > maxBacklog) this.acc = maxBacklog;
       this.animTime += dt;
     }
-    if (this.spawning && this.tool === 'human' && this.cursor.inside && now - this.lastSpawn > 85) {
-      this.lastSpawn = now;
-      const j = 0.35;
-      if (spawnHuman(this.sim, this.cursor.x + (Math.random() - 0.5) * j, this.cursor.y + (Math.random() - 0.5) * j) >= 0) this.spawned++;
-    }
+    this.runSpawnBatches(now);
     const rate = dt > 0 ? steps / dt : 0;
     this.daysPerSecond += (rate - this.daysPerSecond) * (speed >= 30 ? 0.08 : 0.3);
 
@@ -240,7 +241,7 @@ export class Game {
       const dayAmt = clamp((up + 0.1) / 0.22, 0, 1);
       return (1 - dayAmt) * sunMix;
     };
-    this.scene.build(this.camera, this.animTime, { showLabels: this.showLabels, night });
+    this.scene.build(this.camera, this.animTime, { showLabels: this.showLabels, night, picked: this.picked });
     this.addEffects(now);
 
     // ── selection ring and brush cursor ──
@@ -511,6 +512,19 @@ export class Game {
     const ratio = this.labelCanvas.width / Math.max(1, this.camera.viewW);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, this.camera.viewW, this.camera.viewH);
+    // The box being dragged by the person-selection tool.
+    const box = this.boxSel;
+    if (box && this.dragged) {
+      ctx.fillStyle = 'rgba(244, 197, 66, 0.12)';
+      ctx.strokeStyle = 'rgba(244, 197, 66, 0.95)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      const x = Math.min(box.x0, box.x1);
+      const y = Math.min(box.y0, box.y1);
+      ctx.fillRect(x, y, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0));
+      ctx.strokeRect(x, y, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0));
+      ctx.setLineDash([]);
+    }
     if (!this.showLabels) return;
     const labels = this.scene.labels;
     labels.sort((a, b) => b.rank - a.rank);
@@ -832,9 +846,153 @@ export class Game {
   // ───────────────────────────── tools ─────────────────────────────
 
   setTool(t: ToolId): void {
-    this.spawning = false;
+    this.boxSel = null;
     this.tool = t;
     this.canvas.style.cursor = t === 'inspect' ? 'grab' : 'crosshair';
+  }
+
+  // ───────────────────────────── creating many humans ─────────────────────────────
+
+  /**
+   * SHIFT + click with "Create human": 100 people appear around the point over about 1.5 seconds,
+   * spread out on dry land (a sunflower pattern, so nobody stands on anybody), a few each frame so
+   * the game never stalls.
+   */
+  private startSpawnBatch(x: number, y: number, n = 100): void {
+    const points: [number, number][] = [];
+    const spacing = 0.05;
+    for (let k = 0; points.length < n && k < n * 4; k++) {
+      const r = spacing * Math.sqrt(k + 0.5);
+      const a = k * 2.39996;
+      const px = x + Math.cos(a) * r;
+      const py = y + Math.sin(a) * r;
+      if (this.world.landAt(px, py)) points.push([px, py]);
+    }
+    if (points.length === 0) {
+      this.onToast('As pessoas precisam de terra firme.');
+      return;
+    }
+    this.spawnBatches.push({ points, start: performance.now(), done: 0, made: 0, crowd: 0 });
+  }
+
+  private runSpawnBatches(now: number): void {
+    if (this.spawnBatches.length === 0) return;
+    let budget = 30;
+    for (const b of this.spawnBatches) {
+      const due = Math.min(b.points.length, Math.ceil(((now - b.start) / 1500) * b.points.length));
+      while (b.done < due && budget > 0) {
+        const [px, py] = b.points[b.done++];
+        budget--;
+        const r = spawnHuman(this.sim, px, py);
+        if (r >= 0) b.made++;
+        else if (r === -2) b.crowd++;
+      }
+    }
+    const finished = this.spawnBatches.filter((b) => b.done >= b.points.length);
+    if (finished.length === 0) return;
+    this.spawnBatches = this.spawnBatches.filter((b) => b.done < b.points.length);
+    for (const b of finished) {
+      const total = b.made + b.crowd;
+      this.onToast(total === 0 ? 'Ninguém pôde ser criado aqui.' : `${total} humanos criados${b.crowd > 0 ? ` (${b.crowd} entraram para a população geral da cidade: o limite de pessoas acompanhadas uma a uma foi atingido)` : ''}.`);
+    }
+    this.onToolUsed();
+  }
+
+  // ───────────────────────────── picking many people ─────────────────────────────
+
+  /** Replaces (or extends) the set of picked people. */
+  setPicked(uids: Iterable<number>, add = false): void {
+    if (!add) this.picked.clear();
+    for (const u of uids) this.picked.add(u);
+    this.onPicked();
+  }
+
+  togglePicked(uid: number): void {
+    if (this.picked.has(uid)) this.picked.delete(uid);
+    else this.picked.add(uid);
+    this.onPicked();
+  }
+
+  clearPicked(): void {
+    if (this.picked.size === 0) return;
+    this.picked.clear();
+    this.onPicked();
+  }
+
+  /** Slots of the picked people still alive (the dead drop out of the selection). */
+  pickedSlots(): number[] {
+    const p = this.sim.people;
+    const out: number[] = [];
+    let dead = false;
+    for (const uid of this.picked) {
+      const i = p.slotOf(uid);
+      if (i >= 0) out.push(i);
+      else dead = true;
+    }
+    if (dead) {
+      this.picked = new Set(out.map((i) => p.uid[i]));
+      this.onPicked();
+    }
+    return out;
+  }
+
+  /** A person and their family: spouse, children and everybody of the same household. */
+  pickFamily(uid: number, add = false): number {
+    const p = this.sim.people;
+    const i = p.slotOf(uid);
+    if (i < 0) return 0;
+    const s = this.sim.settlements[p.settlement[i]];
+    const out = new Set<number>([uid]);
+    if (p.spouse[i]) out.add(p.spouse[i]);
+    if (s) for (const j of s.members) if (p.household[j] === p.household[i] || p.mother[j] === uid || p.father[j] === uid) out.add(p.uid[j]);
+    this.setPicked(out, add);
+    return out.size;
+  }
+
+  /** Every person followed individually in a town. */
+  pickTown(id: number, add = false): number {
+    const s = this.sim.settlements[id];
+    if (!s) return 0;
+    this.setPicked(s.members.map((i) => this.sim.people.uid[i]), add);
+    return s.members.length;
+  }
+
+  /** Every person followed individually in a country (up to 5,000). */
+  pickNation(id: number, add = false): number {
+    const pol = this.sim.polities[id];
+    if (!pol) return 0;
+    const out: number[] = [];
+    for (const sid of pol.settlements) {
+      const s = this.sim.settlements[sid];
+      if (!s) continue;
+      for (const i of s.members) {
+        if (out.length >= 5000) break;
+        out.push(this.sim.people.uid[i]);
+      }
+    }
+    this.setPicked(out, add);
+    return out.length;
+  }
+
+  /** People inside a box of the screen: those drawn there, or — seen from afar — the people of the towns inside. */
+  private pickInBox(b: { x0: number; y0: number; x1: number; y1: number }, add: boolean): number {
+    const a = this.camera.screenToWorld(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
+    const c = this.camera.screenToWorld(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
+    const inBox = (x: number, y: number): boolean => {
+      let dx = x - a.x;
+      dx -= this.world.w * Math.floor(dx / this.world.w);
+      return dx <= c.x - a.x && y >= a.y && y <= c.y;
+    };
+    const out: number[] = [];
+    for (const q of this.scene.people) if (inBox(q.x, q.y)) out.push(q.uid);
+    if (out.length === 0) {
+      for (const s of this.sim.settlements) {
+        if (!s || !s.alive || !inBox(s.x, s.y)) continue;
+        for (const i of s.members) if (out.length < 5000) out.push(this.sim.people.uid[i]);
+      }
+    }
+    this.setPicked(out, add);
+    return out.length;
   }
 
   private scheduleRehydrate(): void {
@@ -982,9 +1140,11 @@ export class Game {
         this.useTool(w.x, w.y, false);
         this.lastBrush = performance.now();
       }
-      if (e.button === 0 && this.tool === 'human' && e.shiftKey) {
-        this.spawning = true;
-        this.lastSpawn = 0;
+      if (e.button === 0 && this.tool === 'human' && e.shiftKey) this.startSpawnBatch(w.x, w.y);
+      if (e.button === 0 && this.tool === 'selectPerson') {
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        this.boxSel = { x0: sx, y0: sy, x1: sx, y1: sy };
       }
     });
     c.addEventListener('pointermove', (e) => {
@@ -1009,8 +1169,14 @@ export class Game {
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
       if (Math.hypot(e.clientX - this.dragStart.x, e.clientY - this.dragStart.y) > 5) this.dragged = true;
-      const painting = this.dragStart.button === 0 && (BRUSH_TOOLS.has(this.tool) || this.spawning);
-      if (this.spawning) return;
+      const painting = this.dragStart.button === 0 && BRUSH_TOOLS.has(this.tool);
+      if (this.boxSel && this.dragStart.button === 0) {
+        // Dragging with the person-selection tool draws a selection box instead of moving the map.
+        this.boxSel.x1 = sx;
+        this.boxSel.y1 = sy;
+        return;
+      }
+      if (this.tool === 'human' && this.dragStart.button === 0 && e.shiftKey) return;
       if (painting) {
         const nowT = performance.now();
         if (nowT - this.lastBrush > 70) {
@@ -1029,13 +1195,14 @@ export class Game {
       const start = this.dragStart;
       this.dragStart = null;
       c.style.cursor = this.tool === 'inspect' ? 'grab' : 'crosshair';
-      if (this.spawning) {
-        this.spawning = false;
-        if (this.spawned > 0) this.onToast(`${this.spawned} pessoas criadas.`);
-        this.spawned = 0;
-        this.onToolUsed();
+      const box = this.boxSel;
+      this.boxSel = null;
+      if (box && this.dragged && start.button === 0) {
+        const n = this.pickInBox(box, e.shiftKey);
+        this.onToast(n > 0 ? `${n} ${n === 1 ? 'pessoa selecionada' : 'pessoas selecionadas'}.` : 'Nenhuma pessoa nesta área.');
         return;
       }
+      if (this.tool === 'human' && e.shiftKey && start.button === 0) return;
       const rect = c.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -1047,8 +1214,23 @@ export class Game {
       if (this.tool === 'inspect') this.select(this.pick(sx, sy));
       else if (this.tool === 'selectPerson') {
         const sel = this.pickPerson(sx, sy);
-        if (sel) this.select(sel);
-        else this.onToast('Nenhuma pessoa aqui. Aproxime o mapa para ver as pessoas.');
+        if (sel && sel.kind === 'person' && e.shiftKey) this.togglePicked(sel.id);
+        else if (sel) {
+          this.select(sel);
+          if (sel.kind === 'person') this.setPicked([sel.id]);
+        } else {
+          this.clearPicked();
+          this.onToast('Nenhuma pessoa aqui. Aproxime o mapa para ver as pessoas.');
+        }
+      } else if (this.tool === 'relocate') {
+        const w = this.camera.screenToWorld(sx, sy);
+        const slots = this.pickedSlots();
+        const r = relocatePeople(this.sim, slots, w.x, w.y);
+        this.onToast(r.moved > 0 && r.to ? `${r.moved} ${r.moved === 1 ? 'pessoa mudou-se' : 'pessoas mudaram-se'} para ${r.to.name}.` : slots.length === 0 ? 'Ninguém selecionado.' : 'Ninguém pôde ir para lá (escolha terra firme).');
+        if (r.moved > 0) {
+          this.setTool('inspect');
+          this.onToolUsed();
+        }
       } else if (this.tool === 'selectCountry') {
         const sel = this.pickCountry(sx, sy);
         if (sel) this.select(sel);
@@ -1080,6 +1262,15 @@ export class Game {
     };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
+    // Double click with the person-selection tool: the person and their whole family.
+    c.addEventListener('dblclick', (e) => {
+      if (this.tool !== 'selectPerson') return;
+      const rect = c.getBoundingClientRect();
+      const sel = this.pickPerson(e.clientX - rect.left, e.clientY - rect.top);
+      if (!sel || sel.kind !== 'person') return;
+      const n = this.pickFamily(sel.id, e.shiftKey);
+      this.onToast(`Família selecionada: ${n} ${n === 1 ? 'pessoa' : 'pessoas'}.`);
+    });
     c.addEventListener('pointerleave', () => {
       this.cursor.inside = false;
     });

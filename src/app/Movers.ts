@@ -195,6 +195,13 @@ export class Movers {
     return h > -35 ? 1 : 2;
   }
 
+  /** The golden ring under a person picked by the player. */
+  pushMarker(x: number, y: number, fig: number): void {
+    const r = this.rect('sel');
+    if (!r) return;
+    this.ground.push(x, y + fig * 0.02, fig * 0.42, 0, r, null, 0, 0.95, WHITE3, WHITE3, WHITE3, WHITE3);
+  }
+
   /** A prop standing on the ground (wood piles, stumps, scaffolds). */
   pushProp(x: number, y: number, size: number, name: string, alpha = 1): void {
     const r = this.rect(name);
