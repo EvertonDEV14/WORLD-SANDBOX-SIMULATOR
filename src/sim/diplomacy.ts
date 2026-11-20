@@ -1,6 +1,7 @@
 import { clamp, clamp01 } from '../core/math';
 import { Deposit, DEPOSITS } from '../world/resources';
 import { DAYS_PER_YEAR } from './Clock';
+import { gearStrength } from './equipment';
 import { Spend, isAutocracy, isDemocracy, polityDisplayName, relKey, type Bloc, type Polity, type Relation, type War } from './country';
 import { moveCrowd } from './econ';
 import { PFlag } from './People';
@@ -60,7 +61,7 @@ function strength(sim: Simulation, p: Polity): number {
   const budget = p.eco.spending * p.policy.spend[Spend.DEFENSE];
   const perSoldier = budget / Math.max(1, p.army.soldiers);
   const training = clamp01(perSoldier / Math.max(100, p.eco.gdpPc * 1.5));
-  return p.army.soldiers * tech * (0.5 + 0.5 * training) * (1 - 0.5 * p.army.exhaustion);
+  return p.army.soldiers * tech * (0.5 + 0.5 * training) * (1 - 0.5 * p.army.exhaustion) * gearStrength(p.army.gear ?? 0);
 }
 
 function aggressionOf(sim: Simulation, p: Polity): number {

@@ -13,6 +13,7 @@ import { Landmark, type Settlement } from '../sim/Settlement';
 import { Tech, eraOf } from '../sim/tech';
 import { JOB_COUNT, Job, Sex } from '../sim/types';
 import { hasMiningCenter } from '../sim/mining';
+import { MATERIAL_COLORS } from '../sim/equipment';
 import { plantKind } from '../sim/power';
 import { District } from '../world/World';
 
@@ -99,6 +100,16 @@ export interface Doing {
   chips: boolean;
   /** Body scale (tall people). */
   scale: number;
+  /** Colour of the metal of the tool or weapon (its material), helmet and shield (null: none). */
+  tint?: C3;
+  helmet?: C3 | null;
+  shield?: C3 | null;
+}
+
+/** Colour of an equipment material (equipment.ts tiers). */
+export function materialTint(tier: number): C3 {
+  const c = MATERIAL_COLORS[Math.max(0, Math.min(MATERIAL_COLORS.length - 1, tier))];
+  return rgb(c[0], c[1], c[2]);
 }
 
 const WHITE3: C3 = [1, 1, 1];
@@ -112,7 +123,27 @@ interface CityCache {
   shops: number[];
   civic: number[];
   parks: number[];
+  /** Port tiles (cranes and containers). */
+  ports: number[];
 }
+
+/** Notable buildings of towns drawn on the map: [landmark, sprite (by era), most shown, where]. */
+const LANDMARK_ART: [number, (era: number) => string, number, 'shops' | 'work' | 'civic' | 'homes' | 'ports'][] = [
+  [Landmark.MARKET, (era) => (era >= 10 ? 'lm:supermarket' : 'b:market'), 3, 'shops'],
+  [Landmark.FACTORY, () => 'lm:factory', 4, 'work'],
+  [Landmark.STEEL_MILL, () => 'lm:steel', 2, 'work'],
+  [Landmark.FOOD_INDUSTRY, () => 'lm:foodplant', 2, 'work'],
+  [Landmark.DISTRIBUTION, () => 'lm:distribution', 2, 'work'],
+  [Landmark.SCHOOL, () => 'lm:school', 4, 'homes'],
+  [Landmark.HOSPITAL, () => 'lm:hospital', 2, 'civic'],
+  [Landmark.UNIVERSITY, () => 'lm:university', 1, 'civic'],
+  [Landmark.TEMPLE, () => 'lm:temple', 2, 'shops'],
+  [Landmark.PALACE, () => 'lm:palace', 1, 'civic'],
+  [Landmark.TRAIN_STATION, () => 'lm:station', 1, 'shops'],
+  [Landmark.MALL, () => 'lm:mall', 2, 'shops'],
+  [Landmark.WINDMILL, () => 'b:mill', 2, 'homes'],
+  [Landmark.PORT, () => 'lm:crane', 3, 'ports'],
+];
 
 /** Where each trade spends the working day (0 industry, 1 commerce, 2 public services, 3 outskirts, 4 leisure). */
 function workKind(job: number): number {
@@ -581,7 +612,7 @@ export class Movers {
     const c = this.cities.get(s.id);
     if (c && c.stamp === s.urbanDay) return c;
     const world = this.sim.world;
-    const out: CityCache = { stamp: s.urbanDay, tiles: [], homes: [], work: [], shops: [], civic: [], parks: [] };
+    const out: CityCache = { stamp: s.urbanDay, tiles: [], homes: [], work: [], shops: [], civic: [], parks: [], ports: [] };
     const r = Math.ceil(Math.sqrt(s.urbanTiles) + 3);
     const cx = Math.round(s.x);
     const cy = Math.round(s.y);
@@ -591,7 +622,11 @@ export class Movers {
       for (let dx = -r; dx <= r; dx++) {
         const i = y * world.w + mod(cx + dx, world.w);
         const d = world.urban[i * 4];
-        if (world.owner[i] !== s.id || d === District.NONE || d === District.AIRPORT || d === District.PORT) continue;
+        if (world.owner[i] !== s.id || d === District.NONE || d === District.AIRPORT) continue;
+        if (d === District.PORT) {
+          out.ports.push(i);
+          continue;
+        }
         out.tiles.push(i);
         if (d === District.OLD_TOWN || d === District.RES_LOW || d === District.RES_MID || d === District.RES_HIGH || d === District.SLUM || d === District.DEGRADED) out.homes.push(i);
         if (d === District.INDUSTRIAL) out.work.push(i);
@@ -820,6 +855,24 @@ export class Movers {
           this.uprightList.push({ y: py, draw: () => this.upright.push(px, py, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
         }
       }
+      // ── the town's notable buildings: markets, factories, schools, hospitals, temples… ──
+      const lmSize = clamp(56 / zoom, 0.1, 0.32);
+      for (const [lm, art, most, where] of LANDMARK_ART) {
+        const n = Math.min(most, s.landmarks[lm]);
+        if (n <= 0) continue;
+        const list = plan[where];
+        if (list.length === 0) continue;
+        for (let k = 0; k < n; k++) {
+          const tile = list[Math.floor(hashFloat(s.id, lm * 31 + k, 87) * list.length) % list.length];
+          const px = (tile % world.w) + 0.2 + 0.6 * hashFloat(tile, lm * 7 + k, 88);
+          const py = Math.floor(tile / world.w) + 0.3 + 0.6 * hashFloat(tile, lm * 7 + k, 89);
+          if (!cam.isVisible(px, py, 0.4) || !this.onLand(px, py)) continue;
+          let name = art(era);
+          if (name === 'b:mill') name = `b:mill:${Math.floor(t * 2 + k) & 1}`;
+          const r = this.rect(name);
+          this.uprightList.push({ y: py, draw: () => this.upright.push(px, py, lmSize, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
+        }
+      }
       // ── the crowd: groups of passers-by on every visible street, busier downtown ──
       const tilePop = s.population() / Math.max(1, plan.tiles.length);
       const mix = s.econ.jobMix;
@@ -949,15 +1002,20 @@ export class Movers {
     const carry = d.carry ? this.rect(d.carry) : null;
     const chips = d.chips ? this.rect(`chips:${Math.floor(t * 6) % 2}`) : null;
     const bubble = d.bubble ? this.rect('bubble') : null;
+    const tint = d.tint ?? WHITE3;
+    const helmet = d.helmet ? this.rect('gear:helmet') : null;
+    const shield = d.shield ? this.rect('gear:shield') : null;
     this.uprightList.push({
       y,
       draw: () => {
         const up = this.upright;
         up.shadow(x, y, size * 0.45, size * 0.14, 1);
+        if (shield && d.shield) up.push(x - side * size * 0.2, y - size * 0.12, size * 0.6, 0, shield, null, flags, 1, d.shield, d.shield, WHITE3, WHITE3);
         up.push(x, y, size, 0, body, hairRect, flags, 1, c1, c2, hc, skin);
+        if (helmet && d.helmet) up.push(x, y, size, 0, helmet, null, flags, 1, d.helmet, d.helmet, WHITE3, WHITE3);
         if (tool) {
           const small = d.tool === 'tool:basket';
-          up.push(x + side * size * (small ? 0.24 : 0.19), y - size * (small ? 0.1 : 0.3), size * (small ? 0.55 : 0.85), d.swing, tool, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
+          up.push(x + side * size * (small ? 0.24 : 0.19), y - size * (small ? 0.1 : 0.3), size * (small ? 0.55 : 0.85), d.swing, tool, null, flags, 1, tint, tint, WHITE3, WHITE3);
         }
         if (carry) up.push(x, y - size * 0.56, size * 0.72, 0, carry, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
         if (chips) up.push(x + side * size * 0.55, y - size * 0.12, size * 0.6, 0, chips, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);

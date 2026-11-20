@@ -5,6 +5,7 @@ import { DX8, DY8, District, TileFlag } from '../world/World';
 import type { Simulation } from './Simulation';
 import { Landmark, type Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
+import { Good } from './types';
 
 /**
  * Cities as urban fabric.
@@ -268,7 +269,12 @@ export function updateLandmarks(sim: Simulation, s: Settlement): void {
   set(Landmark.TEMPLE, pop > 400 ? Math.min(40, 1 + pop / 80000) : 0);
   if (k[Tech.CASTLES] && pop > 2000 && era <= 8) set(Landmark.CASTLE, 1);
   if ((k[Tech.CASTLES] || k[Tech.MASONRY]) && pop > 3000) set(Landmark.WALLS, 1);
-  set(Landmark.MARKET, k[Tech.COINAGE] && pop > 1000 ? Math.min(300, 1 + pop / 25000) : 0);
+  set(Landmark.MARKET, (k[Tech.COINAGE] || k[Tech.POTTERY]) && pop > 1000 ? Math.min(300, 1 + pop / 25000) : 0);
+  // Heavy industry and the modern food chain.
+  const ironAt = s.goods[Good.IRON] > 1 || s.metalAccess[2] === 1;
+  set(Landmark.STEEL_MILL, k[Tech.STEEL] && pop > 30000 && ironAt ? Math.min(4, 1 + pop / 1.5e6) : 0);
+  set(Landmark.FOOD_INDUSTRY, k[Tech.INDUSTRY] && pop > 20000 ? Math.min(10, 1 + pop / 600000) : 0);
+  set(Landmark.DISTRIBUTION, era >= 10 && pop > 50000 ? Math.min(20, 1 + pop / 400000) : 0);
   const children = pop * 0.25;
   const p0 = p ? p.eco.literacy : 0;
   set(Landmark.SCHOOL, era >= 7 ? Math.min(600, (children * p0) / 900) : 0);

@@ -34,6 +34,7 @@ import { Building, COHORTS, COHORT_YEARS, DEATH_NAMES, Death, Good, Job, Mem, Se
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
 import { closeAllMines } from './mining';
 import { powerMonthly, powerYearly } from './power';
+import { equipmentMonthly } from './equipment';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
 import { polityDisplayName } from './country';
@@ -306,6 +307,7 @@ export class Simulation {
     const corp = companiesMonthly(this);
     this.corpTotals = corp;
     worldMarketsMonthly(this);
+    equipmentMonthly(this);
     for (const p of this.polities) {
       if (!p.alive || p.stage < 2) continue;
       countryEconomyMonthly(this, p, corp.get(p.id));

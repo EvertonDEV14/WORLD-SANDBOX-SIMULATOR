@@ -3,6 +3,7 @@ import { officeOf, isNation } from '../sim/sandbox';
 import type { Simulation } from '../sim/Simulation';
 import { T, TRAITS, TRAIT_DEF_COUNT, hasTrait } from '../sim/traits';
 import { esc, meter } from './dom';
+import { MATERIAL_COLORS, describeGear, weaponOf } from '../sim/equipment';
 
 /**
  * The trait editor of the person panel: pixel-art icons for the 32 traits (body and mind), the
@@ -98,6 +99,10 @@ export function personGodHtml(sim: Simulation, uid: number, editing: boolean): s
     ['Cargo político', office ? `<b>${esc(office)}</b>` : 'Nenhum'],
     ['Saúde', `${health}%${meter(health / 100)}`],
   ];
+  const gear = describeGear(p, i);
+  const w = weaponOf(p, i);
+  const swatch = (tier: number): string => (tier > 0 ? `<i class="swatch" style="background:rgb(${MATERIAL_COLORS[tier].join(',')})"></i>` : '');
+  rows.push(['Ferramenta', swatch(p.gear[i * 3]) + esc(gear.tool)], ['Arma', swatch(w.tier) + esc(gear.weapon)], ['Armadura', esc(gear.armor)]);
   let html = '<dl class="kv">' + rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('') + '</dl>';
 
   // Traits, WorldBox-style: body and mind.

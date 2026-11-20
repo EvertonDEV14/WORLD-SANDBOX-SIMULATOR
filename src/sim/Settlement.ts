@@ -198,6 +198,10 @@ export class Settlement {
   mines: Mine[] = [];
   /** Share of the place connected to the electric grid (0…1). */
   power = 0;
+  /** Shares of the grain eaten as bread, of the milk kept as cheese and of the meat cured (0…1). */
+  processed = new Float32Array(3);
+  /** Rations of bread, cheese and cured meat made last month. */
+  madeFood = new Float32Array(3);
   buildProgress = 0;
   buildTarget = -1;
   woodDebt = 0;
@@ -346,8 +350,11 @@ export const Landmark = {
   SPACEPORT: 20,
   BRIDGE: 21,
   MINING_CENTER: 22,
+  STEEL_MILL: 23,
+  FOOD_INDUSTRY: 24,
+  DISTRIBUTION: 25,
 } as const;
-export const LANDMARK_COUNT = 23;
+export const LANDMARK_COUNT = 26;
 
 /** [pre-modern name, modern name] */
 export const LANDMARK_NAMES: [string, string][] = [
@@ -374,6 +381,9 @@ export const LANDMARK_NAMES: [string, string][] = [
   ['Centro de lançamento', 'Centro de lançamento espacial'],
   ['Pontes', 'Pontes'],
   ['Centro de mineração', 'Centro de mineração'],
+  ['Fundição', 'Siderúrgicas'],
+  ['Moinhos e padarias', 'Indústrias alimentícias'],
+  ['Armazéns', 'Centros de distribuição'],
 ];
 
 export interface CityEconomy {
@@ -453,6 +463,8 @@ export function migrateSettlement(s: Settlement): void {
   s.buildings = grow(s.buildings, BUILDING_COUNT, Uint32Array);
   if (!Array.isArray(s.mines)) s.mines = [];
   if (typeof s.power !== 'number') s.power = 0;
+  s.processed = grow(s.processed, 3, Float32Array);
+  s.madeFood = grow(s.madeFood, 3, Float32Array);
   s.landmarks = grow(s.landmarks, LANDMARK_COUNT, Uint16Array);
   if (!s.econ) s.econ = emptyCityEconomy();
   s.econ = { ...emptyCityEconomy(), ...s.econ };

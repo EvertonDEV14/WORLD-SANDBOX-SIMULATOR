@@ -755,25 +755,25 @@ const WOOD_D: RGB = [92, 62, 36];
 const TOOL_ART: [string, (P: Painter) => void][] = [
   ['tool:axe', (P) => {
     P.fixedRect(8, 4, 1, 12, WOOD);
-    P.fixedRect(9, 3, 3, 4, STEEL);
-    P.fixedRect(12, 4, 1, 2, STEEL);
-    P.fixedRect(9, 3, 1, 4, STEEL_D);
+    P.rect(9, 3, 3, 4, Mat.PRIMARY, 210);
+    P.rect(12, 4, 1, 2, Mat.PRIMARY, 230);
+    P.rect(9, 3, 1, 4, Mat.PRIMARY, 150);
   }],
   ['tool:hoe', (P) => {
     P.fixedRect(8, 3, 1, 13, WOOD);
-    P.fixedRect(4, 3, 4, 2, STEEL);
-    P.fixed(4, 5, STEEL_D);
+    P.rect(4, 3, 4, 2, Mat.PRIMARY, 210);
+    P.px(4, 5, Mat.PRIMARY, 150);
   }],
   ['tool:pick', (P) => {
     P.fixedRect(8, 5, 1, 11, WOOD);
-    P.fixedRect(4, 4, 9, 1, STEEL);
-    P.fixed(3, 5, STEEL_D);
-    P.fixed(13, 5, STEEL_D);
+    P.rect(4, 4, 9, 1, Mat.PRIMARY, 210);
+    P.px(3, 5, Mat.PRIMARY, 150);
+    P.px(13, 5, Mat.PRIMARY, 150);
   }],
   ['tool:hammer', (P) => {
     P.fixedRect(8, 8, 1, 8, WOOD);
-    P.fixedRect(6, 5, 5, 3, STEEL);
-    P.fixedRect(6, 7, 5, 1, STEEL_D);
+    P.rect(6, 5, 5, 3, Mat.PRIMARY, 210);
+    P.rect(6, 7, 5, 1, Mat.PRIMARY, 150);
   }],
   ['tool:rod', (P) => {
     P.fixedRect(8, 1, 1, 15, [150, 112, 64]);
@@ -782,8 +782,8 @@ const TOOL_ART: [string, (P: Painter) => void][] = [
   }],
   ['tool:spear', (P) => {
     P.fixedRect(8, 2, 1, 14, WOOD);
-    P.fixed(8, 0, STEEL);
-    P.fixedRect(7, 1, 3, 1, STEEL);
+    P.px(8, 0, Mat.PRIMARY, 230);
+    P.rect(7, 1, 3, 1, Mat.PRIMARY, 200);
   }],
   ['tool:staff', (P) => {
     P.fixedRect(8, 2, 1, 14, WOOD_D);
@@ -791,10 +791,27 @@ const TOOL_ART: [string, (P: Painter) => void][] = [
     P.fixed(10, 2, WOOD_D);
   }],
   ['tool:sword', (P) => {
-    P.fixedRect(8, 2, 1, 10, STEEL);
-    P.fixed(8, 1, STEEL_D);
+    P.rect(8, 2, 1, 10, Mat.PRIMARY, 220);
+    P.px(8, 1, Mat.PRIMARY, 160);
     P.fixedRect(6, 12, 5, 1, GOLD);
     P.fixedRect(8, 13, 1, 3, WOOD_D);
+  }],
+  ['tool:bow', (P) => {
+    for (let y = 2; y < 15; y++) P.fixed(9 + Math.round(Math.sin(((y - 2) / 12) * Math.PI) * 2), y, WOOD);
+    P.fixedRect(8, 2, 1, 13, [226, 222, 210]);
+  }],
+  ['gear:helmet', (P) => {
+    // Sits on the head of a 16×16 body (rows 0–2).
+    P.rect(5, 0, 6, 2, Mat.PRIMARY, 215);
+    P.rect(4, 2, 8, 1, Mat.PRIMARY, 170);
+    P.px(7, 0, Mat.PRIMARY, 245);
+  }],
+  ['gear:shield', (P) => {
+    for (let y = 6; y < 14; y++) {
+      const half = y < 12 ? 3 : 14 - y;
+      for (let x = 8 - half; x <= 8 + half - 1; x++) P.px(x, y, Mat.PRIMARY, x === 8 - half || x === 8 + half - 1 ? 150 : 210);
+    }
+    P.fixedRect(7, 8, 2, 3, GOLD);
   }],
   ['tool:rifle', (P) => {
     P.fixedRect(8, 1, 1, 10, DARK);
@@ -1007,6 +1024,199 @@ function drawMiningCenter(P: Painter): void {
   P.fixed(20, 28, [168, 120, 70]);
 }
 
+// ───────────────────────────── buildings ─────────────────────────────
+
+const WALL_L: RGB = [214, 196, 160];
+const WALL_W: RGB = [236, 232, 222];
+const ROOF_R: RGB = [170, 70, 52];
+const ROOF_B: RGB = [112, 84, 60];
+const WIN: RGB = [70, 92, 116];
+const DOOR: RGB = [92, 62, 40];
+
+/** A simple house body with a pitched roof; bottom at row 31. */
+function house(P: Painter, x: number, w: number, h: number, wall: RGB, roof: RGB, roofH = 5): void {
+  const y0 = 32 - h;
+  P.fixedRect(x, y0, w, h, wall);
+  P.fixedRect(x, y0, w, 1, shade(wall, 0.85));
+  for (let r = 0; r < roofH; r++) P.fixedRect(x - 1 + r, y0 - 1 - r, w + 2 - 2 * r, 1, r === roofH - 1 ? shade(roof, 1.15) : roof);
+  P.fixedRect(x + Math.floor(w / 2) - 1, 32 - 5, 3, 5, DOOR);
+}
+
+/** A flat-roofed block (modern buildings). */
+function block(P: Painter, x: number, w: number, h: number, wall: RGB, win: RGB = WIN, rows = 3): void {
+  const y0 = 32 - h;
+  P.fixedRect(x, y0, w, h, wall);
+  P.fixedRect(x, y0, w, 1, shade(wall, 0.75));
+  for (let r = 0; r < rows; r++) for (let c = 0; c < Math.floor((w - 2) / 3); c++) P.fixedRect(x + 1 + c * 3, y0 + 2 + r * 4, 2, 2, win);
+}
+
+function sign(P: Painter, x: number, y: number, c: RGB): void {
+  P.fixedRect(x, y, 5, 4, [236, 226, 196]);
+  P.fixedRect(x + 1, y + 1, 3, 2, c);
+}
+
+const BUILDING_ART: [string, (P: Painter) => void][] = [
+  ['b:bakery', (P) => {
+    house(P, 6, 18, 12, WALL_L, ROOF_R);
+    P.fixedRect(20, 10, 3, 8, [120, 110, 104]);
+    P.fixedRect(19, 6, 5, 3, [200, 200, 200]);
+    sign(P, 9, 21, [200, 150, 70]);
+    P.fixedRect(16, 24, 3, 3, [250, 190, 90]);
+  }],
+  ['b:butcher', (P) => {
+    house(P, 6, 18, 12, WALL_W, ROOF_B);
+    sign(P, 9, 21, [180, 50, 50]);
+    P.fixedRect(17, 22, 1, 4, [80, 80, 80]);
+    P.fixedRect(16, 25, 3, 3, [190, 70, 70]);
+  }],
+  ['b:dairy', (P) => {
+    house(P, 4, 22, 13, [176, 64, 48], [120, 46, 36], 6);
+    P.fixedRect(10, 21, 10, 1, WALL_W);
+    P.fixedRect(10, 21, 1, 10, WALL_W);
+    P.fixedRect(19, 21, 1, 10, WALL_W);
+    for (const x of [27, 29]) {
+      P.fixedRect(x, 26, 2, 6, [210, 214, 218]);
+      P.fixedRect(x, 25, 2, 1, [160, 164, 170]);
+    }
+  }],
+  ['b:market', (P) => {
+    const cols: RGB[] = [[200, 60, 50], [60, 120, 190], [230, 180, 50]];
+    for (let k = 0; k < 3; k++) {
+      const x = 2 + k * 10;
+      P.fixedRect(x, 22, 9, 2, cols[k]);
+      for (let i = 0; i < 9; i += 2) P.fixed(x + i, 23, WALL_W);
+      P.fixedRect(x, 24, 1, 8, WOOD);
+      P.fixedRect(x + 8, 24, 1, 8, WOOD);
+      P.fixedRect(x + 1, 28, 7, 3, [150, 112, 70]);
+      P.fixed(x + 2, 27, [200, 60, 60]);
+      P.fixed(x + 4, 27, [120, 180, 60]);
+      P.fixed(x + 6, 27, [240, 200, 80]);
+    }
+  }],
+  ['b:warehouse', (P) => {
+    P.fixedRect(2, 18, 28, 14, [150, 120, 88]);
+    for (let x = 2; x < 30; x += 3) P.fixedRect(x, 18, 1, 14, [128, 100, 72]);
+    for (let r = 0; r < 4; r++) P.fixedRect(1 + r, 17 - r, 30 - 2 * r, 1, ROOF_B);
+    P.fixedRect(12, 23, 8, 9, [96, 70, 48]);
+  }],
+  ['b:mill:0', (P) => drawWindmill(P, 0)],
+  ['b:mill:1', (P) => drawWindmill(P, 1)],
+  ['lm:supermarket', (P) => {
+    block(P, 1, 30, 14, [226, 226, 220], [120, 160, 190], 1);
+    P.fixedRect(1, 18, 30, 3, [210, 60, 50]);
+    P.fixedRect(10, 25, 12, 7, [150, 200, 220]);
+    P.fixedRect(4, 19, 6, 1, WALL_W);
+  }],
+  ['lm:factory', (P) => {
+    for (let k = 0; k < 4; k++) for (let r = 0; r < 4; r++) P.fixedRect(2 + k * 6 + r, 18 - r, 6 - r, 1, [150, 150, 156]);
+    P.fixedRect(2, 18, 24, 14, [140, 120, 104]);
+    for (let k = 0; k < 4; k++) P.fixedRect(4 + k * 6, 22, 3, 3, WIN);
+    P.fixedRect(26, 6, 3, 26, [150, 80, 60]);
+    P.fixedRect(25, 3, 5, 3, [190, 190, 190]);
+  }],
+  ['lm:steel', (P) => {
+    P.fixedRect(1, 20, 18, 12, [96, 90, 88]);
+    P.fixedRect(4, 8, 6, 24, [70, 66, 66]);
+    P.fixedRect(5, 6, 4, 2, [240, 140, 40]);
+    P.fixedRect(12, 12, 4, 20, [84, 80, 80]);
+    P.fixedRect(20, 16, 10, 16, [110, 104, 100]);
+    P.fixedRect(22, 26, 6, 3, [250, 150, 50]);
+    P.fixedRect(4, 3, 6, 3, [170, 170, 170]);
+  }],
+  ['lm:foodplant', (P) => {
+    for (const x of [2, 8]) {
+      P.fixedRect(x, 10, 5, 22, [214, 210, 200]);
+      for (let r = 0; r < 3; r++) P.fixedRect(x + r, 9 - r, 5 - 2 * r, 1, [180, 176, 168]);
+    }
+    block(P, 14, 17, 15, [220, 214, 196], WIN, 2);
+    P.fixedRect(16, 18, 13, 2, [80, 150, 80]);
+  }],
+  ['lm:distribution', (P) => {
+    P.fixedRect(1, 16, 30, 16, [200, 200, 196]);
+    P.fixedRect(1, 16, 30, 2, [150, 150, 150]);
+    for (let k = 0; k < 5; k++) P.fixedRect(3 + k * 6, 25, 4, 7, [96, 104, 116]);
+    P.fixedRect(4, 20, 10, 2, [60, 110, 180]);
+  }],
+  ['lm:school', (P) => {
+    house(P, 3, 26, 14, [214, 170, 120], [150, 60, 50], 6);
+    for (let k = 0; k < 4; k++) P.fixedRect(5 + k * 6, 22, 3, 3, WIN);
+    P.fixedRect(15, 6, 1, 8, [80, 80, 80]);
+    P.fixedRect(16, 6, 5, 3, [60, 120, 200]);
+  }],
+  ['lm:hospital', (P) => {
+    block(P, 3, 26, 22, WALL_W, [120, 170, 200], 4);
+    P.fixedRect(13, 3, 6, 6, [255, 255, 255]);
+    P.fixedRect(15, 3, 2, 6, [210, 40, 40]);
+    P.fixedRect(13, 5, 6, 2, [210, 40, 40]);
+  }],
+  ['lm:university', (P) => {
+    P.fixedRect(3, 16, 26, 16, [220, 210, 186]);
+    for (let k = 0; k < 6; k++) P.fixedRect(5 + k * 4, 19, 2, 13, [236, 230, 214]);
+    for (let r = 0; r < 4; r++) P.fixedRect(3 + r * 3, 15 - r, 26 - r * 6, 1, [190, 180, 160]);
+    for (let r = 0; r < 4; r++) P.fixedRect(12 + r, 8 - r, 8 - 2 * r, 1, [90, 130, 120]);
+  }],
+  ['lm:temple', (P) => {
+    house(P, 6, 20, 16, [222, 214, 196], [120, 110, 100], 5);
+    P.fixedRect(13, 4, 6, 12, [222, 214, 196]);
+    for (let r = 0; r < 4; r++) P.fixedRect(13 + r, 3 - r + 1, 6 - 2 * r, 1, [120, 110, 100]);
+    P.fixedRect(15, 0, 2, 2, [230, 190, 60]);
+    P.fixedRect(15, 8, 2, 3, [200, 120, 70]);
+  }],
+  ['lm:palace', (P) => {
+    block(P, 2, 28, 15, [232, 226, 210], WIN, 2);
+    for (let r = 0; r < 6; r++) P.fixedRect(11 + Math.floor(r / 2), 16 - r, 10 - 2 * Math.floor(r / 2), 1, [110, 140, 170]);
+    P.fixedRect(15, 6, 1, 4, [80, 80, 80]);
+    P.fixedRect(16, 6, 4, 2, [200, 40, 40]);
+  }],
+  ['lm:station', (P) => {
+    P.fixedRect(1, 20, 30, 12, [176, 150, 120]);
+    for (let r = 0; r < 6; r++) P.fixedRect(1 + r, 19 - r, 30 - 2 * r, 1, [96, 104, 112]);
+    for (let k = 0; k < 6; k++) P.fixedRect(3 + k * 5, 24, 3, 8, [90, 70, 50]);
+    P.fixedRect(14, 10, 4, 4, WALL_W);
+    P.fixed(15, 11, DARK);
+  }],
+  ['lm:mall', (P) => {
+    block(P, 1, 30, 17, [196, 206, 214], [110, 150, 180], 2);
+    P.fixedRect(1, 22, 30, 2, [230, 140, 40]);
+    P.fixedRect(12, 25, 8, 7, [150, 200, 220]);
+  }],
+  ['lm:crane', (P) => {
+    P.fixedRect(6, 6, 2, 26, [220, 160, 40]);
+    P.fixedRect(2, 6, 28, 2, [220, 160, 40]);
+    P.fixedRect(22, 8, 1, 10, [80, 80, 80]);
+    P.fixedRect(20, 18, 5, 3, [60, 110, 180]);
+    const box: RGB[] = [[190, 60, 50], [60, 120, 190], [60, 150, 80], [220, 150, 40]];
+    for (let k = 0; k < 4; k++) P.fixedRect(12 + (k % 2) * 8, 24 + Math.floor(k / 2) * 4, 7, 3, box[k]);
+  }],
+];
+
+function drawWindmill(P: Painter, frame: number): void {
+  // Tower.
+  for (let y = 12; y < 32; y++) {
+    const half = 4 + Math.floor((y - 12) / 7);
+    P.fixedRect(16 - half, y, half * 2, 1, y % 5 === 0 ? [200, 190, 170] : [222, 214, 196]);
+  }
+  for (let r = 0; r < 4; r++) P.fixedRect(12 + r, 12 - r, 8 - 2 * r, 1, ROOF_B);
+  P.fixedRect(14, 26, 4, 6, DOOR);
+  // Sails turning.
+  const cx = 16;
+  const cy = 11;
+  const a0 = frame === 0 ? 0 : Math.PI / 4;
+  for (let k = 0; k < 4; k++) {
+    const a = a0 + (k * Math.PI) / 2;
+    for (let r = 1; r <= 10; r++) {
+      const x = Math.round(cx + Math.cos(a) * r);
+      const y = Math.round(cy + Math.sin(a) * r);
+      P.fixed(x, y, WOOD_D);
+      if (r > 3) {
+        const px = Math.round(cx + Math.cos(a) * r - Math.sin(a) * 1.5);
+        const py = Math.round(cy + Math.sin(a) * r + Math.cos(a) * 1.5);
+        P.fixed(px, py, WALL_W);
+      }
+    }
+  }
+}
+
 // ───────────────────────────── electricity ─────────────────────────────
 
 function drawLamp(P: Painter): void {
@@ -1171,6 +1381,11 @@ export function buildPixelAtlas(): PixelAtlas {
   drawPit(P);
   P.begin('mine:center', 32, 32);
   drawMiningCenter(P);
+  // Buildings of the food trades (villages) and the landmarks of towns.
+  for (const [name, draw] of BUILDING_ART) {
+    P.begin(name, 32, 32);
+    draw(P);
+  }
   // Selection ring under a picked person (flat on the ground).
   P.begin('sel', 16, 8);
   for (let x = 0; x < 16; x++) {

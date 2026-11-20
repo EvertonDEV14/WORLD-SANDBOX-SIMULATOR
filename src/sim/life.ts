@@ -6,6 +6,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
 import { T, deathFactor, fertilityFactor, hasTrait, workFactor } from './traits';
+import { gearFactor } from './equipment';
 import { COHORTS, COHORT_YEARS, Death, Goal, JOB_COUNT, JOB_EDUCATION, JOB_SKILL, Job, Mem, SKILL_COUNT, Sex, Skill, TRAIT_COUNT, Trait, isFoodJob } from './types';
 
 /**
@@ -379,7 +380,7 @@ export function updatePerson(sim: Simulation, i: number): void {
     const skill = p.skills[i * SKILL_COUNT + sk];
     const ageF = age < 16 ? 0.6 : age < 58 ? 1 : Math.max(0.3, 1 - (age - 58) * 0.035);
     const dil = 1 + tr8(p.traits[tb + Trait.DILIGENCE]) * 0.15;
-    const output = (0.55 + (0.9 * skill) / 100) * (0.5 + 0.5 * (p.health[i] / 100)) * (0.6 + 0.4 * nf) * dil * ageF * workFactor(p, i);
+    const output = (0.55 + (0.9 * skill) / 100) * (0.5 + 0.5 * (p.health[i] / 100)) * (0.6 + 0.4 * nf) * dil * ageF * workFactor(p, i) * gearFactor(p, i);
     if (job !== Job.UNEMPLOYED) {
       t.labor[job] += output;
       t.heads[job] += 1;

@@ -155,6 +155,8 @@ export interface Army {
   /** 0..1 war weariness. */
   exhaustion: number;
   casualties: number;
+  /** Quality of weapons and armour (material tier 0…7, see equipment.ts). */
+  gear: number;
 }
 
 export interface Polity {

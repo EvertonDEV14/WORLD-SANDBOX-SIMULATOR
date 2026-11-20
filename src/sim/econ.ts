@@ -5,7 +5,7 @@ import { DAYS_PER_YEAR, yearOf } from './Clock';
 import type { CompanyTotals } from './companies';
 import { Spend, isDemocracy, polityDisplayName, relKey, type Polity } from './country';
 import type { Simulation } from './Simulation';
-import type { Settlement } from './Settlement';
+import { Landmark, type Settlement } from './Settlement';
 import { ERA_PRODUCTIVITY, Tech, eraOf } from './tech';
 import { COHORTS, JOB_COUNT, Job } from './types';
 import { hasMiningCenter } from './mining';
@@ -86,7 +86,10 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const e = p.eco;
   const pol = p.policy;
   // Electricity multiplies what factories, offices and homes can do — once the grid reaches them.
-  const P = countryProductivity(p, era) * (cap.tech[Tech.ELECTRICITY] ? 0.8 + 0.2 * nationalPower(sim, p.id) : 1);
+  // Steel mills feed machines, rails and buildings: a heavy industry lifts the whole economy.
+  let steel = 0;
+  for (const id of p.settlements) steel += sim.settlements[id]?.landmarks[Landmark.STEEL_MILL] ?? 0;
+  const P = countryProductivity(p, era) * (cap.tech[Tech.ELECTRICITY] ? 0.8 + 0.2 * nationalPower(sim, p.id) : 1) * (1 + 0.015 * Math.min(10, steel));
 
   // ── gather the cities ──
   const cities: Settlement[] = [];

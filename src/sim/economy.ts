@@ -10,6 +10,7 @@ import { computeCatchment } from './territory';
 import { BUILDINGS, Building, COHORTS, Good, Job, JOB_COUNT, isFoodJob } from './types';
 import { urbanHousing, urbanMode } from './urban';
 import { depositTech, hasMiningCenter, manageMines, mineYield } from './mining';
+import { dietBonus, meatYield, processFood, spoilageFactor } from './food';
 import { TileFlag } from '../world/World';
 
 /**
@@ -242,7 +243,7 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
           n += (growthRates[a] * n * (1 - n / Math.max(1, cap)) * care) / 12;
           n = Math.max(0, n);
           s.livestock[a] = n;
-          const meat = (n * def.meat * care) / 12;
+          const meat = (n * def.meat * care * meatYield(s)) / 12;
           food[FoodGroup.MEAT] += meat;
           food[FoodGroup.DAIRY] += (n * def.dairy * care) / 12;
           food[FoodGroup.EGGS] += (n * def.eggs * care) / 12;
@@ -325,6 +326,9 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   s.goods[Good.CLOTH] *= 0.97;
   s.goods[Good.HIDES] *= 0.95;
 
+  // ── mills, bakeries, dairies, butchers ──
+  processFood(s, food);
+
   // ── eating ──
   // People eat what is at hand, perishables first; the mix decides how healthy the diet is.
   let available = 0;
@@ -368,7 +372,7 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
   const ration = need > 0 ? eatTotal / need : 1;
   s.ration += (ration - s.ration) * 0.6;
   const variety = clamp01((1 - simpson) / 0.7);
-  const quality = 0.35 + 0.25 * Math.min(1, protein / 0.15) + 0.2 * Math.min(1, fresh / 0.15) + 0.2 * variety;
+  const quality = 0.35 + 0.25 * Math.min(1, protein / 0.15) + 0.2 * Math.min(1, fresh / 0.15) + 0.2 * variety + dietBonus(s);
   s.diet += ((s.tech[Tech.FIRE] ? Math.min(1, quality + 0.06) : quality) - s.diet) * 0.3;
   if (ration < 0.7) s.hungerMonths++;
   else if (s.hungerMonths > 0) s.hungerMonths = Math.max(0, s.hungerMonths - 2);
@@ -386,6 +390,7 @@ export function runSettlementMonth(sim: Simulation, s: Settlement): void {
       if (s.goods[Good.SALT] > pop * 0.02) loss *= 0.7;
     }
     if (tNow < 2) loss *= 0.6; // winter keeps
+    loss *= spoilageFactor(s, fg);
     food[fg] *= 1 - loss;
   }
   s.foodMonths = need > 0 ? s.totalFood() / need : 0;
@@ -496,6 +501,14 @@ function chooseProject(s: Settlement, pop: number): number {
   if (s.tech[Tech.COPPER] && (s.metalAccess[0] || s.metalAccess[2]) && b[Building.SMITHY] < 1 + Math.floor(pop / 1800)) return Building.SMITHY;
   // One mining centre organises all the town's mines.
   if (s.mines.length > 0 && pop >= 60 && b[Building.MINE_CENTER] < 1) return Building.MINE_CENTER;
+  // Food trades: mills and bakeries, butchers, dairies, a market, warehouses.
+  if (s.tech[Tech.AGRICULTURE] && c && c.arable.length > 0 && pop >= 120 && b[Building.MILL] < Math.ceil(pop / 900)) return Building.MILL;
+  if (b[Building.MILL] > 0 && s.tech[Tech.POTTERY] && pop >= 160 && b[Building.BAKERY] < Math.ceil(pop / 700)) return Building.BAKERY;
+  const herds = s.livestock[0] + s.livestock[1] + s.livestock[2] + s.livestock[3] + s.livestock[5];
+  if (s.tech[Tech.HERDING] && herds >= 25 && pop >= 140 && b[Building.BUTCHER] < Math.ceil(pop / 900)) return Building.BUTCHER;
+  if (s.tech[Tech.POTTERY] && (s.animals[0] || s.animals[1] || s.animals[2]) && pop >= 180 && b[Building.DAIRY] < Math.ceil(pop / 1200)) return Building.DAIRY;
+  if (pop >= 250 && b[Building.MARKET] < 1 + Math.floor(pop / 1500)) return Building.MARKET;
+  if (pop >= 300 && b[Building.WAREHOUSE] < Math.ceil(pop / 1200)) return Building.WAREHOUSE;
   if (pop >= 320 && s.tech[Tech.POLISHED_STONE] && b[Building.PALISADE] < 1) return Building.PALISADE;
   // Replace old dwellings with better ones once everyone is housed.
   if (!town) {

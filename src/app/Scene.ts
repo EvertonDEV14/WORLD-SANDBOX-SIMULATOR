@@ -10,7 +10,8 @@ import type { Settlement } from '../sim/Settlement';
 import { Tech, eraOf } from '../sim/tech';
 import { T } from '../sim/traits';
 import { Building, Good, Job, Sex } from '../sim/types';
-import { Movers, type Doing } from './Movers';
+import { Movers, materialTint, type Doing } from './Movers';
+import { Weapon, weaponOf } from '../sim/equipment';
 
 /**
  * Turns the visible part of the simulation into sprites and labels.
@@ -54,6 +55,8 @@ interface Plot {
   g: number;
   b: number;
   dwelling: boolean;
+  /** Drawn as a pixel-art building instead of a shaded block (the food trades). */
+  prop?: string;
 }
 
 interface Layout {
@@ -389,6 +392,15 @@ export class Scene {
       const n = Math.min(b[id], 12);
       for (let k = 0; k < n; k++) add(kind, size, height, rgb, slot++, false, spacing * 1.25);
     }
+    // The food trades, in pixel art: mills, bakeries, butchers, dairies, markets, warehouses.
+    const trades: [number, string][] = [[Building.MARKET, 'b:market'], [Building.MILL, 'b:mill'], [Building.BAKERY, 'b:bakery'], [Building.BUTCHER, 'b:butcher'], [Building.DAIRY, 'b:dairy'], [Building.WAREHOUSE, 'b:warehouse']];
+    for (const [id, prop] of trades) {
+      const n = Math.min(b[id], 6);
+      for (let k = 0; k < n; k++) {
+        add(Sprite.GRANARY, id === Building.MILL ? 0.11 : 0.09, 1, [180, 160, 120], slot++, false, spacing * 1.25);
+        plots[plots.length - 1].prop = prop;
+      }
+    }
     // Dwellings: every one for villages, a representative share for large towns.
     for (const id of [Building.STONE_HOUSE, Building.HOUSE, Building.HUT, Building.SHELTER]) {
       const count = b[id];
@@ -483,6 +495,12 @@ export class Scene {
       if (!pos.moving) {
         const fade = Math.min(1, (zoom - ZOOM_BUILDINGS) / 6 + 0.35);
         for (const pl of layout.plots) {
+          if (pl.prop) {
+            // Pixel-art buildings stand upright; the windmill's sails turn.
+            const name = pl.prop === 'b:mill' ? `b:mill:${Math.floor(animTime * 2 + pl.dx * 10) & 1}` : pl.prop;
+            this.movers.pushProp(pos.x + pl.dx, pos.y + pl.dy + pl.size * 0.4, pl.size * 1.6, name, fade);
+            continue;
+          }
           this.solid.push(pos.x + pl.dx, pos.y + pl.dy, pl.size, pl.rot, pl.kind, s.id, pl.height, 0, pl.r, pl.g, pl.b, fade);
         }
         this.drawnBuildings += layout.plots.length;
@@ -663,6 +681,8 @@ export class Scene {
           const side = d.flip ? -1 : 1;
           const u = (animTime * 1.3 + hashFloat(uid, 1, 14)) % 1;
           if (pixel) {
+            // The metal of each tool is what the person's town can make (equipment.ts).
+            d.tint = materialTint(p.gear[i * 3] || 1);
             switch (act) {
               case 'chop':
                 d.tool = 'tool:axe';
@@ -697,7 +717,8 @@ export class Scene {
                 }
                 break;
               case 'hunt':
-                d.tool = 'tool:spear';
+                d.tool = weaponOf(p, i).kind === Weapon.BOW ? 'tool:bow' : 'tool:spear';
+                d.tint = materialTint(weaponOf(p, i).tier || 1);
                 d.swing = side * (working ? (u < 0.8 ? -0.25 : 0.5) : 0.12);
                 break;
               case 'gather':
@@ -710,8 +731,14 @@ export class Scene {
                 break;
               case 'march':
               case 'guard': {
-                d.tool = era >= 9 ? 'tool:rifle' : era >= 4 ? 'tool:sword' : 'tool:spear';
+                // Weapons and armour as issued: spear, sword or rifle; helmet and shield before guns.
+                const w = weaponOf(p, i);
+                d.tool = w.kind === Weapon.RIFLE ? 'tool:rifle' : w.kind === Weapon.SWORD ? 'tool:sword' : w.kind === Weapon.BOW ? 'tool:bow' : w.kind === Weapon.SPEAR ? 'tool:spear' : era >= 9 ? 'tool:rifle' : era >= 4 ? 'tool:sword' : 'tool:spear';
+                d.tint = materialTint(w.tier || 1);
                 d.swing = side * (act === 'march' ? 0.15 : 0.05);
+                const armor = p.gear[i * 3 + 2];
+                if (armor >= 2 && armor <= 4) d.helmet = materialTint(armor + 1);
+                if ((w.kind === Weapon.SPEAR || w.kind === Weapon.SWORD) && armor >= 1) d.shield = materialTint(Math.max(1, w.tier));
                 break;
               }
               case 'chat':

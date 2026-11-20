@@ -65,7 +65,7 @@ export function createPolity(sim: Simulation, s: Settlement, name?: string): Pol
     lastElection: 0,
     approval: 0.6,
     unrest: 0,
-    army: { soldiers: 0, strength: 0, exhaustion: 0, casualties: 0 },
+    army: { soldiers: 0, strength: 0, exhaustion: 0, casualties: 0, gear: 0 },
     claims: [],
     lastPolicyDay: 0,
     lastWarDay: -100000,
@@ -89,6 +89,7 @@ export function migratePolity(sim: Simulation, p: Polity): void {
   for (const [k, v] of Object.entries(d)) {
     if ((p as unknown as Record<string, unknown>)[k] === undefined) (p as unknown as Record<string, unknown>)[k] = v;
   }
+  if (p.army && p.army.gear === undefined) p.army.gear = 0;
 }
 
 function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
@@ -111,7 +112,7 @@ function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
     lastElection: 0,
     approval: 0.6,
     unrest: 0,
-    army: { soldiers: 0, strength: 0, exhaustion: 0, casualties: 0 },
+    army: { soldiers: 0, strength: 0, exhaustion: 0, casualties: 0, gear: 0 },
     claims: [],
     lastPolicyDay: 0,
     lastWarDay: -100000,

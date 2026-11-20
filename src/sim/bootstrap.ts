@@ -22,6 +22,7 @@ import { computeCatchment, reachOf, recomputeAllTerritory, routeOpen, territoryR
 import { BUILDINGS, Building, COHORTS, COHORT_YEARS, Good, Sex } from './types';
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
 import { nationalPower } from './power';
+import { equipAll } from './equipment';
 
 /**
  * Worlds that begin in a later age.
@@ -494,6 +495,7 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
     { headline: `Começa a história na ${ERA_NAMES[era]}`, category: 'mundo' },
   );
   sim.paletteVersion++;
+  equipAll(sim);
   // Milestones the world reached before the story starts are not news.
   if (sim.settlements.some((s) => s && s.alive && s.landmarks[Landmark.POWER_PLANT] > 0)) sim.milestones.add('firstPowerPlant');
   for (const p of out) if (nationalPower(sim, p.id) >= 0.85) sim.milestones.add(`electrified:${p.id}`);
