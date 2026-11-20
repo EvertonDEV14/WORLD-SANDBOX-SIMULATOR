@@ -11,7 +11,7 @@ import { DAYS_PER_YEAR, yearOf } from './Clock';
 import { companiesMonthly, companiesYearly, type Company, type CompanyTotals } from './companies';
 import { type Bloc, type Party, type Polity, type Province, type Relation, type War } from './country';
 import { crisesMonthly, obituary, worldEventsYearly } from './crises';
-import { blocsYearly, computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
+import { computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
 import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
 import { runSettlementMonth } from './economy';
 import { ensureParties, holdElection } from './elections';
@@ -36,6 +36,10 @@ import { closeAllMines } from './mining';
 import { powerMonthly, powerYearly } from './power';
 import { equipmentMonthly } from './equipment';
 import { expeditionsDaily, expeditionsYearly, overseasMigration, type Expedition } from './expeditions';
+import { currenciesDaily, currenciesYearly, unionMonthly, updateWorldMacro, type WorldMacro } from './currency';
+import { orgsYearly } from './orgs';
+import { businessMonthly, businessYearly } from './business';
+import { ideologyYearly } from './ideology';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
 import { polityDisplayName } from './country';
@@ -145,6 +149,8 @@ export class Simulation {
   milestones = new Set<string>();
   /** Ships at sea: explorers and settlers (see expeditions.ts). */
   expeditions: Expedition[] = [];
+  /** World inflation and growth of last month (recomputed monthly; the yardstick of currencies). */
+  worldMacro: WorldMacro = { inflation: 0.03, growth: 0.02 };
   nextExpeditionId = 1;
   /** Island or continent of each tile (derived from the terrain; not saved). */
   landmass: Int32Array | null = null;
@@ -237,6 +243,7 @@ export class Simulation {
   stepDay(): void {
     const d = ++this.day;
     expeditionsDaily(this);
+    currenciesDaily(this);
 
     // Groups on the move reach their destination.
     if (this.travelling.size > 0) {
@@ -316,13 +323,16 @@ export class Simulation {
   private nationalMonth(): void {
     const corp = companiesMonthly(this);
     this.corpTotals = corp;
+    businessMonthly(this);
     worldMarketsMonthly(this);
     equipmentMonthly(this);
+    updateWorldMacro(this);
     for (const p of this.polities) {
       if (!p.alive || p.stage < 2) continue;
       countryEconomyMonthly(this, p, corp.get(p.id));
       countryPoliticsMonthly(this, p);
     }
+    unionMonthly(this);
   }
 
   private monthly(s: Settlement): void {
@@ -406,7 +416,10 @@ export class Simulation {
     if (this.effects.length > 0) this.effects = this.effects.filter((e) => this.day - e.day < 400);
     computeCountryNeighbors(this);
     companiesYearly(this);
-    blocsYearly(this);
+    businessYearly(this);
+    ideologyYearly(this);
+    orgsYearly(this);
+    currenciesYearly(this);
     worldEventsYearly(this);
     economyYearEnd(this);
     natureYearly(this);

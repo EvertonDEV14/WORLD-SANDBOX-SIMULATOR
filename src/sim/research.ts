@@ -6,6 +6,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { aggGroups } from './economy';
 import { ERA_NAMES, TECHS, TECH_COUNT, Tech, eraOf, researchFactor } from './tech';
+import { innovationFactor } from './ideology';
 import { animalViable, cropViable } from './territory';
 import { T } from './traits';
 import { Job, Mem, Skill, TRAIT_COUNT, Trait } from './types';
@@ -134,7 +135,7 @@ export function researchMonth(sim: Simulation, s: Settlement): void {
     if (b & (1 << T.CLEVER)) specialists += 1;
   }
   power *= 1 + 3 * clamp01(specialists / Math.max(1, workers));
-  if (national && pol.stage >= 3) power *= 0.6 + 0.8 * pol.eco.humanCapital + 0.4 * pol.eco.literacy;
+  if (national && pol.stage >= 3) power *= (0.6 + 0.8 * pol.eco.humanCapital + 0.4 * pol.eco.literacy) * innovationFactor(pol);
   // A community's average openness to novelty speeds or slows change.
   const openness = s.last.people > 0 && s.members.length > 0 ? s.last.openSum / Math.max(1, s.members.length) : 0;
   power *= clamp(1 + openness / 250, 0.6, 1.4);

@@ -12,6 +12,7 @@ import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
 import { T, hasTrait, leadBonus, rulerApproval } from './traits';
 import { Building, Job, Mem, Sex, Skill, TRAIT_COUNT, Trait } from './types';
+import { IDEOLOGY_COUNT, ideologyPolicy, ideologyUnrest, migrateIdeology } from './ideology';
 
 export { polityDisplayName };
 
@@ -75,6 +76,11 @@ export function createPolity(sim: Simulation, s: Settlement, name?: string): Pol
     parentCountry: -1,
     knownDeposits: 0,
     knownLands: [],
+    currencyUnion: -1,
+    ideology: -1,
+    ideoSince: sim.day,
+    ideoSupport: new Array(IDEOLOGY_COUNT).fill(0),
+    gini: 0.35,
     grievances: {},
     nationDay: 0,
   };
@@ -91,6 +97,9 @@ export function migratePolity(sim: Simulation, p: Polity): void {
     if ((p as unknown as Record<string, unknown>)[k] === undefined) (p as unknown as Record<string, unknown>)[k] = v;
   }
   if (p.army && p.army.gear === undefined) p.army.gear = 0;
+  migrateIdeology(p);
+  // Economic indicators added in later versions start at their defaults.
+  p.eco = { ...emptyEconomy(), ...p.eco };
 }
 
 function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
@@ -123,6 +132,11 @@ function createPolityDefaults(sim: Simulation, p: Polity): Partial<Polity> {
     parentCountry: -1,
     knownDeposits: 0,
     knownLands: [],
+    currencyUnion: -1,
+    ideology: -1,
+    ideoSince: p.founded ?? 0,
+    ideoSupport: new Array(IDEOLOGY_COUNT).fill(0),
+    gini: 0.35,
     grievances: {},
     nationDay: (p.stage ?? 0) >= 2 ? 1 : 0,
   };
@@ -451,10 +465,6 @@ export function updatePolity(sim: Simulation, p: Polity): void {
       p.chronicle.push({ day: sim.day, text: `Passa a cunhar sua moeda: ${p.currency.name}.` });
     }
     governmentEvolution(sim, p, capital);
-    if (p.currency) {
-      p.currency.history.push(p.currency.value);
-      if (p.currency.history.length > 80) p.currency.history.shift();
-    }
   }
 
   // Before states can administer distant provinces, faraway settlements go their own way.
@@ -572,7 +582,8 @@ export function changeGovernment(sim: Simulation, p: Polity, gov: number, reason
   if (cap) {
     const headline =
       reason === 'golpe militar' ? `Golpe militar em ${p.name}` : reason === 'revolução popular' ? `Revolução derruba a monarquia em ${p.name}` : `${p.name} adota ${GOV_NAMES[gov].toLowerCase()}`;
-    sim.events.news(sim.day, 'polity', `${before} torna-se ${now} (${reason})${oldName ? `; ${oldName} deixa o poder` : ''}.`, cap.x, cap.y, 3, { country: p.id, headline });
+    const change = before === now ? `${before} adota a ${GOV_NAMES[gov].toLowerCase()}` : `${before} torna-se ${now}`;
+    sim.events.news(sim.day, 'polity', `${change} (${reason})${oldName ? `; ${oldName} deixa o poder` : ''}.`, cap.x, cap.y, 3, { country: p.id, headline });
   }
   sim.paletteVersion++;
 }
@@ -607,6 +618,7 @@ export function countryPoliticsMonthly(sim: Simulation, p: Polity): void {
   let unrest = 0.55 * (0.5 - p.approval) + 0.35 * hunger + (e.crisis > 0 ? 0.12 : 0) + Math.max(0, e.unemployment - 0.1) * 0.8;
   if (autocratic && p.eco.literacy > 0.5) unrest += 0.1 * (p.eco.literacy - 0.5);
   unrest -= 0.25 * p.policy.spend[Spend.SECURITY];
+  unrest += ideologyUnrest(p);
   if (ruler >= 0 && hasTrait(sim.people, ruler, T.CRUEL)) unrest += 0.06;
   p.unrest = clamp(p.unrest + (clamp01(unrest) - p.unrest) * 0.1, 0, 1);
 
@@ -671,7 +683,7 @@ export function targetPolicy(sim: Simulation, p: Polity, party: Party | null, ru
   ];
   const sum = spend.reduce((a, b) => a + b, 0);
   for (let k = 0; k < spend.length; k++) spend[k] /= sum;
-  return {
+  const policy: Policy = {
     tax,
     spend,
     tradeOpen: clamp(0.5 + 0.3 * econ - (nationalist ? 0.35 : 0), 0.05, 1),
@@ -680,6 +692,9 @@ export function targetPolicy(sim: Simulation, p: Polity, party: Party | null, ru
     conscription: nationalist || sim.warStatus(p.id) !== 0,
     printing: clamp((isAutocracy(p.gov) ? 0.3 : 0.05) + (econ < -0.5 ? 0.2 : 0), 0, 0.8),
   };
+  // The ruling ideology bends every choice (see ideology.ts).
+  ideologyPolicy(p, policy, era);
+  return policy;
 }
 
 /** Moves policy towards what the government wants; big changes are laws that make the news. */

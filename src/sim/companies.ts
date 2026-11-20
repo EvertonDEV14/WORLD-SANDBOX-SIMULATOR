@@ -9,6 +9,9 @@ import { Tech, eraOf } from './tech';
 import { countryProductivity } from './econ';
 import { T, hasTrait } from './traits';
 import { Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
+import { IDEOLOGIES, privateEnterprise } from './ideology';
+import { currencyStability } from './currency';
+import { jobSites, openForeignUnit, plantKindOf } from './business';
 
 /**
  * Companies: independent firms that are founded by real people, hire workers, sell in their home
@@ -108,6 +111,37 @@ export interface Company {
   /** Milestones already announced (bit mask). */
   milestones: number;
   renamed: boolean;
+  // ── added by later versions (optional: older saves lack them) ──
+  /** Owned by the state (nationalised, or founded by the government). */
+  state?: boolean;
+  /** Factories, offices, mines and labs in other cities and countries (drawn on the map). */
+  plants?: Plant[];
+  /** Capacity when the last facility opened. */
+  plantCap?: number;
+  /** Grade of the headquarters building: 0 offices, 1 head office, 2 tower or campus. */
+  hqLevel?: number;
+  /** Products launched (latest last). */
+  products?: string[];
+  /** Figures of a year and of a month ago, and records (for the business news). */
+  prevEmployees?: number;
+  prevValue?: number;
+  lastValue?: number;
+  recordRevenue?: number;
+  /** In a financial crisis (announced), and the day of its last story. */
+  crisis?: boolean;
+  lastNews?: number;
+  /** Leads its sector worldwide by revenue. */
+  leader?: boolean;
+}
+
+/** A facility of a company outside its headquarters. */
+export interface Plant {
+  city: number;
+  /** See PlantKind in business.ts. */
+  kind: number;
+  opened: number;
+  /** Country where it stands. */
+  country: number;
 }
 
 // ───────────────────────────── demand ─────────────────────────────
@@ -186,7 +220,7 @@ function pickFounder(sim: Simulation, s: Settlement): number {
   return best;
 }
 
-function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number): Company | null {
+function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number, state = false): Company | null {
   // Most firms are born in the big cities.
   const cities = p.settlements.map((id) => sim.settlements[id]).filter((s): s is Settlement => !!s && s.alive && !s.nomadic && s.occupiedBy < 0);
   if (cities.length === 0) return null;
@@ -195,7 +229,8 @@ function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number
   if (k < 0) return null;
   const hq = cities[k];
   const def = SECTORS[sector];
-  const founder = pickFounder(sim, hq);
+  // State companies are founded by the government, not by a person.
+  const founder = state ? -1 : pickFounder(sim, hq);
   const people = sim.people;
   const hc = p.eco.humanCapital;
   const c: Company = {
@@ -225,6 +260,10 @@ function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number
     history: [],
     milestones: 0,
     renamed: false,
+    state,
+    plants: [],
+    hqLevel: 0,
+    products: [],
   };
   sim.companies.push(c);
   if (founder >= 0) {
@@ -238,9 +277,10 @@ function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number
     people.wealth[founder] += 20;
     people.remember(founder, Mem.FOUNDED_COMPANY, sim.day, c.id);
   }
-  const who = founder >= 0 ? sim.personName(founder) : 'investidores locais';
+  const who = state ? `o governo de ${p.name}` : founder >= 0 ? sim.personName(founder) : 'investidores locais';
   note(c, sim.day, `Fundada em ${hq.name} por ${who}.`);
-  sim.events.news(sim.day, 'company', `${who} funda a ${c.name}, empresa de ${def.name.toLowerCase()}, em ${hq.name} (${p.name}).`, hq.x, hq.y, 0, {
+  const intro = state ? `O governo de ${p.name} cria a estatal ${c.name}` : `${who} funda a ${c.name}`;
+  sim.events.news(sim.day, 'company', `${intro}, empresa de ${def.name.toLowerCase()}, em ${hq.name} (${p.name}).`, hq.x, hq.y, 0, {
     company: c.id,
     country: p.id,
     person: c.founder,
@@ -412,7 +452,7 @@ export function companiesMonthly(sim: Simulation): Map<number, CompanyTotals> {
     const utilisation = revenue / Math.max(1, c.capacity);
     c.revenue = revenue;
     sectorTotal[c.sector] += revenue;
-    const margin = 0.2 + 0.08 * (c.quality - 1) - (home.p.eco.crisis > 0 ? 0.05 : 0);
+    const margin = 0.2 + 0.08 * (c.quality - 1) - (home.p.eco.crisis > 0 ? 0.05 : 0) - (c.state ? 0.03 : 0);
     const profitM = (revenue * margin) / 12 - (0.035 * c.capacity) / 12 - (c.debt * 0.06) / 12;
     c.profit = c.profit + (profitM * 12 - c.profit) * 0.3;
     c.cash += profitM * 0.7;
@@ -434,7 +474,7 @@ export function companiesMonthly(sim: Simulation): Map<number, CompanyTotals> {
       c.capacity *= 0.985;
     }
     // Research keeps products competitive; rivals catch up with those who stop.
-    const rd = (def.rd * (0.4 + home.p.eco.humanCapital) * clamp01(c.cash / Math.max(1, c.capacity * 0.05) + 0.2)) / 600;
+    const rd = (def.rd * (0.4 + home.p.eco.humanCapital) * clamp01(c.cash / Math.max(1, c.capacity * 0.05) + 0.2) * (c.state ? 0.75 : 1)) / 600;
     c.quality = clamp(c.quality * 0.9993 + rd, 0.4, 4.5);
     c.distress = c.debt > Math.max(revenue, c.capacity * 0.3) * 1.6 ? c.distress + 1 : Math.max(0, c.distress - 1);
     const growth = clamp(c.profit / Math.max(1, c.capacity), -0.3, 0.4);
@@ -452,19 +492,21 @@ export function companiesMonthly(sim: Simulation): Map<number, CompanyTotals> {
       const m = byId.get(cid);
       if (!m) continue;
       const tLocal = totals.get(cid) as CompanyTotals;
-      // Local part: produced (and staffed) in the market country.
+      // Local part: produced (and staffed) in the market country — at the headquarters and the
+      // factories at home, at the local units abroad (or the capital when there are none).
       const localJobs = local / Math.max(1, m.prod * def.productivity);
       tLocal.production += local;
       tLocal.jobs += localJobs;
-      const city = cid === c.country ? c.hq : m.p.capital;
-      addJobs(tLocal, city, localJobs, def);
+      const sites = jobSites(sim, c, cid);
+      if (sites.length === 0) addJobs(tLocal, m.p.capital, localJobs, def);
+      else for (const [city, share] of sites) addJobs(tLocal, city, localJobs * share, def);
       employees += localJobs;
       if (exported > 0) {
         const expJobs = exported / Math.max(1, workersHome);
         homeTotals.production += exported;
         homeTotals.exports += exported;
         homeTotals.jobs += expJobs;
-        addJobs(homeTotals, c.hq, expJobs, def);
+        for (const [city, share] of jobSites(sim, c, c.country)) addJobs(homeTotals, city, expJobs * share, def);
         tLocal.imports += exported;
         employees += expJobs;
       }
@@ -519,9 +561,12 @@ export function companiesYearly(sim: Simulation): void {
       }
       const gap = 1 - served / formal;
       const freedom = 0.6 + 0.6 * p.policy.tradeOpen;
-      const chance = (present === 0 ? 0.5 : 0.08 + 0.4 * clamp01(gap)) * freedom * (homeFirms >= 6 ? 0.1 : 1);
+      // Private founders need a market economy; planned economies found state companies instead.
+      const enterprise = privateEnterprise(p);
+      const planned = enterprise <= 0.05;
+      const chance = (present === 0 ? 0.5 : 0.08 + 0.4 * clamp01(gap)) * freedom * (homeFirms >= 6 ? 0.1 : 1) * (planned ? 0.6 : enterprise);
       if (sim.rng.chance(chance)) {
-        foundCompany(sim, p, def.id, demand);
+        foundCompany(sim, p, def.id, demand, planned || (IDEOLOGIES[p.ideology]?.stateOwned ?? 0) >= 0.25 && (def.id === Sector.ENERGY || def.id === Sector.MINING) && sim.rng.chance(0.5));
         aliveCount++;
       }
     }
@@ -542,7 +587,8 @@ export function companiesYearly(sim: Simulation): void {
     }
     // Expansion abroad.
     const homeSales = c.sales[c.country] ?? 0;
-    if (c.cash > c.revenue * 0.04 && (c.quality > 1.15 || c.share > 0.05) && homeSales > 0) {
+    const plannedHome = privateEnterprise(home) <= 0.05;
+    if (c.cash > c.revenue * 0.04 && (c.quality > 1.15 || c.share > 0.05) && homeSales > 0 && !plannedHome) {
       let best: Polity | null = null;
       let bestV = 0;
       for (const p of markets) {
@@ -550,7 +596,9 @@ export function companiesYearly(sim: Simulation): void {
         const rel = sim.relations.get(relKey(p.id, c.country));
         if (rel && (rel.war || rel.embargo || rel.opinion < -30)) continue;
         if (!countryKnowsPublic(sim, p, SECTORS[c.sector].unlock)) continue;
-        const v = p.eco.gdp * (rel && rel.trade ? 1.5 : 1) * (0.4 + p.policy.tradeOpen) / (1 + sim.world.dist(sim.settlements[p.capital]?.x ?? 0, sim.settlements[p.capital]?.y ?? 0, sim.settlements[c.hq]?.x ?? 0, sim.settlements[c.hq]?.y ?? 0) / 400);
+        // Planned economies do not let foreign firms in; investors prefer stable currencies.
+        if (privateEnterprise(p) <= 0.05) continue;
+        const v = p.eco.gdp * (rel && rel.trade ? 1.5 : 1) * (0.4 + p.policy.tradeOpen) * (0.6 + 0.8 * currencyStability(sim, p)) * (sim.sameBloc(p.id, c.country) ? 1.3 : 1) / (1 + sim.world.dist(sim.settlements[p.capital]?.x ?? 0, sim.settlements[p.capital]?.y ?? 0, sim.settlements[c.hq]?.x ?? 0, sim.settlements[c.hq]?.y ?? 0) / 400);
         if (v > bestV) {
           bestV = v;
           best = p;
@@ -559,6 +607,7 @@ export function companiesYearly(sim: Simulation): void {
       if (best && sim.rng.chance(0.35)) {
         c.branches.push(best.id);
         c.cash *= 0.85;
+        openForeignUnit(sim, c, best.id);
         note(c, sim.day, `Abre filial em ${best.name}.`);
         const cap = sim.settlements[best.capital];
         if (c.revenue > 5e8 || c.branches.length === 1) {
@@ -618,6 +667,10 @@ function acquire(sim: Simulation, buyer: Company, target: Company, rescue: boole
   }
   buyer.debt += target.debt * 0.5;
   for (const b of [target.country, ...target.branches]) if (b !== buyer.country && !buyer.branches.includes(b)) buyer.branches.push(b);
+  // The buyer keeps the factories and offices of the firm it bought (its old head office too).
+  buyer.plants = buyer.plants ?? [];
+  const keep = [...(target.plants ?? []), { city: target.hq, kind: plantKindOf(target.sector), opened: sim.day, country: target.country }];
+  for (const pl of keep) if (pl.city !== buyer.hq && !buyer.plants.some((q) => q.city === pl.city)) buyer.plants.push(pl);
   note(buyer, sim.day, `Compra a ${target.name}.`);
   closeCompany(sim, target, `Comprada pela ${buyer.name}.`, buyer);
   const hq = sim.settlements[buyer.hq];
@@ -668,7 +721,7 @@ export function pickEmployer(sim: Simulation, s: Settlement, job: number): numbe
   const weights: number[] = [];
   for (const c of sim.companies) {
     if (!c.alive) continue;
-    const inCity = c.hq === s.id || (c.branches.includes(s.polity) && sim.polities[s.polity]?.capital === s.id);
+    const inCity = c.hq === s.id || (c.plants ?? []).some((pl) => pl.city === s.id) || (c.branches.includes(s.polity) && sim.polities[s.polity]?.capital === s.id);
     if (!inCity) continue;
     if (!SECTORS[c.sector].jobs.some(([j]) => j === job)) continue;
     candidates.push(c);

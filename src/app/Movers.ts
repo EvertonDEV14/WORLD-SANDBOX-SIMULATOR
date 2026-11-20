@@ -15,6 +15,8 @@ import { JOB_COUNT, Job, Sex } from '../sim/types';
 import { hasMiningCenter } from '../sim/mining';
 import { MATERIAL_COLORS } from '../sim/equipment';
 import { plantKind } from '../sim/power';
+import type { Company, Plant } from '../sim/companies';
+import { PlantKind } from '../sim/business';
 import { District } from '../world/World';
 
 /**
@@ -128,6 +130,11 @@ interface CityCache {
 }
 
 /** Notable buildings of towns drawn on the map: [landmark, sprite (by era), most shown, where]. */
+/** Sectors whose headquarters are office buildings downtown (the others are plants). */
+const OFFICE_SECTORS = new Set([5, 8, 9, 10, 11]);
+/** Art of each kind of facility (see PlantKind). */
+const PLANT_ART = ['lm:factory', 'co:office', 'mine:shaft', 'co:refinery', 'co:lab', 'lm:distribution'];
+
 const LANDMARK_ART: [number, (era: number) => string, number, 'shops' | 'work' | 'civic' | 'homes' | 'ports'][] = [
   [Landmark.MARKET, (era) => (era >= 10 ? 'lm:supermarket' : 'b:market'), 3, 'shops'],
   [Landmark.FACTORY, () => 'lm:factory', 4, 'work'],
@@ -182,6 +189,10 @@ export class Movers {
   animalsDrawn: { uid: number; x: number; y: number }[] = [];
   /** Night lights of street lamps drawn this frame (x, y, size): the scene adds their glow. */
   lamps: number[] = [];
+  /** Company buildings drawn this frame (headquarters and facilities), clickable. */
+  companySpots: { id: number; x: number; y: number; size: number }[] = [];
+  private coStamp = -1;
+  private coByCity = new Map<number, { hqs: Company[]; plants: [Company, Plant][] }>();
 
   private atlas = buildPixelAtlas();
   private cities = new Map<number, CityCache>();
@@ -204,6 +215,7 @@ export class Movers {
     this.hubsStamp = -1;
     this.seaPaths.clear();
     this.seaGrid = null;
+    this.coStamp = -1;
   }
 
   private rect(name: string): Rect {
@@ -224,6 +236,75 @@ export class Movers {
       return world.river[i * 2 + 1] < 110 ? 0 : 1;
     }
     return h > -35 ? 1 : 2;
+  }
+
+  /** How built-up the ground looks at a point: the terrain shader's urban mask (without its noise). */
+  private urbanMaskAt(x: number, y: number): number {
+    const world = this.sim.world;
+    const qx = x - 0.5;
+    const qy = y - 0.5;
+    const bx = Math.floor(qx);
+    const by = Math.floor(qy);
+    const fx = qx - bx;
+    const fy = qy - by;
+    const at = (tx: number, ty: number): number => (ty < 0 || ty >= world.h ? 0 : world.urban[(ty * world.w + mod(tx, world.w)) * 4] !== District.NONE ? 1 : 0);
+    const a = at(bx, by) * (1 - fx) + at(bx + 1, by) * fx;
+    const b = at(bx, by + 1) * (1 - fx) + at(bx + 1, by + 1) * fx;
+    return a * (1 - fy) + b * fy;
+  }
+
+  /** Companies by city (headquarters and facilities), rebuilt once a day. */
+  private indexCompanies(): void {
+    const sim = this.sim;
+    this.coStamp = sim.day;
+    this.coByCity.clear();
+    const at = (city: number): { hqs: Company[]; plants: [Company, Plant][] } => {
+      let e = this.coByCity.get(city);
+      if (!e) this.coByCity.set(city, (e = { hqs: [], plants: [] }));
+      return e;
+    };
+    for (const c of sim.companies) {
+      if (!c.alive) continue;
+      at(c.hq).hqs.push(c);
+      for (const pl of c.plants ?? []) at(pl.city).plants.push([c, pl]);
+    }
+    for (const e of this.coByCity.values()) {
+      e.hqs.sort((a, b) => b.marketValue - a.marketValue);
+      if (e.hqs.length > 6) e.hqs.length = 6;
+      e.plants.sort((a, b) => b[0].revenue - a[0].revenue);
+      if (e.plants.length > 6) e.plants.length = 6;
+    }
+  }
+
+  private companyBuildings(cam: Camera, s: Settlement, plan: CityCache, size: number): void {
+    const sim = this.sim;
+    if (this.coStamp !== sim.day) this.indexCompanies();
+    const co = this.coByCity.get(s.id);
+    if (!co) return;
+    const world = sim.world;
+    const downtown = plan.shops.length > 0 ? plan.shops : plan.civic.length > 0 ? plan.civic : plan.tiles;
+    const industrial = plan.work.length > 0 ? plan.work : plan.tiles;
+    const put = (list: number[], key: number, salt: number, name: string, sz: number, id: number): void => {
+      if (list.length === 0) return;
+      const tile = list[Math.floor(hashFloat(key, salt, 91) * list.length) % list.length];
+      const x = (tile % world.w) + 0.2 + 0.6 * hashFloat(tile, key, 92);
+      const y = Math.floor(tile / world.w) + 0.3 + 0.6 * hashFloat(tile, key, 93);
+      if (!cam.isVisible(x, y, 0.4) || !this.onLand(x, y) || this.urbanMaskAt(x, y) < 0.75) return;
+      const r = this.rect(name);
+      if (!r) return;
+      this.uprightList.push({ y, draw: () => this.upright.push(x, y, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
+      this.companySpots.push({ id, x, y, size: sz });
+    };
+    for (const c of co.hqs) {
+      const office = OFFICE_SECTORS.has(c.sector);
+      const lvl = c.hqLevel ?? 0;
+      const name = lvl === 0 && office ? 'co:office' : `hq:${c.sector}`;
+      put(office ? downtown : industrial, c.id, 1, name, size * (lvl >= 2 ? 1.55 : lvl === 1 ? 1.2 : 0.85), c.id);
+    }
+    for (const [c, pl] of co.plants) {
+      const office = pl.kind === PlantKind.OFFICE || pl.kind === PlantKind.LAB;
+      put(office ? downtown : industrial, c.id * 31 + pl.kind, 2, PLANT_ART[pl.kind] ?? 'co:office', size * 0.9, c.id);
+    }
   }
 
   /** The golden ring under a person picked by the player. */
@@ -252,6 +333,7 @@ export class Movers {
     this.people = [];
     this.animalsDrawn = [];
     this.lamps = [];
+    this.companySpots = [];
     this.uprightList = [];
     const sim = this.sim;
     if (sim.day - this.hubsStamp > 30 || this.hubsStamp < 0) this.refreshHubs();
@@ -834,7 +916,8 @@ export class Movers {
           for (let k = 0; k < 6; k++) {
             if (hashFloat(tile, k, 81) > s.power) continue;
             const [lx, ly] = this.streetPoint(tile, hashFloat(tile, k, 82), hashFloat(tile, k, 83), 0, k % 2 === 0);
-            if (!cam.isVisible(lx, ly, 0.1)) continue;
+            // Only on streets the map shows as built up (not on the beach or the fields at the edge).
+            if (!cam.isVisible(lx, ly, 0.1) || this.urbanMaskAt(lx, ly) < 0.75) continue;
             const r = this.rect('lamp');
             this.uprightList.push({ y: ly, draw: () => this.upright.push(lx, ly, lampSize, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
             this.lamps.push(lx + lampSize * 0.18, ly - lampSize * 0.72, lampSize * 0.9);
@@ -874,6 +957,8 @@ export class Movers {
           this.uprightList.push({ y: py, draw: () => this.upright.push(px, py, lmSize, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
         }
       }
+      // ── companies: headquarters (by sector and size) and their factories, offices and labs ──
+      this.companyBuildings(cam, s, plan, lmSize);
       // ── the crowd: groups of passers-by on every visible street, busier downtown ──
       const tilePop = s.population() / Math.max(1, plan.tiles.length);
       const mix = s.econ.jobMix;

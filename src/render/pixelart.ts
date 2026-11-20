@@ -80,6 +80,11 @@ class Painter {
   flip = false;
   w = CELL;
 
+  /** Rows of the atlas used so far. */
+  used(): number {
+    return this.nextY + this.rowH;
+  }
+
   /** Reserves a w×h cell and makes it the drawing target. */
   begin(name: string, w = CELL, h = CELL): void {
     if (this.nextX + w > ATLAS) {
@@ -1190,6 +1195,190 @@ const BUILDING_ART: [string, (P: Painter) => void][] = [
   }],
 ];
 
+
+// ── company headquarters (one look per sector) and facilities ──
+const CO_GLASS: RGB = [120, 176, 206];
+const GLASS_D: RGB = [80, 128, 160];
+const CO_STEEL: RGB = [128, 132, 140];
+const CONCRETE: RGB = [196, 192, 184];
+
+function glassGrid(P: Painter, x: number, y: number, w: number, h: number, c1: RGB, c2: RGB): void {
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) P.fixed(x + i, y + j, (i + j) % 4 === 0 ? c2 : (j % 3 === 2 ? shade(c1, 0.85) : c1));
+}
+
+function logo(P: Painter, x: number, y: number, c: RGB): void {
+  P.fixedRect(x, y, 6, 4, [246, 244, 236]);
+  P.fixedRect(x + 1, y + 1, 4, 2, c);
+}
+
+const COMPANY_ART: [string, (P: Painter) => void][] = [
+  ['hq:0', (P) => {
+    // Food: factory with silos and the brand on the front.
+    for (const x of [2, 8]) {
+      P.fixedRect(x, 8, 5, 24, [226, 222, 212]);
+      for (let r = 0; r < 3; r++) P.fixedRect(x + r, 7 - r, 5 - 2 * r, 1, [190, 186, 176]);
+      P.fixedRect(x, 14, 5, 1, [180, 176, 166]);
+    }
+    block(P, 13, 18, 16, [232, 214, 170], WIN, 2);
+    P.fixedRect(13, 16, 18, 2, [200, 60, 40]);
+    logo(P, 19, 9, [220, 170, 40]);
+    P.fixedRect(16, 26, 5, 6, DOOR);
+  }],
+  ['hq:1', (P) => {
+    // Clothing: textile mill with a saw-tooth roof and a shop window.
+    P.fixedRect(1, 18, 30, 14, [190, 120, 110]);
+    for (let k = 0; k < 5; k++) for (let r = 0; r < 4; r++) P.fixedRect(1 + k * 6, 17 - r, 6 - r, 1, k % 2 ? [150, 150, 160] : [170, 170, 180]);
+    P.fixedRect(4, 23, 14, 8, [170, 210, 230]);
+    const cl: RGB[] = [[220, 80, 140], [70, 120, 210], [240, 200, 60]];
+    for (let k = 0; k < 3; k++) P.fixedRect(6 + k * 4, 25, 2, 5, cl[k]);
+    for (let k = 0; k < 3; k++) P.fixedRect(21 + k * 3, 22, 2, 2, WIN);
+  }],
+  ['hq:2', (P) => {
+    // Construction: cement plant, conveyor and a yellow crane.
+    P.fixedRect(3, 10, 7, 22, CONCRETE);
+    P.fixedRect(3, 10, 7, 2, shade(CONCRETE, 0.8));
+    P.fixedRect(10, 16, 12, 2, CO_STEEL);
+    block(P, 14, 16, 12, [210, 200, 186], WIN, 2);
+    P.fixedRect(26, 2, 2, 30, [230, 170, 40]);
+    P.fixedRect(16, 2, 15, 2, [230, 170, 40]);
+    P.fixedRect(18, 4, 1, 5, DARK);
+    P.fixedRect(17, 9, 3, 2, [150, 150, 150]);
+  }],
+  ['hq:3', (P) => {
+    // Transport: a terminal with an arched roof and a lorry at the dock.
+    P.fixedRect(1, 16, 30, 16, [180, 190, 200]);
+    for (let x = 0; x < 30; x++) {
+      const h = Math.round(4 * Math.sin((x / 29) * Math.PI));
+      P.fixedRect(1 + x, 15 - h, 1, h + 1, [70, 110, 170]);
+    }
+    for (let k = 0; k < 4; k++) P.fixedRect(3 + k * 7, 22, 5, 10, [90, 96, 106]);
+    P.fixedRect(4, 26, 9, 5, [230, 230, 236]);
+    P.fixedRect(13, 27, 4, 4, [200, 60, 50]);
+    P.fixed(6, 31, DARK);
+    P.fixed(14, 31, DARK);
+  }],
+  ['hq:4', (P) => {
+    // Mining: a headframe over the shaft, offices and a heap of ore.
+    for (let y = 4; y < 32; y++) {
+      const off = Math.floor((y - 4) / 4);
+      P.fixed(6 + Math.max(0, 3 - off), y, CO_STEEL);
+      P.fixed(14 - Math.max(0, 3 - off), y, CO_STEEL);
+    }
+    P.fixedRect(6, 4, 9, 2, [90, 90, 96]);
+    P.fixedRect(8, 1, 5, 3, [70, 70, 76]);
+    P.fixed(10, 2, [220, 200, 120]);
+    block(P, 17, 13, 13, [200, 186, 160], WIN, 2);
+    for (let r = 0; r < 4; r++) P.fixedRect(1 + r, 28 + r, 9 - r * 2, 1, [110, 92, 70]);
+  }],
+  ['hq:5', (P) => {
+    // Finance: a tall commercial tower with columns at the entrance and a golden crown.
+    P.fixedRect(9, 2, 14, 30, [214, 210, 200]);
+    glassGrid(P, 10, 4, 12, 20, [150, 170, 190], [110, 130, 150]);
+    P.fixedRect(9, 2, 14, 2, [210, 176, 70]);
+    P.fixedRect(12, 0, 8, 2, [210, 176, 70]);
+    P.fixedRect(4, 25, 24, 7, [228, 224, 214]);
+    for (let k = 0; k < 6; k++) P.fixedRect(5 + k * 4, 26, 2, 6, [240, 236, 226]);
+    P.fixedRect(4, 24, 24, 1, [180, 170, 150]);
+  }],
+  ['hq:6', (P) => {
+    // Energy: a refinery with towers, a flare and a spherical tank.
+    P.fixedRect(3, 6, 3, 26, CO_STEEL);
+    P.fixedRect(3, 3, 3, 3, [250, 160, 40]);
+    P.fixed(4, 2, [255, 220, 120]);
+    P.fixedRect(8, 12, 4, 20, [170, 174, 180]);
+    P.fixedRect(8, 16, 4, 1, [200, 60, 50]);
+    for (let y = 0; y < 8; y++) {
+      const half = Math.round(Math.sqrt(16 - (y - 3.5) ** 2));
+      P.fixedRect(17 - half, 22 + y, half * 2, 1, [224, 224, 228]);
+    }
+    block(P, 22, 9, 12, [206, 200, 190], WIN, 2);
+    P.fixedRect(12, 18, 10, 1, CO_STEEL);
+  }],
+  ['hq:7', (P) => {
+    // Automobiles: a long assembly hall, chimneys and a car on the roof sign.
+    P.fixedRect(1, 18, 30, 14, [176, 170, 164]);
+    for (let k = 0; k < 5; k++) for (let r = 0; r < 3; r++) P.fixedRect(1 + k * 6, 17 - r, 6 - r * 2, 1, [140, 146, 156]);
+    P.fixedRect(25, 6, 3, 12, [140, 70, 50]);
+    P.fixedRect(20, 9, 3, 9, [140, 70, 50]);
+    P.fixedRect(4, 9, 11, 4, [200, 40, 40]);
+    P.fixedRect(6, 7, 6, 2, [200, 40, 40]);
+    P.fixed(5, 13, DARK);
+    P.fixed(13, 13, DARK);
+    for (let k = 0; k < 4; k++) P.fixedRect(3 + k * 7, 23, 4, 3, WIN);
+    P.fixedRect(12, 26, 8, 6, [96, 100, 108]);
+  }],
+  ['hq:8', (P) => {
+    // Telecom: offices and a lattice antenna with red lights.
+    block(P, 2, 16, 20, [204, 214, 222], GLASS_D, 4);
+    for (let y = 1; y < 32; y++) {
+      const half = Math.floor((y - 1) / 8);
+      P.fixed(24 - half, y, CO_STEEL);
+      P.fixed(25 + half, y, CO_STEEL);
+      if (y % 4 === 0) P.fixedRect(24 - half, y, 2 + half * 2, 1, CO_STEEL);
+    }
+    P.fixed(24, 0, [240, 40, 40]);
+    P.fixed(25, 0, [240, 40, 40]);
+    P.fixedRect(20, 8, 3, 2, [230, 230, 236]);
+    logo(P, 6, 8, [60, 160, 220]);
+  }],
+  ['hq:9', (P) => {
+    // Health: a white laboratory with a cross and a glass wing.
+    block(P, 2, 18, 18, [240, 242, 244], [150, 200, 220], 3);
+    P.fixedRect(8, 4, 6, 6, [255, 255, 255]);
+    P.fixedRect(10, 4, 2, 6, [40, 170, 120]);
+    P.fixedRect(8, 6, 6, 2, [40, 170, 120]);
+    P.fixedRect(20, 20, 11, 12, CO_GLASS);
+    glassGrid(P, 21, 21, 9, 10, CO_GLASS, GLASS_D);
+    P.fixedRect(9, 27, 4, 5, [120, 180, 200]);
+  }],
+  ['hq:10', (P) => {
+    // Entertainment: a studio with a dome, a big screen and a star.
+    for (let y = 0; y < 8; y++) {
+      const half = Math.round(Math.sqrt(64 - (8 - y) ** 2));
+      P.fixedRect(16 - half, 12 + y, half * 2, 1, [230, 226, 236]);
+    }
+    P.fixedRect(4, 20, 24, 12, [120, 80, 150]);
+    P.fixedRect(7, 22, 18, 7, [40, 40, 60]);
+    P.fixedRect(8, 23, 16, 5, [90, 170, 230]);
+    P.fixedRect(14, 5, 4, 4, [250, 210, 60]);
+    P.fixed(16, 3, [250, 210, 60]);
+    P.fixed(13, 7, [250, 210, 60]);
+    P.fixed(18, 7, [250, 210, 60]);
+  }],
+  ['hq:11', (P) => {
+    // Technology: a slim glass tower beside a low glass campus.
+    P.fixedRect(11, 1, 10, 31, GLASS_D);
+    glassGrid(P, 12, 2, 8, 29, CO_GLASS, GLASS_D);
+    P.fixedRect(13, 0, 6, 1, [70, 200, 160]);
+    P.fixedRect(1, 22, 10, 10, [200, 210, 220]);
+    glassGrid(P, 2, 23, 8, 8, CO_GLASS, GLASS_D);
+    P.fixedRect(21, 20, 10, 12, [200, 210, 220]);
+    glassGrid(P, 22, 21, 8, 10, CO_GLASS, GLASS_D);
+    P.fixedRect(14, 4, 4, 3, [70, 200, 160]);
+  }],
+  ['co:office', (P) => {
+    block(P, 8, 16, 22, [214, 218, 224], GLASS_D, 4);
+    P.fixedRect(8, 10, 16, 1, [150, 156, 166]);
+    P.fixedRect(13, 26, 6, 6, [120, 170, 200]);
+  }],
+  ['co:refinery', (P) => {
+    P.fixedRect(4, 8, 3, 24, CO_STEEL);
+    P.fixedRect(4, 5, 3, 3, [250, 160, 40]);
+    P.fixedRect(10, 14, 5, 18, [176, 180, 186]);
+    for (const x of [18, 25]) {
+      P.fixedRect(x, 22, 6, 10, [226, 226, 230]);
+      P.fixedRect(x, 21, 6, 1, [180, 180, 186]);
+    }
+    P.fixedRect(7, 18, 11, 1, CO_STEEL);
+  }],
+  ['co:lab', (P) => {
+    block(P, 3, 26, 14, [236, 240, 244], [140, 196, 216], 2);
+    P.fixedRect(12, 10, 8, 8, [236, 240, 244]);
+    for (let y = 0; y < 4; y++) P.fixedRect(13 + y, 9 - y, 6 - 2 * y, 1, [196, 206, 216]);
+    P.fixedRect(14, 12, 4, 3, [90, 180, 150]);
+  }],
+];
+
 function drawWindmill(P: Painter, frame: number): void {
   // Tower.
   for (let y = 12; y < 32; y++) {
@@ -1386,6 +1575,11 @@ export function buildPixelAtlas(): PixelAtlas {
     P.begin(name, 32, 32);
     draw(P);
   }
+  // Company headquarters (by sector) and facilities.
+  for (const [name, draw] of COMPANY_ART) {
+    P.begin(name, 32, 32);
+    draw(P);
+  }
   // Selection ring under a picked person (flat on the ground).
   P.begin('sel', 16, 8);
   for (let x = 0; x < 16; x++) {
@@ -1415,6 +1609,7 @@ export function buildPixelAtlas(): PixelAtlas {
     P.begin(`chips:${f}`);
     drawChips(P, f);
   }
+  if (P.used() > ATLAS) throw new Error(`Atlas de pixel art cheio (${P.used()} > ${ATLAS} linhas)`);
   cached = { color: P.color, material: P.material, rects: P.rects };
   return cached;
 }

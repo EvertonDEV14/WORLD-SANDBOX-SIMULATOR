@@ -1,4 +1,5 @@
 import { DAYS_PER_YEAR } from './Clock';
+import { currencyOf } from './currency';
 import { Gov, isDemocracy, isFederal, polityDisplayName, type Polity, type Province } from './country';
 import { NAME_STYLES, makePlaceName } from './names';
 import { PFlag } from './People';
@@ -247,8 +248,12 @@ export function provinceIndependence(sim: Simulation, pr: Province, reason: stri
   const gov = sim.people.slotOf(pr.governor);
   if (gov >= 0) sim.installRuler(np, gov, 'líder da independência');
   sim.ensureParties(np);
-  if (np.currency === null && old.currency) {
-    np.currency = { ...old.currency, name: `${old.currency.name.split(' de ')[0]} de ${np.name}`, history: [], founded: sim.day, value: old.currency.value * 0.8 };
+  const parentMoney = currencyOf(sim, old);
+  if (np.currency === null && old.currency && parentMoney) {
+    // A new currency of its own (fresh histories), worth a little less than the parent's.
+    const v = parentMoney.value * 0.8;
+    np.currency = { name: `${old.currency.name.split(' de ')[0]} de ${np.name}`, plural: old.currency.plural, symbol: old.currency.symbol, code: (np.name.normalize('NFD').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 2) + old.currency.code.charAt(2)).padEnd(3, 'X'), value: v, history: [], founded: sim.day, daily: [v], monthly: [v] };
+    np.currencyUnion = -1;
   }
   np.eco.literacy = old.eco.literacy;
   np.eco.humanCapital = old.eco.humanCapital;

@@ -71,6 +71,17 @@ export interface Currency {
   /** Value at the end of each of the last years (for charts). */
   history: number[];
   founded: number;
+  /** Value on each of the last ~400 days and at the end of every month (for the charts). */
+  daily?: number[];
+  monthly?: number[];
+  /** Expected monthly change (log) from the economy, and the day-to-day volatility. */
+  drift?: number;
+  vol?: number;
+  /** All-time high and the day it was announced; day of the last currency crisis. */
+  peak?: number;
+  peakNews?: number;
+  peakDay?: number;
+  crisisDay?: number;
 }
 
 export interface CountryEconomy {
@@ -117,6 +128,12 @@ export interface CountryEconomy {
   history: { year: number; gdp: number; gdpPc: number; unemployment: number; inflation: number; pop: number }[];
   /** National food scarcity: >1 means cities are short of food (farmers respond by planting more). */
   foodIndex: number;
+  /** Central bank interest rate (annual), and the rate last announced in the news (and when). */
+  rate: number;
+  rateNews: number;
+  rateNewsDay: number;
+  /** Months left of a general strike. */
+  strike: number;
 }
 
 export function emptyEconomy(): CountryEconomy {
@@ -124,6 +141,7 @@ export function emptyEconomy(): CountryEconomy {
     gdp: 0, gdpPc: 0, growth: 0, inflation: 0.02, priceLevel: 1, unemployment: 0.05, labor: 0, employed: 0, exports: 0, imports: 0,
     agri: 0, mining: 0, industry: 0, services: 0, government: 0, revenue: 0, spending: 0, debt: 0, deficit: 0, power: 0, dev: 0,
     lifeExp: 30, literacy: 0, crisis: 0, foodBalance: 0, humanCapital: 0, infrastructure: 0.05, healthcare: 0.05, history: [], foodIndex: 1,
+    rate: 0.04, rateNews: 0.04, rateNewsDay: -100000, strike: 0,
   };
 }
 
@@ -212,6 +230,15 @@ export interface Polity {
   knownDeposits: number;
   /** Islands and continents (landmass ids) this people knows, reached by its explorers. */
   knownLands: number[];
+  /** International organisation whose common currency it uses (−1: its own currency). */
+  currencyUnion: number;
+  /** Ideology of the government (index into IDEOLOGIES in ideology.ts, −1 none) and since when. */
+  ideology: number;
+  ideoSince: number;
+  /** Support of the population for each ideology (shares summing to 1). */
+  ideoSupport: number[];
+  /** Wealth inequality (Gini 0…1) measured yearly. */
+  gini: number;
   /** Soldiers lost, civilians killed, cities taken: memory of wars against each country (id → grievance). */
   grievances: Record<string, number>;
   /** Day the people became a nation on the map (0 = not yet). */
@@ -283,6 +310,10 @@ export interface War {
   battles: number;
 }
 
+/**
+ * An international organisation (born from the economic and military blocs of earlier versions):
+ * members, treaties that deepen with time, a seat, a history — and possibly a common currency.
+ */
 export interface Bloc {
   id: number;
   name: string;
@@ -290,6 +321,32 @@ export interface Bloc {
   members: number[];
   founded: number;
   alive: boolean;
+  /** Short name (letters of the name). */
+  acronym: string;
+  /** City hosting its headquarters (settlement id). */
+  hq: number;
+  goals: string[];
+  treaties: OrgTreaties;
+  /** Common currency (a currency union), if the members adopted one. */
+  currency: Currency | null;
+  /** Interest rate of the common central bank (and the rate last announced, and when). */
+  rate: number;
+  rateNews?: number;
+  rateNewsDay?: number;
+  /** Countries that asked to join and wait for a decision. */
+  applicants: number[];
+  history: { day: number; text: string }[];
+  /** Ideology most members share (index into IDEOLOGIES, −1 none). */
+  ideology: number;
+}
+
+export interface OrgTreaties {
+  freeTrade: boolean;
+  customsUnion: boolean;
+  freeMovement: boolean;
+  jointFund: boolean;
+  commonCurrency: boolean;
+  mutualDefense: boolean;
 }
 
 // ───────────────────────────── naming ─────────────────────────────

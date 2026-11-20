@@ -12,6 +12,8 @@ import type { Settlement } from './Settlement';
 import { eraOf, fortFactor, militaryTech } from './tech';
 import { T, hasTrait, rulerWarFactor } from './traits';
 import { Building, COHORTS, Death, Job, Mem, TRAIT_COUNT, Trait } from './types';
+import { ideologyAffinity, ideologyName, warLust } from './ideology';
+import { currencyOf } from './currency';
 
 /**
  * Relations between countries and the wars between them.
@@ -93,6 +95,8 @@ export function diplomacyMonthly(sim: Simulation): void {
     let target = 0;
     if (isDemocracy(a.gov) && isDemocracy(b.gov)) target += 18;
     else if (isDemocracy(a.gov) !== isDemocracy(b.gov) && a.stage >= 3 && b.stage >= 3) target -= 12;
+    // Kindred regimes get along; communists, fascists and liberals distrust each other.
+    if (a.stage >= 3 && b.stage >= 3) target += 14 * ideologyAffinity(a.ideology, b.ideology);
     if (a.culture === b.culture) target += 12;
     if (r.trade) target += 15;
     if (r.alliance) target += 25;
@@ -117,7 +121,7 @@ export function diplomacyMonthly(sim: Simulation): void {
     const eraA = eraOf(capA.tech);
     const eraB = eraOf(capB.tech);
     // Trade agreements.
-    if (!r.trade && !r.embargo && r.opinion > 10 && a.stage >= 3 && b.stage >= 3 && a.currency && b.currency && sim.rng.chance(0.015)) {
+    if (!r.trade && !r.embargo && r.opinion > 10 && a.stage >= 3 && b.stage >= 3 && currencyOf(sim, a) && currencyOf(sim, b) && sim.rng.chance(0.015)) {
       r.trade = true;
       const big = a.eco.gdp + b.eco.gdp > 5e10;
       sim.events.news(sim.day, 'diplomacy', `${polityDisplayName(a)} e ${polityDisplayName(b)} assinam acordo comercial e reduzem tarifas.`, (capA.x + capB.x) / 2, (capA.y + capB.y) / 2, big ? 1 : 0, {
@@ -157,7 +161,7 @@ export function diplomacyMonthly(sim: Simulation): void {
     ] as [Polity, Polity][]) {
       if (sim.day - att.lastWarDay < DAYS_PER_YEAR * 6) continue;
       if (att.army.strength < def.army.strength * 1.15 && !alliesHelp(sim, att, def)) continue;
-      const aggr = 1 + aggressionOf(sim, att) * 1.5 + (isAutocracy(att.gov) ? 0.4 : 0) - (isDemocracy(att.gov) && isDemocracy(def.gov) ? 0.8 : 0);
+      const aggr = 1 + aggressionOf(sim, att) * 1.5 + (isAutocracy(att.gov) ? 0.4 : 0) - (isDemocracy(att.gov) && isDemocracy(def.gov) ? 0.8 : 0) + warLust(att) - (sim.sameBloc(att.id, def.id) ? 0.5 : 0);
       const hostility = r.opinion < -40 ? 1 : r.opinion < -15 ? 0.15 : 0;
       const claim = att.claims.some((id) => sim.settlements[id]?.polity === def.id);
       // The ruler's character weighs heavily: pacifists rarely start wars, the mad start them for nothing.
@@ -203,6 +207,7 @@ function warCause(sim: Simulation, att: Polity, def: Polity, claim: boolean): st
   for (const dep of wants) {
     if ((def.knownDeposits & (1 << dep)) !== 0 && (att.knownDeposits & (1 << dep)) === 0) return `controle das reservas de ${DEPOSITS[dep].name.toLowerCase()}`;
   }
+  if (att.stage >= 3 && def.stage >= 3 && ideologyAffinity(att.ideology, def.ideology) <= -1) return `conflito ideológico (${ideologyName(att.ideology).toLowerCase()} contra ${ideologyName(def.ideology).toLowerCase()})`;
   if (isDemocracy(att.gov) !== isDemocracy(def.gov) && att.stage >= 3 && def.stage >= 3) return 'conflito ideológico entre os dois regimes';
   if ((att.grievances[String(def.id)] ?? 0) > 5) return 'rivalidade histórica';
   return 'expansão territorial';
@@ -533,46 +538,6 @@ function finishWar(sim: Simulation, war: War, winner: number, why: string): void
     if (p && p.alive && p.settlements.filter((sid) => sim.settlements[sid]?.alive).length === 0) dissolve(sim, p, 'conquistado na guerra');
   }
   sim.paletteVersion++;
-}
-
-/** Yearly: groups of friendly trading nations form economic blocs; allies form pacts. */
-export function blocsYearly(sim: Simulation): void {
-  const countries = sim.polities.filter((p) => p.alive && p.stage >= 3 && (sim.settlements[p.capital] ? eraOf(sim.settlements[p.capital]!.tech) >= 10 : false));
-  for (const p of countries) {
-    if (sim.blocs.some((b) => b.alive && b.kind === 'economico' && b.members.includes(p.id))) continue;
-    const partners = countries.filter((o) => {
-      if (o === p) return false;
-      const r = sim.relations.get(relKey(p.id, o.id));
-      return !!r && r.trade && r.opinion > 30 && !sim.blocs.some((b) => b.alive && b.kind === 'economico' && b.members.includes(o.id));
-    });
-    if (partners.length < 2 || !sim.rng.chance(0.15)) continue;
-    const members = [p, ...partners.slice(0, 6)];
-    const cap = sim.settlements[p.capital];
-    const bloc: Bloc = { id: sim.blocs.length, name: `${sim.rng.pick(['Mercado Comum', 'União Econômica', 'Comunidade Econômica', 'Zona de Livre Comércio'])} de ${cap ? cap.name : p.name}`, kind: 'economico', members: members.map((m) => m.id), founded: sim.day, alive: true };
-    sim.blocs.push(bloc);
-    for (const a of members) for (const b of members) if (a !== b) getRelation(sim, a.id, b.id).trade = true;
-    sim.events.news(sim.day, 'diplomacy', `Nasce o ${bloc.name}, bloco econômico formado por ${members.map((m) => m.name).join(', ')}.`, cap ? cap.x : 0, cap ? cap.y : 0, 2, {
-      country: p.id,
-      headline: `Nasce o bloco ${bloc.name}`,
-    });
-  }
-  // Military pacts among allies.
-  for (const p of countries) {
-    if (sim.blocs.some((b) => b.alive && b.kind === 'militar' && b.members.includes(p.id))) continue;
-    const allies = countries.filter((o) => o !== p && sim.relations.get(relKey(p.id, o.id))?.alliance && !sim.blocs.some((b) => b.alive && b.kind === 'militar' && b.members.includes(o.id)));
-    if (allies.length < 2 || !sim.rng.chance(0.2)) continue;
-    const members = [p, ...allies.slice(0, 6)];
-    const cap = sim.settlements[p.capital];
-    const bloc: Bloc = { id: sim.blocs.length, name: `Pacto de ${cap ? cap.name : p.name}`, kind: 'militar', members: members.map((m) => m.id), founded: sim.day, alive: true };
-    sim.blocs.push(bloc);
-    sim.events.news(sim.day, 'diplomacy', `${members.map((m) => m.name).join(', ')} assinam o ${bloc.name}, uma aliança militar.`, cap ? cap.x : 0, cap ? cap.y : 0, 2, { country: p.id, headline: `Assinado o ${bloc.name}` });
-  }
-  for (const b of sim.blocs) {
-    if (!b.alive) continue;
-    b.members = b.members.filter((id) => sim.polities[id]?.alive);
-    if (b.members.length < 2) b.alive = false;
-  }
-  void PFlag;
 }
 
 /** Starts a war of independence when a province secedes from its country. */

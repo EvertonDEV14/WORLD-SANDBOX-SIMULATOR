@@ -11,6 +11,9 @@ import { COHORTS, JOB_COUNT, Job } from './types';
 import { hasMiningCenter } from './mining';
 import { nationalPower } from './power';
 import { cityCap } from './rules';
+import { currencyMonthly, currencyOf, shockCurrency, yearChange } from './currency';
+import { ideologyProductivity } from './ideology';
+import { tradeBonus } from './orgs';
 
 /**
  * National economies.
@@ -59,7 +62,7 @@ function eraScale(era: number): number {
 export function countryProductivity(p: Polity, era: number): number {
   const e = p.eco;
   const capital = 0.55 * e.humanCapital + 0.45 * e.infrastructure;
-  return ERA_PRODUCTIVITY[era] * (0.1 + 0.9 * Math.pow(clamp01(capital), 1.6)) * (e.crisis > 0 ? 0.93 : 1);
+  return ERA_PRODUCTIVITY[era] * (0.1 + 0.9 * Math.pow(clamp01(capital), 1.6)) * (e.crisis > 0 ? 0.93 : 1) * ideologyProductivity(p, era);
 }
 
 /** Value of the minerals a settlement's mines extract per year (Int$). */
@@ -139,7 +142,7 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
     // Sovereign default: creditors take a large loss and the country goes through a hard crisis.
     e.debt *= 0.35;
     debtRatio *= 0.35;
-    if (p.currency) p.currency.value *= 0.6;
+    shockCurrency(sim, p, 0.6);
     sim.events.news(sim.day, 'economy', `${polityDisplayName(p)} não consegue pagar seus credores e declara moratória da dívida pública.`, cap.x, cap.y, 2, {
       country: p.id,
       headline: `${p.name} declara moratória`,
@@ -172,7 +175,9 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const atWarNow = sim.warStatus(p.id) !== 0;
   // Before mass industry nearly everyone works for themselves (crafts, trade, odd jobs).
   const selfEmployed = era < 10 ? 0.14 : 0;
-  const absorb = clamp((0.62 + 0.36 * e.dev + 0.08 * urbanShare + selfEmployed - (e.crisis > 0 ? 0.14 : 0) - (atWarNow ? 0.05 : 0)) * (era >= 7 ? 1 : 0.75), 0.3, 0.985);
+  // Expensive credit (a high real interest rate) holds back hiring.
+  const tight = era >= 9 ? clamp(e.rate - e.inflation - 0.02, 0, 0.1) : 0;
+  const absorb = clamp((0.62 + 0.36 * e.dev + 0.08 * urbanShare + selfEmployed - (e.crisis > 0 ? 0.14 : 0) - (atWarNow ? 0.05 : 0) - 0.6 * tight) * (era >= 7 ? 1 : 0.75), 0.3, 0.985);
   const svcProductivity = P * (0.35 + 0.45 * e.dev);
   const formalJobs = compJobs + govJobs + miningJobs;
   let scale = 1;
@@ -212,29 +217,36 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const dev = e.dev;
 
   // ── trade ──
-  e.exports = (corp ? corp.exports : 0) + e.mining * 0.35 + Math.max(0, e.foodBalance) * FOOD_PRICE;
-  e.imports = (corp ? corp.imports : 0) + Math.max(0, -e.foodBalance) * FOOD_PRICE + (era >= 10 && (p.knownDeposits & (1 << Deposit.OIL)) === 0 ? e.gdp * 0.03 : 0);
+  // The exchange rate: a currency that fell over the last year makes exports cheap abroad and
+  // imports dear at home; a strong one does the opposite. Unions and free trade open markets.
+  const money = currencyOf(sim, p);
+  const fx = money ? clamp(Math.log(yearChange(money)), -1, 1) : 0;
+  const open = tradeBonus(sim, p);
+  e.exports = ((corp ? corp.exports : 0) + e.mining * 0.35 + Math.max(0, e.foodBalance) * FOOD_PRICE) * Math.exp(-0.5 * fx) * open;
+  e.imports = ((corp ? corp.imports : 0) + Math.max(0, -e.foodBalance) * FOOD_PRICE + (era >= 10 && (p.knownDeposits & (1 << Deposit.OIL)) === 0 ? e.gdp * 0.03 : 0)) * Math.exp(0.6 * fx);
 
   // ── prices, money and debt ──
   const shock = sim.oilShock > 0 && (p.knownDeposits & (1 << Deposit.OIL)) === 0 ? 0.06 : 0;
   const printing = pol.printing * Math.max(0, deficit) / Math.max(1, e.gdp);
-  let target = 0.02 + printing * 6 + (atWar ? 0.05 : 0) + (e.crisis > 0 ? 0.04 : 0) + Math.max(0, 0.04 - e.unemployment) * 1.5 - Math.max(0, -e.growth) * 0.3 + shock;
+  // Monetary policy: a real interest rate above neutral cools prices, one below heats them.
+  const realGap = clamp(e.rate - e.inflation - 0.02, -0.05, 0.1);
+  let target = 0.02 + printing * 6 + (atWar ? 0.05 : 0) + (e.crisis > 0 ? 0.04 : 0) + Math.max(0, 0.04 - e.unemployment) * 1.5 - Math.max(0, -e.growth) * 0.3 + shock - 0.25 * fx - (era >= 9 ? 0.5 * realGap : 0);
   if (era < 7) target = 0.01 + printing * 2;
   e.inflation = clamp(e.inflation + (target - e.inflation) * 0.12, -0.05, 4);
   e.priceLevel *= 1 + e.inflation / 12;
   if (e.priceLevel > 1e6) {
     // Monetary reform: a new currency replaces the one inflation destroyed.
     e.priceLevel = 1;
-    if (p.currency) p.currency.value = 1;
+    if (p.currency && p.currencyUnion < 0) {
+      p.currency.value = 1;
+      p.currency.peak = 1;
+    }
     sim.events.news(sim.day, 'economy', `${polityDisplayName(p)} corta zeros da moeda e lança um novo dinheiro após anos de hiperinflação.`, cap.x, cap.y, 1, { country: p.id, headline: `Reforma monetária em ${p.name}` });
   }
-  if (p.currency) {
-    const tradeBal = (e.exports - e.imports) / Math.max(1, e.gdp);
-    const drift = (0.025 - e.inflation + 0.15 * tradeBal + (e.crisis > 0 ? -0.12 : 0)) / 12;
-    p.currency.value = clamp(p.currency.value * Math.exp(drift), 1e-6, 1e4);
-  }
+  currencyMonthly(sim, p, (e.exports - e.imports) / Math.max(1, e.gdp), debtRatio, atWar);
+  if (e.strike > 0) e.strike--;
   if (e.inflation > 0.5 && sim.rng.chance(0.08)) {
-    sim.events.news(sim.day, 'economy', `A inflação dispara em ${p.name} e chega a ${Math.round(e.inflation * 100)}% ao ano; a ${p.currency?.name ?? 'moeda'} derrete.`, cap.x, cap.y, 2, {
+    sim.events.news(sim.day, 'economy', `A inflação dispara em ${p.name} e chega a ${Math.round(e.inflation * 100)}% ao ano; a ${money?.name ?? 'moeda'} derrete.`, cap.x, cap.y, 2, {
       country: p.id,
       headline: `Hiperinflação em ${p.name}`,
     });
@@ -447,7 +459,7 @@ export function startCrisis(sim: Simulation, p: Polity, cause: string, months = 
   if (!cap || e.crisis > 0) return;
   e.crisis = months > 0 ? months : 8 + sim.rng.int(14);
   e.gdp *= 0.95;
-  if (p.currency) p.currency.value *= 0.8;
+  shockCurrency(sim, p, 0.8);
   p.approval = Math.max(0.05, p.approval - 0.1);
   sim.events.news(sim.day, 'economy', `Crise econômica atinge ${polityDisplayName(p)}, provocada por ${cause}. Empresas cortam vagas e o desemprego sobe.`, cap.x, cap.y, e.gdp > 1e10 ? 2 : 1, {
     country: p.id,

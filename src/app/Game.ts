@@ -798,6 +798,20 @@ export class Game {
       }
     }
     if (best >= 0) return { kind: 'animal', id: an[best].uid, x: an[best].x, y: an[best].y };
+    // Company buildings: the click must land on the drawing (it stands on its base).
+    let co: { id: number; x: number; y: number } | null = null;
+    let cd = Infinity;
+    for (const b of this.scene.movers.companySpots) {
+      const dx = Math.abs(w.x - b.x);
+      const dy = b.y - w.y;
+      if (dx > b.size * 0.45 || dy < -b.size * 0.08 || dy > b.size * 0.95) continue;
+      const d = dx + Math.abs(dy - b.size * 0.45);
+      if (d < cd) {
+        cd = d;
+        co = b;
+      }
+    }
+    if (co) return { kind: 'company', id: co.id, x: co.x, y: co.y };
     const s = nearestSettlement(this.sim, w.x, w.y, Math.max(0.8, 16 * px));
     if (s) return { kind: 'settlement', id: s.id, x: s.x, y: s.y };
     return { kind: 'tile', id: Math.floor(w.y) * this.world.w + Math.floor(w.x), x: Math.floor(w.x), y: Math.floor(w.y) };

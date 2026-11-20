@@ -309,3 +309,26 @@ article.news.i3 h4 a { color: #f0d488; }
 .sel-bar b { color: #f4c542; margin-right: 4px; }
 .sel-bar select { max-width: 190px; }
 .sel-bar .btn.active { border-color: var(--accent); background: var(--accent-soft); }
+
+/* ── money, organisations and ideologies ── */
+.mchart { width: 100%; height: auto; display: block; margin: 6px 0 4px; }
+.mchart .grid { stroke: var(--line); stroke-width: 1; }
+.mchart .base { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; opacity: 0.7; }
+.mchart .lbl { fill: var(--muted); font-size: 11px; }
+.chg.up { color: #3fa66b; font-weight: 600; }
+.chg.down { color: var(--bad); font-weight: 600; }
+.quote { display: flex; align-items: baseline; gap: 8px; margin: 6px 0; }
+.quote small { display: block; color: var(--muted); }
+.quote b { font-size: 26px; margin-right: 6px; }
+button.chip { background: transparent; cursor: pointer; margin: 2px 3px 2px 0; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.off { opacity: 0.45; }
+.conv { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+.conv label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
+.conv input, .conv select { min-width: 140px; max-width: 100%; }
+.conv-out { font-size: 16px; }
+.org-members { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.card-row.org { padding-bottom: 8px; }
+.ideo { display: inline-flex; align-items: center; gap: 4px; }
+.bar { display: inline-block; width: 70px; height: 6px; background: var(--line); border-radius: 3px; margin-left: 6px; vertical-align: middle; overflow: hidden; }
+.bar i { display: block; height: 100%; }

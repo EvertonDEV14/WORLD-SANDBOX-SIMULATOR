@@ -7,6 +7,7 @@ import { findLeaderCandidate, partyIdeology, setRuler } from './politics';
 import { appointGovernor } from './provinces';
 import type { Simulation } from './Simulation';
 import { Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
+import { currencyOf, shockCurrency } from './currency';
 
 /**
  * Elections in democracies. Voters are the simulated people themselves: each one leans left or
@@ -272,12 +273,12 @@ export function holdElection(sim: Simulation, p: Polity, early: boolean): void {
   if (change) text += ` É uma mudança de governo: o ${sim.parties[wasRuling]?.name ?? 'partido anterior'} deixa o poder.`;
   if (early) text += ' A eleição foi antecipada.';
   // Markets react to the economic programme of the winner.
-  if (p.currency && change) {
+  if (currencyOf(sim, p) && change) {
     if (winnerParty.econ > 0.3) {
-      p.currency.value *= 1.03;
+      shockCurrency(sim, p, 1.03);
       text += ' Os mercados reagem com otimismo.';
     } else if (winnerParty.econ < -0.5) {
-      p.currency.value *= 0.96;
+      shockCurrency(sim, p, 0.96);
       text += ' Os mercados reagem com apreensão.';
     }
   }

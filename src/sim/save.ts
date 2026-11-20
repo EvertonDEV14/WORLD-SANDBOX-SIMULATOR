@@ -1,3 +1,4 @@
+import { migrateBloc } from './orgs';
 import { Rng } from '../core/rng';
 import { World, type WorldBuffers } from '../world/World';
 import { Animals } from './animals';
@@ -250,6 +251,7 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   sim.parties = arr('parties');
   sim.wars = arr('wars');
   sim.blocs = arr('blocs');
+  for (const b of sim.blocs) migrateBloc(sim, b);
   sim.companies = arr('companies');
   sim.roadEdges = arr('roadEdges');
   sim.roadQueue = arr('roadQueue');

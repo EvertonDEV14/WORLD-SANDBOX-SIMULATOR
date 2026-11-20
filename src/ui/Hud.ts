@@ -17,6 +17,7 @@ import { DEPOSITS } from '../world/resources';
 import { compact, confirmClick, esc, h, isSandboxed, num } from './dom';
 import { flagSvg } from './flags';
 import { WINDOWS, animalPanel, cityEconomyHtml, companyPanel, countryPanel, personModernHtml, windowHtml, type WindowState } from './modern';
+import { convertText } from './finance';
 import { WORLD_TABS, personPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
 import { personGodHtml } from './traitsUi';
 
@@ -140,12 +141,12 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Animais', icon: 'paw', items: [{ tool: T('animal') }, { win: 'favorites' }] },
   { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'favorites' }, { layer: 'population' }] },
   { name: 'Civilizações', icon: 'temple', items: [{ tool: T('human') }, { tool: T('village') }, { tool: T('eraseCity') }, { win: 'countries' }, { win: 'stats' }] },
-  { name: 'Países', icon: 'flag', items: [{ tool: T('selectCountry') }, { win: 'countries' }, { layer: 'political' }, { win: 'relations' }] },
+  { name: 'Países', icon: 'flag', items: [{ tool: T('selectCountry') }, { win: 'countries' }, { layer: 'political' }, { win: 'relations' }, { win: 'orgs' }] },
   { name: 'Cidades', icon: 'city', items: [{ tool: T('eraseCity') }, { win: 'cities' }] },
   { name: 'Recursos', icon: 'gem', items: [{ tool: T('deposit') }, { layer: 'resources' }] },
   { name: 'Clima', icon: 'cloud', items: [{ tool: T('warm') }, { tool: T('cool') }, { tool: T('wet') }, { tool: T('dry') }, { tool: T('drought') }, { tool: T('coldwave') }, { tool: T('heatwave') }, { layer: 'temperature' }] },
-  { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'companies' }] },
-  { name: 'Política', icon: 'vote', items: [{ win: 'elections' }, { win: 'countries' }] },
+  { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'currencies' }, { win: 'companies' }, { win: 'orgs' }] },
+  { name: 'Política', icon: 'vote', items: [{ win: 'elections' }, { win: 'ideologies' }, { win: 'countries' }, { win: 'orgs' }] },
   { name: 'Guerras', icon: 'swords', items: [{ win: 'relations' }] },
   { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('epidemic') }] },
   { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
@@ -595,7 +596,7 @@ export class Hud {
   }
 
   private onPanelClick(e: Event): void {
-    const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-tab],[data-act],[data-goto]');
+    const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-tab],[data-act],[data-goto],[data-open-window]');
     if (!target || target.tagName === 'SELECT') return;
     this.follow(target);
   }
@@ -802,6 +803,10 @@ export class Hud {
       if (sel) g.goTo(sel.x, sel.y, Math.max(g.camera.zoom, sel.kind === 'person' || sel.kind === 'animal' ? 120 : sel.kind === 'settlement' ? 26 : sel.kind === 'polity' ? 6 : 14));
       return;
     }
+    if (d.openWindow !== undefined) {
+      this.windowNav(target);
+      return;
+    }
     if (d.act) {
       void this.act(d.act, target);
       return;
@@ -959,8 +964,12 @@ export class Hud {
       body,
     );
     body.addEventListener('click', (e) => {
-      const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-goto],[data-preset]');
+      const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-goto],[data-preset],[data-win-filter],[data-win-sub],[data-win-period],[data-open-window]');
       if (!target) return;
+      if (target.dataset.openWindow !== undefined || target.dataset.winFilter !== undefined || target.dataset.winSub !== undefined || target.dataset.winPeriod !== undefined) {
+        this.windowNav(target);
+        return;
+      }
       if (target.dataset.preset !== undefined) {
         const preset = RULE_PRESETS[Number(target.dataset.preset)];
         Object.assign(this.game.sim.config.rules, preset.rules);
@@ -971,7 +980,21 @@ export class Hud {
       }
       this.follow(target);
     });
+    const onConv = (e: Event): void => {
+      const t = e.target as HTMLInputElement;
+      const k = t.dataset.conv;
+      if (!k) return;
+      const conv = this.winState.conv ?? { amount: 100, from: '', to: '' };
+      if (k === 'amount') conv.amount = Math.max(0, Number(t.value) || 0);
+      else if (k === 'from') conv.from = t.value;
+      else if (k === 'to') conv.to = t.value;
+      this.winState.conv = conv;
+      const out = body.querySelector<HTMLElement>('[data-conv-out]');
+      if (out) out.textContent = convertText(this.game.sim, conv);
+    };
+    body.addEventListener('change', onConv);
     body.addEventListener('input', (e) => {
+      onConv(e);
       const t = e.target as HTMLInputElement;
       const key = t.dataset.rule as keyof WorldRules | undefined;
       if (!key) return;
@@ -996,6 +1019,9 @@ export class Hud {
     if (!body || !tabsEl) return;
     // Controls of the rules window are live: rebuild only on demand.
     if (this.winId === 'rules' && !force) return;
+    // Never rebuild under the player's fingers (the currency converter's fields).
+    const active = document.activeElement;
+    if (!force && active && body.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) return;
     if (this.winId === 'selection') this.winState.picked = Array.from(this.game.picked);
     const { tabs, html } = windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
@@ -1012,6 +1038,19 @@ export class Hud {
     const scroll = body.scrollTop;
     body.innerHTML = full;
     body.scrollTop = scroll;
+  }
+
+  /** Navigation inside a window (and between windows): filters, tabs, chart periods. */
+  private windowNav(target: HTMLElement): void {
+    const d = target.dataset;
+    if (d.openWindow !== undefined && (this.modalKind !== 'window' || this.winId !== d.openWindow)) this.openWindow(d.openWindow);
+    if (d.winFilter !== undefined) this.winState.filter = d.winFilter;
+    if (d.winSub !== undefined) this.winState.sub = Number(d.winSub);
+    if (d.winPeriod !== undefined) this.winState.period = d.winPeriod;
+    this.worldHtml = '';
+    this.refreshWindow(true);
+    const body = this.modalBack?.querySelector<HTMLElement>('.panel-body');
+    if (body && (d.winFilter !== undefined || d.winSub !== undefined)) body.scrollTop = 0;
   }
 
   // ───────────────────────────── world window ─────────────────────────────

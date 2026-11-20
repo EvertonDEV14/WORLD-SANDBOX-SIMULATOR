@@ -16,6 +16,11 @@ import { DISTRICT_NAMES } from '../world/World';
 import { compact, esc, meter, num, pct, sparkline } from './dom';
 import { flagSvg } from './flags';
 import type { PanelView } from './panels';
+import { countryCurrencyHtml, countryOrgsHtml, currencyWindowHtml, lineChart, orgsWindowHtml } from './finance';
+import { currencyOf, formatValue } from '../sim/currency';
+import { orgDo } from '../sim/orgNames';
+import { IDEOLOGIES, civilRights, ideologyName as ideoName } from '../sim/ideology';
+import { PLANT_NAMES } from '../sim/business';
 
 /**
  * The modern side of the interface: countries, cities, companies, animals, the news center,
@@ -112,8 +117,9 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
       ['Território', `${num(Math.round(territory(sim, p)))} km²`],
       ['Cidades', num(p.settlements.length)],
       ['Estados', num(p.provinces.length)],
-      ['Moeda', p.currency ? `${esc(p.currency.name)} (${esc(p.currency.code)})` : '—'],
-      ['Ideologia no poder', party ? esc(partyIdeology(party)) : esc(GOV_NAMES[p.gov])],
+      ['Moeda', countryCurrencyHtml(sim, p.id)],
+      ['Ideologia no poder', ideologyBadge(p.ideology) + (party ? ` <span class="note">${esc(party.name)} · ${esc(partyIdeology(party))}</span>` : '')],
+      ['Organizações', countryOrgsHtml(sim, p.id)],
       ['Aprovação do governo', `${pct(p.approval)}${meter(p.approval)}`],
       ['Era', esc(ERA_NAMES[countryEra(sim, p)])],
       ['Cultura', esc(sim.cultures[p.culture]?.name ?? '')],
@@ -151,13 +157,19 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
       ['Poder econômico', `${num(e.power, 1)}${meter(e.power / 100)}`],
       ['Situação', e.crisis > 0 ? '<b style="color:var(--bad)">em crise</b>' : e.growth > 0.04 ? 'em expansão' : e.growth < 0 ? 'em recessão' : 'estável'],
     ]);
-    if (p.currency) {
-      html += sec('Moeda');
+    const money0 = currencyOf(sim, p);
+    if (money0) {
+      const union = p.currencyUnion >= 0 ? sim.blocs[p.currencyUnion] : null;
+      html += sec('Moeda e banco central');
       html += kv([
-        ['Nome', `${esc(p.currency.name)} (${esc(p.currency.symbol)})`],
-        ['Valor', `${p.currency.value.toLocaleString('pt-BR', { maximumSignificantDigits: 4 })} Int$`],
+        ['Moeda', countryCurrencyHtml(sim, p.id)],
+        ['Símbolo', esc(money0.symbol)],
+        ['Emissor', union && union.currency === money0 ? `Banco central ${esc(orgDo(union))} (moeda comum)` : `Banco central de ${esc(p.name)}`],
+        ['Juros básicos', `${num(e.rate * 100, 1)}% ao ano`],
+        ['Juro real', `${num((e.rate - e.inflation) * 100, 1)}%`],
       ]);
-      if (p.currency.history.length > 2) html += sparkline(p.currency.history);
+      const hist = money0.monthly && money0.monthly.length > 2 ? money0.monthly.slice(-120) : money0.history;
+      if (hist.length > 2) html += lineChart([...hist, money0.value], [hist === money0.history ? 'anos atrás' : `${Math.round(hist.length / 12)} anos atrás`, 'hoje'], formatValue);
     }
     html += sec('Recursos minerais explorados');
     const deps = DEPOSITS.filter((d) => d.id > 0 && (p.knownDeposits & (1 << d.id)) !== 0).map((d) => d.name);
@@ -175,6 +187,16 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
       ['Imigração', `${pct(p.policy.immigration)}${meter(p.policy.immigration)}`],
       ['Serviço militar', p.policy.conscription ? 'obrigatório' : 'voluntário'],
     ]);
+    html += sec('Ideologia');
+    const idef = p.ideology >= 0 ? IDEOLOGIES[p.ideology] : null;
+    html += kv([
+      ['No poder', `${ideologyBadge(p.ideology)}${p.ideoSince ? ` <span class="note">desde ${yearOf(p.ideoSince)}</span>` : ''}`],
+      ['O que defende', idef ? esc(idef.desc) : 'Costumes e tradição dos antepassados.'],
+      ['Efeitos', idef ? esc(idef.effects) : '—'],
+      ['Direitos civis', `${pct(civilRights(p))}${meter(civilRights(p))}`],
+      ['Desigualdade (Gini)', `${num(p.gini ?? 0, 2)}${meter(p.gini ?? 0, false)}`],
+    ]);
+    html += `<div class="sub">Apoio da população</div>${supportBars(p.ideoSupport)}`;
     html += sec('Orçamento');
     html += `<ul class="rows">${SPENDING.map((n, k) => `<li><span>${esc(n)}</span><span>${pct(p.policy.spend[k])}${meter(p.policy.spend[k] * 3)}</span></li>`).join('')}</ul>`;
     if (isDemocracy(p.gov)) {
@@ -299,10 +321,11 @@ export function companyPanel(sim: Simulation, id: number): PanelView | null {
   const def = SECTORS[c.sector];
   let html = kv([
     ['Setor', esc(def.name)],
-    ['Sede', `${sLink(sim, c.hq)} · ${cLink(sim, c.country)}`],
+    ['Controle', c.state ? '<b>Estatal</b> (pertence ao governo)' : 'Privada'],
+    ['Sede', `${sLink(sim, c.hq)} · ${cLink(sim, c.country)}<br><span class="note">${['escritórios', 'edifício-sede', 'torre corporativa / campus'][c.hqLevel ?? 0]}${c.leader ? ' · líder mundial do setor' : ''}</span>`],
     ['Fundação', `${formatDate(c.founded)}${c.founder ? `<br><span class="note">por ${pLink(sim, c.founder)}</span>` : ''}`],
     ['Presidente', pLink(sim, c.ceo)],
-    ['Situação', c.alive ? (c.distress > 2 ? '<b style="color:var(--bad)">em dificuldades</b>' : 'ativa') : `fechada em ${formatDate(c.closed)}`],
+    ['Situação', c.alive ? (c.crisis || c.distress > 2 ? '<b style="color:var(--bad)">em crise financeira</b>' : 'ativa') : `fechada em ${formatDate(c.closed)}`],
     ['Funcionários', num(Math.round(c.employees))],
     ['Faturamento anual', money(c.revenue)],
     ['Lucro anual', money(c.profit)],
@@ -313,6 +336,9 @@ export function companyPanel(sim: Simulation, id: number): PanelView | null {
     ['Dívidas', money(c.debt)],
   ]);
   if (c.branches.length > 0) html += sec('Filiais no exterior') + c.branches.map((b) => cLink(sim, b)).join(' · ');
+  const plants = (c.plants ?? []).filter((pl) => sim.settlements[pl.city]?.alive);
+  if (plants.length > 0) html += sec('Unidades (visíveis no mapa)') + `<ul class="rows">${plants.map((pl) => `<li><span>${esc(PLANT_NAMES[pl.kind] ?? 'Unidade')} em ${sLink(sim, pl.city)}</span><span class="note">${cLink(sim, pl.country)} · desde ${yearOf(pl.opened)}</span></li>`).join('')}</ul>`;
+  if (c.products && c.products.length > 0) html += sec('Produtos lançados') + `<div class="chips">${c.products.slice().reverse().map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
   const rivals = sim.companies.filter((o) => o.alive && o !== c && o.sector === c.sector).sort((a, b) => b.marketValue - a.marketValue).slice(0, 6);
   if (rivals.length > 0) html += sec('Concorrentes') + `<ul class="rows">${rivals.map((o) => `<li><span>${coLink(sim, o.id)} <span class="note">${esc(sim.polities[o.country]?.name ?? '')}</span></span><span>${money(o.marketValue)}</span></li>`).join('')}</ul>`;
   html += sec('História') + (c.history.length > 0 ? `<ul class="chron">${c.history.slice().reverse().map((h) => `<li><small>${esc(formatDate(h.day))}</small>${esc(h.text)}</li>`).join('')}</ul>` : note('—'));
@@ -360,6 +386,9 @@ export interface WindowState {
   filter: string;
   /** People picked on the map (for the selection window). */
   picked?: number[];
+  /** Currency window: chart period and converter inputs. */
+  period?: string;
+  conv?: { amount: number; from: string; to: string };
 }
 
 export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
@@ -370,6 +399,9 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'companies', label: 'Empresas', subtitle: 'As maiores empresas do mundo' },
   { id: 'elections', label: 'Eleições', subtitle: 'Resultados e próximas eleições' },
   { id: 'relations', label: 'Relações internacionais', subtitle: 'Guerras, alianças, acordos e blocos' },
+  { id: 'currencies', label: 'Moedas e câmbio', subtitle: 'Cotações, gráficos, conversor e bancos centrais' },
+  { id: 'orgs', label: 'Organizações internacionais', subtitle: 'Membros, tratados, sedes, moedas comuns e histórias' },
+  { id: 'ideologies', label: 'Ideologias', subtitle: 'Governos, apoio popular e efeitos de cada ideologia' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
   { id: 'selection', label: 'Seleção', subtitle: 'Os humanos que você selecionou' },
@@ -387,6 +419,12 @@ function newsItem(sim: Simulation, e: SimEvent): string {
 
 export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs: string[]; html: string } {
   switch (id) {
+    case 'currencies':
+      return currencyWindowHtml(sim, st);
+    case 'orgs':
+      return orgsWindowHtml(sim, st);
+    case 'ideologies':
+      return ideologiesWindowHtml(sim);
     case 'selection': {
       const p = sim.people;
       const slots = (st.picked ?? []).map((u) => p.slotOf(u)).filter((i) => i >= 0);
@@ -567,4 +605,39 @@ export function personModernHtml(sim: Simulation, uid: number): string {
 
 export function ideologyOf(econ: number, social: number): string {
   return ideologyName(econ, social);
+}
+
+// ───────────────────────────── ideologies ─────────────────────────────
+
+/** Coloured badge with the name of an ideology. */
+export function ideologyBadge(id: number): string {
+  if (id < 0 || id >= IDEOLOGIES.length) return '<span class="note">Tradição tribal</span>';
+  const d = IDEOLOGIES[id];
+  return `<span class="ideo"><i class="swatch" style="background:rgb(${d.color.join(',')})"></i>${esc(d.name)}</span>`;
+}
+
+/** Bars of popular support for each ideology, largest first. */
+function supportBars(support: number[] | undefined): string {
+  if (!support || support.every((v) => v === 0)) return note('Ainda não medido (calculado uma vez por ano).');
+  const rows = support.map((v, k) => [k, v] as [number, number]).filter(([, v]) => v >= 0.005).sort((a, b) => b[1] - a[1]);
+  return `<ul class="rows">${rows.map(([k, v]) => `<li><span>${ideologyBadge(k)}</span><span>${pct(v)}<span class="bar"><i style="width:${Math.round(v * 100)}%;background:rgb(${IDEOLOGIES[k].color.join(',')})"></i></span></span></li>`).join('')}</ul>`;
+}
+
+/** The ideologies window: what each one stands for, who governs with it and where it has support. */
+function ideologiesWindowHtml(sim: Simulation): { tabs: string[]; html: string } {
+  const states = sim.polities.filter((p) => p.alive && p.stage >= 3);
+  let html = note('A ideologia de cada governo vem da forma de governo e do partido no poder; o apoio popular a cada ideia nasce das condições do país — desigualdade, desemprego, escolaridade, religiosidade, guerras perdidas, crises, repressão — e da influência de aliados e parceiros comerciais. Movimentos fortes em tempos de crise podem tomar o poder.');
+  for (const d of IDEOLOGIES) {
+    const ruled = states.filter((p) => p.ideology === d.id);
+    let supportSum = 0;
+    let n = 0;
+    for (const p of states) {
+      if (!p.ideoSupport) continue;
+      supportSum += p.ideoSupport[d.id] ?? 0;
+      n++;
+    }
+    html += `<div class="card-row"><b>${ideologyBadge(d.id)}</b> <span class="note">apoio médio ${pct(n > 0 ? supportSum / n : 0)} · ${ruled.length} ${ruled.length === 1 ? 'governo' : 'governos'}</span><br>${esc(d.desc)}<br><span class="note">${esc(d.effects)}</span>${ruled.length > 0 ? `<div class="org-members">${ruled.map((p) => cLink(sim, p.id)).join(' ')}</div>` : ''}</div>`;
+  }
+  void ideoName;
+  return { tabs: [], html };
 }
