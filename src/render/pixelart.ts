@@ -1379,6 +1379,36 @@ const COMPANY_ART: [string, (P: Painter) => void][] = [
   }],
 ];
 
+/** A football stadium in three-quarter view: stands in the club's colours, the pitch, floodlights. */
+function drawStadium(P: Painter): void {
+  const cx = 15.5;
+  const cy = 21;
+  for (let y = 8; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const dx = (x - cx) / 15.5;
+      const dy = (y - cy) / 10.5;
+      const d = dx * dx + dy * dy;
+      if (d > 1) continue;
+      const ix = (x - cx) / 10;
+      const iy = (y - cy) / 5.5;
+      const inner = ix * ix + iy * iy;
+      if (inner <= 1) {
+        let c: RGB = Math.floor((x + 1) / 3) % 2 === 0 ? [74, 156, 72] : [62, 140, 62];
+        const ring = Math.hypot((x - cx) / 2.6, (y - cy) / 1.6);
+        if (Math.abs(x - cx) < 0.6 || inner > 0.84 || Math.abs(ring - 1) < 0.22) c = [236, 240, 232];
+        P.fixed(x, y, c);
+      } else {
+        const shadeV = 150 + Math.round((70 * (y - 8)) / 24);
+        P.px(x, y, d > 0.92 ? Mat.SECONDARY : Mat.PRIMARY, y % 2 === 0 ? shadeV : shadeV - 20);
+      }
+    }
+  }
+  for (const x of [2, 29]) {
+    P.fixedRect(x, 3, 1, 14, [120, 124, 130]);
+    P.rect(x - 1, 1, 3, 2, Mat.EMISSIVE, 230, [255, 250, 220]);
+  }
+}
+
 function drawWindmill(P: Painter, frame: number): void {
   // Tower.
   for (let y = 12; y < 32; y++) {
@@ -1575,6 +1605,8 @@ export function buildPixelAtlas(): PixelAtlas {
     P.begin(name, 32, 32);
     draw(P);
   }
+  P.begin('stadium', 32, 32);
+  drawStadium(P);
   // Company headquarters (by sector) and facilities.
   for (const [name, draw] of COMPANY_ART) {
     P.begin(name, 32, 32);

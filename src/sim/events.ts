@@ -33,13 +33,14 @@ export type EventKind =
   | 'record'
   | 'sport';
 
-export type NewsCategory = 'politica' | 'economia' | 'empresas' | 'guerra' | 'desastres' | 'sociedade' | 'ciencia' | 'natureza' | 'mundo';
+export type NewsCategory = 'politica' | 'economia' | 'empresas' | 'esportes' | 'guerra' | 'desastres' | 'sociedade' | 'ciencia' | 'natureza' | 'mundo';
 
 export const NEWS_CATEGORIES: { id: NewsCategory; label: string }[] = [
   { id: 'mundo', label: 'Mundo' },
   { id: 'politica', label: 'Política' },
   { id: 'economia', label: 'Economia' },
   { id: 'empresas', label: 'Empresas' },
+  { id: 'esportes', label: 'Esportes' },
   { id: 'guerra', label: 'Guerras e diplomacia' },
   { id: 'desastres', label: 'Desastres' },
   { id: 'sociedade', label: 'Sociedade' },
@@ -74,7 +75,7 @@ const KIND_CATEGORY: Record<EventKind, NewsCategory> = {
   discovery: 'economia',
   law: 'politica',
   record: 'mundo',
-  sport: 'sociedade',
+  sport: 'esportes',
 };
 
 export interface ElectionCandidate {

@@ -1,3 +1,4 @@
+import { bootstrapFootball } from './football';
 import { clamp, clamp01, mod } from '../core/math';
 import { Biome } from '../world/biomes';
 import { FoodGroup } from '../world/resources';
@@ -496,6 +497,8 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
   );
   sim.paletteVersion++;
   equipAll(sim);
+  // In an industrial or later start football already exists: clubs, leagues, the first World Cup bid.
+  bootstrapFootball(sim, era);
   // Milestones the world reached before the story starts are not news.
   if (sim.settlements.some((s) => s && s.alive && s.landmarks[Landmark.POWER_PLANT] > 0)) sim.milestones.add('firstPowerPlant');
   for (const p of out) if (nationalPower(sim, p.id) >= 0.85) sim.milestones.add(`electrified:${p.id}`);

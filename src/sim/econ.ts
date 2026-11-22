@@ -199,6 +199,11 @@ export function countryEconomyMonthly(sim: Simulation, p: Polity, corp: CompanyT
   const informalOut = informal * P * 0.25;
   let gdp = agri + (mining + comp + govVA) * scale + services + informalOut;
   gdp *= 1 - 0.4 * damage;
+  // A great event hosted (World Cup): visitors, tickets and works lift the economy for a while.
+  if (e.event > 0) {
+    gdp *= 1.01;
+    e.event--;
+  }
   e.agri = agri;
   e.mining = mining * scale;
   e.industry = comp * scale;

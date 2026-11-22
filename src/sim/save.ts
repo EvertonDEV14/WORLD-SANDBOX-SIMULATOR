@@ -1,4 +1,5 @@
 import { migrateBloc } from './orgs';
+import { restoreFootball, serializeFootball } from './football';
 import { Rng } from '../core/rng';
 import { World, type WorldBuffers } from '../world/World';
 import { Animals } from './animals';
@@ -176,6 +177,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       roadQueue: sim.roadQueue,
       animals: sim.animals.serialize(),
       sports: sim.sports,
+      football: serializeFootball(sim.football),
       oilShock: sim.oilShock,
       warming: sim.warming,
       warmingApplied: sim.warmingApplied,
@@ -256,6 +258,7 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   sim.roadEdges = arr('roadEdges');
   sim.roadQueue = arr('roadQueue');
   sim.sports = arr('sports');
+  sim.football = restoreFootball(d.football as Record<string, unknown> | undefined);
   if (d.memberships instanceof Map) sim.memberships = d.memberships as Simulation['memberships'];
   if (d.relations instanceof Map) sim.relations = d.relations as Simulation['relations'];
   if (d.countryNeighbors instanceof Map) sim.countryNeighbors = d.countryNeighbors as Simulation['countryNeighbors'];

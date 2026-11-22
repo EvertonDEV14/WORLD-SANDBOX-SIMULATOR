@@ -218,7 +218,7 @@ export function deepen(sim: Simulation, b: Bloc, mem: Polity[], x: number, y: nu
   } else if (!t.jointFund && age >= 8 && rng.chance(0.15)) {
     t.jointFund = true;
     add('Fundo comum de investimentos', `${orgO1(b)} cria um fundo comum: os membros mais ricos financiam estradas, escolas e hospitais nos mais pobres.`);
-  } else if (!t.commonCurrency && age >= 15 && mem.length >= 3 && rng.chance(0.12)) {
+  } else if (!t.commonCurrency && t.customsUnion && age >= 15 && mem.length >= 3 && rng.chance(0.12)) {
     // Convergence: tame inflation and debt in every member, all with a currency.
     const ok = mem.every((m) => m.currency && m.eco.inflation < 0.06 && m.eco.debt / Math.max(1, m.eco.gdp) < 1.2 && m.eco.crisis === 0);
     if (!ok) return;

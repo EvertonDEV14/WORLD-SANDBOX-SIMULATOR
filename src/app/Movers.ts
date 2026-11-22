@@ -17,6 +17,7 @@ import { MATERIAL_COLORS } from '../sim/equipment';
 import { plantKind } from '../sim/power';
 import type { Company, Plant } from '../sim/companies';
 import { PlantKind } from '../sim/business';
+import { stadiumsIn } from '../sim/football';
 import { District } from '../world/World';
 
 /**
@@ -190,7 +191,7 @@ export class Movers {
   /** Night lights of street lamps drawn this frame (x, y, size): the scene adds their glow. */
   lamps: number[] = [];
   /** Company buildings drawn this frame (headquarters and facilities), clickable. */
-  companySpots: { id: number; x: number; y: number; size: number }[] = [];
+  companySpots: { id: number; x: number; y: number; size: number; club?: boolean }[] = [];
   private coStamp = -1;
   private coByCity = new Map<number, { hqs: Company[]; plants: [Company, Plant][] }>();
 
@@ -289,7 +290,7 @@ export class Movers {
       const tile = list[Math.floor(hashFloat(key, salt, 91) * list.length) % list.length];
       const x = (tile % world.w) + 0.2 + 0.6 * hashFloat(tile, key, 92);
       const y = Math.floor(tile / world.w) + 0.3 + 0.6 * hashFloat(tile, key, 93);
-      if (!cam.isVisible(x, y, 0.4) || !this.onLand(x, y) || this.urbanMaskAt(x, y) < 0.75) return;
+      if (!cam.isVisible(x, y, 0.4) || this.waterAt(x, y) !== 0 || this.urbanMaskAt(x, y) < 0.75) return;
       const r = this.rect(name);
       if (!r) return;
       this.uprightList.push({ y, draw: () => this.upright.push(x, y, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
@@ -305,6 +306,32 @@ export class Movers {
       const office = pl.kind === PlantKind.OFFICE || pl.kind === PlantKind.LAB;
       put(office ? downtown : industrial, c.id * 31 + pl.kind, 2, PLANT_ART[pl.kind] ?? 'co:office', size * 0.9, c.id);
     }
+  }
+
+  private stadiums(cam: Camera, s: Settlement, plan: CityCache, size: number): void {
+    const fs = this.sim.football;
+    if (fs.invented < 0) return;
+    const list = stadiumsIn(fs, s.id).slice(0, 4);
+    if (list.length === 0) return;
+    const world = this.sim.world;
+    // Stadiums stand in the neighbourhoods and the outskirts (not downtown), spread over the city.
+    const sites = plan.homes.length + plan.work.length > 0 ? [...plan.homes, ...plan.work] : plan.tiles;
+    if (sites.length === 0) return;
+    const r = this.rect('stadium');
+    if (!r) return;
+    list.forEach((st, k) => {
+      const key = st.club >= 0 ? st.club : 90000 + s.id;
+      const tile = sites[Math.floor(hashFloat(key, k, 94) * sites.length) % sites.length];
+      const x = (tile % world.w) + 0.25 + 0.5 * hashFloat(tile, key, 95);
+      const y = Math.floor(tile / world.w) + 0.35 + 0.5 * hashFloat(tile, key, 96);
+      if (!cam.isVisible(x, y, 0.5) || this.waterAt(x, y) !== 0 || this.waterAt(x, y - 0.15) !== 0 || this.urbanMaskAt(x, y) < 0.6) return;
+      const club = st.club >= 0 ? fs.clubs[st.club] : null;
+      const c1: C3 = club ? [club.colors[0][0] / 255, club.colors[0][1] / 255, club.colors[0][2] / 255] : [0.75, 0.75, 0.78];
+      const c2: C3 = club ? [club.colors[1][0] / 255, club.colors[1][1] / 255, club.colors[1][2] / 255] : [0.55, 0.55, 0.6];
+      const sz = size * (0.9 + 0.9 * Math.min(1, st.capacity / 70000));
+      this.uprightList.push({ y, draw: () => this.upright.push(x, y, sz, 0, r, null, PixFlag.UPRIGHT, 1, c1, c2, WHITE3, WHITE3) });
+      if (club) this.companySpots.push({ id: club.id, x, y, size: sz, club: true });
+    });
   }
 
   /** The golden ring under a person picked by the player. */
@@ -959,6 +986,8 @@ export class Movers {
       }
       // ── companies: headquarters (by sector and size) and their factories, offices and labs ──
       this.companyBuildings(cam, s, plan, lmSize);
+      // ── football stadiums (in the colours of their clubs) ──
+      this.stadiums(cam, s, plan, lmSize);
       // ── the crowd: groups of passers-by on every visible street, busier downtown ──
       const tilePop = s.population() / Math.max(1, plan.tiles.length);
       const mix = s.econ.jobMix;

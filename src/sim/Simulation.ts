@@ -39,6 +39,7 @@ import { expeditionsDaily, expeditionsYearly, overseasMigration, type Expedition
 import { currenciesDaily, currenciesYearly, unionMonthly, updateWorldMacro, type WorldMacro } from './currency';
 import { orgsYearly } from './orgs';
 import { businessMonthly, businessYearly } from './business';
+import { emptyFootball, footballDaily, footballYearly, type FootballState } from './football';
 import { ideologyYearly } from './ideology';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
@@ -149,6 +150,8 @@ export class Simulation {
   milestones = new Set<string>();
   /** Ships at sea: explorers and settlers (see expeditions.ts). */
   expeditions: Expedition[] = [];
+  /** Football: clubs, players, leagues, transfers and World Cups. */
+  football: FootballState = emptyFootball();
   /** World inflation and growth of last month (recomputed monthly; the yardstick of currencies). */
   worldMacro: WorldMacro = { inflation: 0.03, growth: 0.02 };
   nextExpeditionId = 1;
@@ -244,6 +247,7 @@ export class Simulation {
     const d = ++this.day;
     expeditionsDaily(this);
     currenciesDaily(this);
+    footballDaily(this);
 
     // Groups on the move reach their destination.
     if (this.travelling.size > 0) {
@@ -420,6 +424,7 @@ export class Simulation {
     ideologyYearly(this);
     orgsYearly(this);
     currenciesYearly(this);
+    footballYearly(this);
     worldEventsYearly(this);
     economyYearEnd(this);
     natureYearly(this);

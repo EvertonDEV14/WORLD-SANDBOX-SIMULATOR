@@ -18,6 +18,7 @@ import { compact, confirmClick, esc, h, isSandboxed, num } from './dom';
 import { flagSvg } from './flags';
 import { WINDOWS, animalPanel, cityEconomyHtml, companyPanel, countryPanel, personModernHtml, windowHtml, type WindowState } from './modern';
 import { convertText } from './finance';
+import { clubPanel } from './football';
 import { WORLD_TABS, personPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
 import { personGodHtml } from './traitsUi';
 
@@ -54,6 +55,7 @@ const ICON: Record<string, string> = {
   gem: '<path d="M4 2h8l3 4-7 8-7-8z"/><path d="M1 6h14M6 2L5 6l3 8M10 2l1 4-3 8"/>',
   coin: '<circle cx="8" cy="8" r="6.2"/><path d="M10 5.5C9.5 4.8 8.8 4.5 8 4.5c-1.3 0-2.2.7-2.2 1.7 0 2.4 4.6 1.2 4.6 3.6 0 1-.9 1.7-2.4 1.7-.9 0-1.7-.4-2.2-1M8 3v1.5M8 11.5V13"/>',
   vote: '<path d="M2 9h12v5H2z"/><path d="M5 9l1-6h5l-1 6M7 6l1.5 1.5L11 4"/>',
+  ball: '<circle cx="8" cy="8" r="6.2"/><path d="M8 4.6l2.4 1.8-.9 2.9H6.5l-.9-2.9zM8 4.6V1.8M10.4 6.4l2.6-1M9.5 9.3l1.7 2.4M6.5 9.3l-1.7 2.4M5.6 6.4L3 5.4"/>',
   swords: '<path d="M2 2l9 9M14 2L5 11M10.5 12.5l2-2 2 2-2 2zM5.5 12.5l-2-2-2 2 2 2z"/>',
   news: '<path d="M2 3h10v10H3a1 1 0 01-1-1z"/><path d="M12 6h2v6a1 1 0 01-2 0M4.5 5.5h5M4.5 8h5M4.5 10.5h3"/>',
   brush: '<path d="M14 2L7 9M7 9c-1.5-.5-3 .5-3 2 0 1-1 2-2.5 2.5C3 15 6 15 7 13c.8-1.4 1.2-2.6 0-4z"/>',
@@ -148,6 +150,7 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'currencies' }, { win: 'companies' }, { win: 'orgs' }] },
   { name: 'Política', icon: 'vote', items: [{ win: 'elections' }, { win: 'ideologies' }, { win: 'countries' }, { win: 'orgs' }] },
   { name: 'Guerras', icon: 'swords', items: [{ win: 'relations' }] },
+  { name: 'Futebol', icon: 'ball', items: [{ win: 'football' }, { win: 'news' }] },
   { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('epidemic') }] },
   { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
   { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }] },
@@ -560,6 +563,7 @@ export class Hud {
       return v;
     }
     if (sel.kind === 'company') return companyPanel(sim, sel.id);
+    if (sel.kind === 'club') return clubPanel(sim, sel.id);
     if (sel.kind === 'animal') return animalPanel(sim, sel.id);
     return tilePanel(sim, sel.x, sel.y);
   }

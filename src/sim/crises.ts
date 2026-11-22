@@ -188,25 +188,9 @@ export function worldEventsYearly(sim: Simulation): void {
   const year = Math.floor(sim.day / DAYS_PER_YEAR) + 1;
   const sporting = sim.polities.filter((p) => p.alive && p.stage >= 3 && countryEra(sim, p) >= 9);
   if (sporting.length >= 6) {
-    if (year % 4 === 2) worldCup(sim, sporting, year);
+    // The World Cup is played by the national teams of football.ts.
     if (year % 4 === 0) olympics(sim, sporting, year);
   }
-}
-
-function worldCup(sim: Simulation, teams: Polity[], year: number): void {
-  const host = sim.rng.pick(teams.filter((p) => p.eco.gdpPc > 3000).concat(teams.slice(0, 1)));
-  const city = biggestCity(sim, host);
-  const strength = teams.map((p) => Math.pow(countryPopulation(sim, p), 0.25) * (0.5 + p.eco.dev) * (p === host ? 1.4 : 1) * (0.5 + sim.rng.float()));
-  const order = teams.map((_, i) => i).sort((a, b) => strength[b] - strength[a]);
-  const champ = teams[order[0]];
-  const runner = teams[order[1]];
-  const goals = [1 + sim.rng.int(3), sim.rng.int(2)];
-  sim.sports.push({ year, kind: 'Copa do Mundo', host: host.id, winner: champ.id, second: runner.id });
-  const prev = sim.sports.filter((s) => s.kind === 'Copa do Mundo' && s.winner === champ.id).length;
-  sim.events.news(sim.day, 'sport', `${champ.name} vence ${runner.name} por ${goals[0]} a ${goals[1]} na final em ${city ? city.name : host.name} e conquista a Copa do Mundo do ano ${year}${prev > 1 ? ` — seu ${prev}º título` : ''}.`, city ? city.x : 0, city ? city.y : 0, 2, {
-    country: champ.id,
-    headline: `${champ.name} é campeão da Copa do Mundo`,
-  });
 }
 
 function olympics(sim: Simulation, teams: Polity[], year: number): void {

@@ -21,6 +21,7 @@ import { currencyOf, formatValue } from '../sim/currency';
 import { orgDo } from '../sim/orgNames';
 import { IDEOLOGIES, civilRights, ideologyName as ideoName } from '../sim/ideology';
 import { PLANT_NAMES } from '../sim/business';
+import { footballWindowHtml } from './football';
 
 /**
  * The modern side of the interface: countries, cities, companies, animals, the news center,
@@ -402,6 +403,7 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'currencies', label: 'Moedas e câmbio', subtitle: 'Cotações, gráficos, conversor e bancos centrais' },
   { id: 'orgs', label: 'Organizações internacionais', subtitle: 'Membros, tratados, sedes, moedas comuns e histórias' },
   { id: 'ideologies', label: 'Ideologias', subtitle: 'Governos, apoio popular e efeitos de cada ideologia' },
+  { id: 'football', label: 'Futebol', subtitle: 'Campeonatos, clubes, jogadores, transferências e Copas do Mundo' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
   { id: 'selection', label: 'Seleção', subtitle: 'Os humanos que você selecionou' },
@@ -425,6 +427,8 @@ export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs
       return orgsWindowHtml(sim, st);
     case 'ideologies':
       return ideologiesWindowHtml(sim);
+    case 'football':
+      return footballWindowHtml(sim, st);
     case 'selection': {
       const p = sim.people;
       const slots = (st.picked ?? []).map((u) => p.slotOf(u)).filter((i) => i >= 0);

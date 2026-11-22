@@ -332,3 +332,9 @@ button.chip { background: transparent; cursor: pointer; margin: 2px 3px 2px 0; }
 .ideo { display: inline-flex; align-items: center; gap: 4px; }
 .bar { display: inline-block; width: 70px; height: 6px; background: var(--line); border-radius: 3px; margin-left: 6px; vertical-align: middle; overflow: hidden; }
 .bar i { display: block; height: 100%; }
+.crest { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid rgba(0,0,0,0.35); }
+.club-head { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.club-head .crest { width: 30px; height: 30px; }
+.tbl.league tr.champ td:first-child { box-shadow: inset 3px 0 0 #d9a441; }
+.tbl.league tr.up td:first-child { box-shadow: inset 3px 0 0 #3fa66b; }
+.tbl.league tr.down td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
