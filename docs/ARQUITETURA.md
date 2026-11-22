@@ -90,17 +90,18 @@ por dia seja constante:
 
 | Ritmo | O que roda |
 | --- | --- |
-| diário | chegada de grupos em viagem, propagação de incêndios |
+| diário | chegada de grupos em viagem, propagação de incêndios, navios de expedições (`expeditions.ts`), cotações das moedas (`currency.ts`), rodadas e Copa do Mundo (`football.ts`) |
 | a cada 30 dias, por pessoa | `life.ts`: comer, saúde, morte, gravidez/parto, ofício, ânimo |
 | a cada 30 dias, por povoado | `economy.ts` (produção, consumo, construção, plano de trabalho), `research.ts`, mudança de acampamento, epidemia |
 | anual, por povoado | território e bacia de recursos, casamentos, amizades, liderança, domesticação, fixação, divisão do povoado |
 | anual, por povoado (cidades) | `urban.ts`: traçado dos bairros e construções notáveis |
 | anual, por país | `politics.ts` (capital, forma de governo, moeda, sucessão), `provinces.ts` (estados e governadores), `roads.ts` (planejamento de estradas e ferrovias) |
-| mensal, mundo | `companies.ts` (mercados e empresas), `econ.ts` (mercado de alimentos, contas nacionais, emprego, moeda, migração), `countryPoliticsMonthly` (aprovação, agitação, leis, eleições) |
+| mensal, por povoado | `power.ts` (eletrificação), `mining.ts` (minas e minério), `food.ts` (alimentos processados) |
+| mensal, mundo | `companies.ts` (mercados e empresas), `business.ts` (vida das empresas e notícias), `equipment.ts` (equipamentos), `econ.ts` (mercado de alimentos, contas nacionais, emprego, câmbio, migração), `currency.ts` (bancos centrais, uniões monetárias), `countryPoliticsMonthly` (aprovação, agitação, leis, eleições) |
 | mensal, mundo (dia 22) | `diplomacy.ts` (opiniões, acordos, alianças, guerras e batalhas), `crises.ts` (protestos, escândalos, atentados, desastres industriais) |
 | a cada 2 / 5 dias | construção da próxima estrada (A*); faixa da varredura de regeneração florestal (`nature.ts`) |
 | diário | `animals.ts`: um décimo dos animais age (pastar, migrar, procriar, caçar) |
-| anual, mundo | fundação e estratégia das empresas, blocos, Copa do Mundo e Olimpíadas, rankings, reservas naturais, aquecimento global |
+| anual, mundo | fundação e estratégia das empresas (`companies.ts`, `business.ts`), ideologias (`ideology.ts`), organizações internacionais (`orgs.ts`), histórico das moedas, futebol (difusão, clubes, sedes de Copa — `football.ts`), Olimpíadas, rankings, reservas naturais, aquecimento global, expedições e migração pelo mar |
 
 ### Os sistemas do documento de visão
 
@@ -128,6 +129,16 @@ por dia seja constante:
 | Traços discretos (corpo e mente) e seus efeitos | `traits.ts` (lidos por `life.ts`, `social.ts`, `politics.ts`, `diplomacy.ts`, `research.ts`), editor em `ui/traitsUi.ts` |
 | Comportamento visível das pessoas (ofícios, natação, fuga, guerra) | `app/Scene.ts` (aldeias), `app/Movers.ts` (cidades, desenho em pixel art) |
 | Salvar e carregar | `save.ts`, `app/storage.ts` |
+| Minerais no solo, minas, centro de mineração | `mining.ts` (+ pincel em `app/Game.ts`, desenho em `app/Movers.ts`) |
+| Eletricidade e iluminação | `power.ts` (+ luzes em `render/shaders/city.ts` e `app/Scene.ts`) |
+| Alimentos, indústrias e equipamentos | `food.ts`, `urban.ts` (marcos), `equipment.ts` |
+| Pontes, navios e colônias | `roads.ts`, `expeditions.ts` |
+| Moedas, câmbio e bancos centrais | `currency.ts` (+ `econ.ts`), janela em `ui/finance.ts` |
+| Organizações internacionais | `orgs.ts`, `orgNames.ts`, janela em `ui/finance.ts` |
+| Ideologias | `ideology.ts` (lida por `politics.ts`, `econ.ts`, `research.ts`, `diplomacy.ts`, `companies.ts`) |
+| Vida das empresas, sedes e unidades | `business.ts` (+ desenho em `app/Movers.ts`, arte em `render/pixelart.ts`) |
+| Futebol | `football.ts`, `footballPlayers.ts` (elenco em colunas), janela em `ui/football.ts` |
+| Rankings de humanos | `rankings.ts`, janela e retratos em `ui/rankings.ts` |
 
 ### Níveis de detalhe da população
 

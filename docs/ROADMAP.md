@@ -92,3 +92,49 @@ verdade, tinha testes e não deixava botões sem função.
 2. Nenhum botão sem função.
 3. O progresso nunca é garantido: civilizações podem prosperar, estagnar ou desaparecer.
 4. Cada sistema chega com testes e com sua forma de ser observado na interface.
+
+## Versão 1.2 — Expansão, evolução e otimização (**concluída**)
+
+**Fase 1 — Fundamentos**
+- [x] Cidades acima de 1.000 habitantes sem blocos quadrados: crescimento orgânico por bairros,
+      ruas, moradias, comércio, indústria e áreas públicas; até 100 mil habitantes (regra ajustável).
+- [x] Pessoas distribuídas pela cidade e em movimento contínuo, em grupos com objetivos diferentes.
+- [x] Sistema antigo de jazidas removido: pequenos depósitos minerais no solo, pincel de minerais
+      por tipo de terreno, minas que respeitam a quantidade, centro de mineração (um por cidade).
+- [x] Eletricidade gradual (usinas, rede, postes, luzes noturnas; fogueiras substituídas aos poucos).
+- [x] Seleção individual, múltipla, por área, família, cidade e país, com contador.
+- [x] SHIFT + clique cria 100 humanos em ~1,5 s, espalhados, sem travar o jogo.
+
+**Fase 2 — IA e infraestrutura**
+- [x] Atualizações escalonadas, nível de detalhe pela câmera, movimento por ruas.
+- [x] Alimentos, armazenamento, distribuição e consumo; indústrias e comércio com função econômica.
+- [x] Equipamentos por tecnologia, recursos e indústria; qualidade afeta trabalho e combate.
+- [x] Pontes sobre rios e lagos (não sobre o mar), destruíveis.
+- [x] Navios de exploração e colonização, rotas marítimas e aéreas, colônias em outras ilhas.
+
+**Fase 3 — Economia e política**
+- [x] Moedas nacionais com cotação diária vinda da economia; históricos diário, mensal e anual.
+- [x] Bancos centrais (regra de Taylor), juros com efeito em inflação e emprego; câmbio com efeito
+      em exportações, importações e preços.
+- [x] Janela de moedas: cotações, gráfico estilo mercado, conversor e juros.
+- [x] Organizações internacionais com tratados progressivos e moeda comum.
+- [x] 11 ideologias com causas e efeitos reais; revoluções, greves, estatizações, privatizações.
+- [x] Empresas com sedes por setor, fábricas e unidades no mapa; notícias empresariais variadas.
+
+**Fase 4 — Futebol**
+- [x] Descoberta e difusão do esporte; clubes, jogadores, técnicos, estádios e torcidas.
+- [x] Séries A, B e C (20) e Divisão de Acesso (10), com acesso e rebaixamento.
+- [x] Mercado de transferências nacional e internacional, contratos, salários, base, aposentadoria.
+- [x] Copa do Mundo a cada 4 anos com candidaturas e regra de 20 anos para repetir a sede.
+
+**Fase 5 — Rankings, interfaces, testes**
+- [x] Rankings de humanos (12 categorias) com retratos e localização no mapa.
+- [x] Testes de integração (cidades, mineração, eletricidade, 100 humanos, moedas, organizações,
+      ideologias, empresas, ligas, Copa, difusão do futebol, pontes, viagens, salvamentos).
+- [x] Teste de ponta a ponta no navegador cobrindo as novas janelas.
+
+**Limitações conhecidas (para versões futuras)**
+- Futebol só masculino e sem copas continentais de clubes; jogadores não são pessoas do simulador
+  demográfico (são um elenco próprio, mais leve).
+- O anarquismo existe como movimento popular (greves, protestos), não como forma de governo.
+- Mundos muito pequenos (poucos países) têm Copas com 4 a 8 seleções.

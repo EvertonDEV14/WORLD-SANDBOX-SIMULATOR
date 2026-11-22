@@ -10,7 +10,7 @@ a história. Você pode interferir em quase tudo: escolher quem governa, editar 
 pessoa, apagar pessoas e cidades, lançar meteoros, provocar guerras. Tudo o que você vê é
 consequência da simulação.
 
-Versão **1.1** — *Simulador de Deus Sandbox*.
+Versão **1.2** — *Expansão: economia mundial, futebol e rankings* (sobre o *Simulador de Deus Sandbox* da 1.1).
 
 ---
 
@@ -34,6 +34,51 @@ Gatekeeper no macOS — os executáveis não têm assinatura digital paga).
 inteiro. Ao ser aberto, ele serve os arquivos apenas para o próprio computador (`127.0.0.1`) e abre
 uma janela de aplicativo do navegador instalado (Edge, Chrome, Brave ou Chromium; na falta deles, o
 navegador padrão). Quando a janela fecha, o programa termina sozinho.
+
+---
+
+## Novidades da versão 1.2
+
+- **Cidades orgânicas de até 100 mil habitantes** (limite configurável nas Regras): crescem por
+  bairros de contorno irregular, com ruas, moradias, comércio, indústria, áreas públicas e pessoas
+  circulando em grupos com objetivos diferentes — nada de blocos quadrados nem multidões paradas.
+- **Minerais no solo:** pequenos grupos de minério visíveis (pincel de minerais por tipo de
+  terreno), minas que respeitam a quantidade de cada depósito, mineiros, carroças e um centro de
+  mineração por cidade; o minério vai para armazéns e indústrias.
+- **Eletricidade gradual:** usinas, rede que avança cidade a cidade ao longo de anos, postes nas
+  ruas e luzes acesas à noite, substituindo aos poucos as fogueiras.
+- **Seleção** individual, múltipla (SHIFT), por área (arrastar), por família, cidade ou país, com
+  contador; **SHIFT + clique cria 100 humanos** em cerca de 1,5 s, espalhados e sem sobreposição.
+- **Alimentos e indústrias** (trigo, pão, carne, peixe, frutas, verduras, leite, queijo, arroz,
+  milho…), padarias, açougues, moinhos, mercados, supermercados, siderúrgicas, indústrias de
+  alimentos e centros de distribuição — cada um com função na economia e visível no mapa.
+- **Equipamentos** (ferramentas, espadas, lanças, arcos, escudos, armaduras, capacetes) por
+  tecnologia, recursos e indústria, usados conforme a profissão; a qualidade muda o trabalho e a guerra.
+- **Pontes** sobre rios e lagos (nunca sobre o mar), por tecnologia; destruídas por guerras e desastres.
+- **Navios, aviões e ilhas:** expedições com capitão descobrem novas terras, fundam colônias e
+  levam migrantes pelo mar.
+- **Moedas e câmbio:** cada moeda tem cotação diária formada por inflação, juros, comércio, dívida,
+  estabilidade, guerras e crises; bancos centrais sobem e baixam juros; câmbio afeta exportações,
+  importações e preços. Janela **Moedas e câmbio** com cotações, gráfico (1 mês a máximo),
+  conversor e juros.
+- **Organizações internacionais:** fundação, votação de adesões, união aduaneira, livre circulação,
+  fundo comum, **moeda comum** com banco central único, saídas (com volta da moeda nacional) e
+  dissolução.
+- **Ideologias:** capitalismo, socialismo, comunismo, liberalismo, conservadorismo, nacionalismo,
+  monarquismo, democracia, autoritarismo, fascismo e anarquismo — apoio popular vindo das
+  condições de cada país, efeitos em impostos, comércio, imigração, inovação, agitação, diplomacia
+  e guerra; revoluções, greves, estatizações e privatizações.
+- **Empresas com sedes físicas** (aparência por setor), fábricas, escritórios, minas e laboratórios
+  em outras cidades e países, estatais e privadas; notícias empresariais com consequências reais
+  (lançamentos, inovações, inaugurações, contratações, demissões, recordes, quedas, crises,
+  recuperações, liderança de setor, fusões e falências).
+- **Futebol:** nasce numa cidade industrial e se espalha; clubes com estádio (visível no mapa),
+  torcida, orçamento, técnico e elenco; **Séries A, B e C (20 clubes) e Divisão de Acesso (10)**
+  com acesso e rebaixamento; mercado de transferências; **Copa do Mundo a cada 4 anos** com
+  candidaturas, regra de 20 anos para repetir a sede, eliminatórias, grupos, mata-mata e artilheiro.
+- **Rankings de humanos:** mais ricos, mais pobres, mais fortes, influentes, inteligentes, velhos,
+  maior poder político, líderes, empresários, exploradores, guerreiros e mais propriedades — com
+  retrato em pixel art e botão **Localizar**.
 
 ---
 
@@ -98,11 +143,12 @@ navegador padrão). Quando a janela fecha, o programa termina sozinho.
 - **Clima que muda:** secas, ondas de calor e de frio, chuvas fortes, enchentes, tempestades,
   incêndios — e o **aquecimento global** causado pelas emissões industriais, que desloca climas e
   biomas aos poucos.
-- **Recursos minerais visíveis:** ferro, cobre, estanho, ouro, prata, carvão, petróleo, gás, bauxita,
-  urânio, lítio, níquel, diamantes, pedras preciosas, calcário, sal, argila. Jazidas são descobertas
-  quando um povo domina a tecnologia necessária (petróleo exige o motor a combustão, urânio a energia
-  nuclear…), aparecem no mapa como minas a céu aberto e campos de petróleo, e movem a economia
-  (preços mundiais de matérias-primas, choques do petróleo, guerras por recursos).
+- **Minerais no solo:** ferro, cobre, estanho, ouro, prata, carvão, petróleo, gás, bauxita,
+  urânio, lítio, níquel, diamantes, pedras preciosas, calcário, sal, argila — em pequenos depósitos
+  visíveis espalhados pelo terreno (e pelo pincel de minerais). Um povo só explora o que sua
+  tecnologia permite (petróleo exige o motor a combustão, urânio a energia nuclear…); minas e poços
+  respeitam a quantidade de cada depósito e movem a economia (preços mundiais de matérias-primas,
+  choques do petróleo, guerras por recursos).
 - **Animais como indivíduos:** 20 espécies (vacas, porcos, galinhas, ovelhas, cavalos, cabras, cães,
   gatos, cervos, javalis, coelhos, bisões, antílopes, renas, elefantes, camelos, lobos, ursos,
   raposas, leões) — vivem onde o clima e a vegetação permitem, se reproduzem até o limite do
@@ -170,8 +216,8 @@ navegador padrão). Quando a janela fecha, o programa termina sozinho.
 
 ### Notícias
 - Central de notícias com manchetes, datas, nomes e categorias (política, economia, empresas,
-  guerras e diplomacia, desastres, sociedade, ciência, clima) — tudo gerado pelos acontecimentos
-  reais da simulação.
+  esportes, guerras e diplomacia, desastres, sociedade, ciência, clima) — tudo gerado pelos
+  acontecimentos reais da simulação.
 
 ### Eras
 Paleolítico, Mesolítico, Neolítico, idades do Cobre, do Bronze e do Ferro, Antiguidade, Idade

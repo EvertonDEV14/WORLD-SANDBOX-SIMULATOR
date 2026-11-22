@@ -137,6 +137,17 @@ COMO COMEÇAR
   com capital, estados e fronteiras. Use os botões de velocidade no alto para acelerar o tempo.
   Esc ou o botão direito do mouse voltam a "Observar".
 
+NOVIDADES DA VERSÃO 1.2
+
+  Cidades orgânicas de até 100 mil habitantes, minerais no solo e mineração, eletricidade
+  gradual com luzes à noite, seleção múltipla e criação de 100 humanos com SHIFT + clique,
+  alimentos e indústrias, equipamentos, pontes, navios e colônias em outras ilhas, moedas com
+  câmbio diário e bancos centrais, organizações internacionais com moeda comum, 11 ideologias,
+  empresas com sedes e fábricas no mapa e notícias empresariais, futebol (Séries A, B, C e
+  Divisão de Acesso, transferências, estádios e Copa do Mundo a cada 4 anos) e rankings de
+  humanos com retratos. Veja as janelas "Moedas e câmbio", "Organizações internacionais",
+  "Ideologias", "Futebol" e "Rankings" nas categorias da barra inferior.
+
 PRIMEIRA VEZ
 
   Windows: o SmartScreen pode avisar que o aplicativo é desconhecido (ele não tem assinatura

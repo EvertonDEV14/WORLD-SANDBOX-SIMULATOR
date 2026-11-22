@@ -231,8 +231,8 @@ function assert(cond, msg) {
     return { countries: countries.length, companies: g.sim.companies.filter((c) => c.alive).length, roads: g.sim.roadEdges.length };
   });
   assert(modern.countries >= 5 && modern.companies > 0 && modern.roads > 0, `${modern.countries} países, ${modern.companies} empresas, ${modern.roads} ligações rodoviárias`);
-  const labels = ['Notícias', 'Países', 'Cidades', 'Economia mundial', 'Empresas', 'Eleições', 'Relações internacionais', 'Favoritos', 'Regras do mundo'];
-  const cats = { 'Notícias': 'Eventos', 'Países': 'Países', 'Cidades': 'Cidades', 'Economia mundial': 'Economia', 'Empresas': 'Economia', 'Eleições': 'Política', 'Relações internacionais': 'Guerras', 'Favoritos': 'Animais', 'Regras do mundo': 'Regras' };
+  const labels = ['Notícias', 'Países', 'Cidades', 'Economia mundial', 'Moedas e câmbio', 'Empresas', 'Organizações internacionais', 'Eleições', 'Ideologias', 'Relações internacionais', 'Futebol', 'Rankings', 'Favoritos', 'Regras do mundo'];
+  const cats = { 'Notícias': 'Eventos', 'Países': 'Países', 'Cidades': 'Cidades', 'Economia mundial': 'Economia', 'Moedas e câmbio': 'Economia', 'Empresas': 'Economia', 'Organizações internacionais': 'Economia', 'Eleições': 'Política', 'Ideologias': 'Política', 'Relações internacionais': 'Guerras', 'Futebol': 'Futebol', 'Rankings': 'Humanos', 'Favoritos': 'Animais', 'Regras do mundo': 'Regras' };
   for (const label of labels) {
     const dockBtn = page.locator('.dock-btn', { hasText: cats[label] });
     if (!(await page.locator('.tray:not(.hidden) .tray-title', { hasText: cats[label] }).count())) await dockBtn.click();
@@ -243,6 +243,26 @@ function assert(cond, msg) {
     assert(text.length > 20, `janela “${label}” abre com conteúdo`);
     await page.locator('.modal.wide .x').click();
   }
+  // The expansion: currency chart, football league, rankings with portraits.
+  await page.evaluate(() => window.__game.stepDays(400));
+  const openWin = async (cat, label) => {
+    if (!(await page.locator('.tray:not(.hidden) .tray-title', { hasText: cat }).count())) await page.locator('.dock-btn', { hasText: cat }).click();
+    await page.locator('.tray .tray-btn', { hasText: new RegExp(`(^|\\s)${label}$`) }).first().click();
+    await page.waitForSelector('.modal.wide .panel-body');
+  };
+  await openWin('Economia', 'Moedas e câmbio');
+  await page.locator('.modal .tabs button', { hasText: 'Gráfico' }).click();
+  assert((await page.locator('.modal svg.mchart').count()) === 1, 'gráfico da moeda desenhado a partir do histórico real');
+  await page.locator('.modal.wide .x').click();
+  await openWin('Futebol', 'Futebol');
+  assert((await page.locator('.modal table.league tr').count()) > 10, 'tabela da Série A com os clubes do campeonato');
+  await page.locator('.modal.wide .x').click();
+  await openWin('Humanos', 'Rankings');
+  assert((await page.locator('.modal img.portrait').count()) >= 10, 'ranking dos mais ricos com retratos');
+  await page.locator('.modal button[data-locate]').first().click();
+  assert((await page.evaluate(() => window.__game.selection && window.__game.selection.kind)) === 'person', 'Localizar abre a ficha da pessoa no mapa');
+  // Close the category tray (it would cover the side panel's buttons).
+  if (await page.locator('.tray:not(.hidden) .tray-title', { hasText: 'Humanos' }).count()) await page.locator('.dock-btn', { hasText: 'Humanos' }).click();
   // A country panel with its flag and every tab.
   await page.evaluate(() => {
     const g = window.__game;
