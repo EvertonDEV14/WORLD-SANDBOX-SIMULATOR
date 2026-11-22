@@ -42,7 +42,7 @@ const TEXTILE: C3[] = [rgb(160, 60, 50), rgb(70, 90, 150), rgb(80, 120, 70), rgb
 const EARTH: C3[] = [rgb(130, 100, 70), rgb(160, 140, 100), rgb(110, 80, 60), rgb(150, 70, 50), rgb(100, 110, 70), rgb(180, 160, 120)];
 
 /** Clothing colours for an outfit (primary, secondary). */
-function outfitColors(outfit: number, h: number, h2: number): [C3, C3] {
+export function outfitColors(outfit: number, h: number, h2: number): [C3, C3] {
   const pick = (list: C3[], v: number): C3 => list[Math.floor(v * list.length) % list.length];
   switch (outfit) {
     case Outfit.PRIMITIVE:

@@ -178,6 +178,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       animals: sim.animals.serialize(),
       sports: sim.sports,
       football: serializeFootball(sim.football),
+      voyages: sim.voyages,
       oilShock: sim.oilShock,
       warming: sim.warming,
       warmingApplied: sim.warmingApplied,
@@ -259,6 +260,7 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   sim.roadQueue = arr('roadQueue');
   sim.sports = arr('sports');
   sim.football = restoreFootball(d.football as Record<string, unknown> | undefined);
+  sim.voyages = arr('voyages');
   if (d.memberships instanceof Map) sim.memberships = d.memberships as Simulation['memberships'];
   if (d.relations instanceof Map) sim.relations = d.relations as Simulation['relations'];
   if (d.countryNeighbors instanceof Map) sim.countryNeighbors = d.countryNeighbors as Simulation['countryNeighbors'];

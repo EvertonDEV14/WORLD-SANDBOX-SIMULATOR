@@ -90,6 +90,23 @@ function foundCommunity(sim: Simulation, x: number, y: number, from: Settlement 
 }
 
 /**
+ * Points for a crowd of `n` new people around (x, y): a sunflower spiral (nobody stands on anybody,
+ * evenly spread, densest at the centre), on dry land only.
+ */
+export function batchPoints(world: Simulation['world'], x: number, y: number, n = 100): [number, number][] {
+  const points: [number, number][] = [];
+  const spacing = 0.05;
+  for (let k = 0; points.length < n && k < n * 4; k++) {
+    const r = spacing * Math.sqrt(k + 0.5);
+    const a = k * 2.39996;
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r;
+    if (world.landAt(px, py)) points.push([px, py]);
+  }
+  return points;
+}
+
+/**
  * Places one person at a point of the map. Near an existing community they join it; otherwise they
  * found a new one. Returns the person's slot, or −1 if nobody can be placed there (water).
  */

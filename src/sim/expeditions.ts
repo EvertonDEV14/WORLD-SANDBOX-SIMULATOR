@@ -4,6 +4,10 @@ import { arrive, splitOff } from './migration';
 import type { Settlement } from './Settlement';
 import type { Simulation } from './Simulation';
 import { Tech } from './tech';
+import { DAYS_PER_YEAR } from './Clock';
+import { PFlag } from './People';
+import { T, hasTrait } from './traits';
+import { Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
 
 /**
  * Exploring the seas.
@@ -40,6 +44,28 @@ export interface Expedition {
   ship: number;
   /** Landmass of the destination. */
   land: number;
+  /** uid of the captain who leads it (0: unknown, older saves). */
+  captain?: number;
+}
+
+/** The captain of a voyage: a bold, curious adult of the port (seafarers and traders first). */
+function pickCaptain(sim: Simulation, port: Settlement): number {
+  const p = sim.people;
+  let best = -1;
+  let bestScore = -Infinity;
+  for (const i of port.members) {
+    const age = (sim.day - p.birthDay[i]) / DAYS_PER_YEAR;
+    if (age < 20 || age > 60 || (p.flags[i] & PFlag.RULER) !== 0) continue;
+    const tb = i * TRAIT_COUNT;
+    const job = p.job[i];
+    const score = p.traits[tb + Trait.COURAGE] + p.traits[tb + Trait.OPENNESS] * 0.8 + (job === Job.FISHER || job === Job.MERCHANT ? 40 : job === Job.SOLDIER ? 20 : 0) + (hasTrait(p, i, T.CURIOUS) ? 30 : 0) + (hasTrait(p, i, T.BRAVE) ? 25 : 0) + sim.rng.float() * 30;
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  if (best < 0 && port.aggPop() >= 2) best = sim.materialize(port, 25 + sim.rng.int(20), Sex.MALE);
+  return best >= 0 ? p.uid[best] : 0;
 }
 
 /** How far each kind of ship can go (tiles) and how fast (tiles a day). */
@@ -203,6 +229,7 @@ export function expeditionsYearly(sim: Simulation): void {
       people,
       ship: tier,
       land: best.land,
+      captain: pickCaptain(sim, port),
     };
     sim.expeditions.push(e);
     busy.add(pol.id);
@@ -228,15 +255,24 @@ function land(sim: Simulation, e: Expedition): void {
   const port = sim.settlements[e.from];
   if (!pol || !pol.alive) return;
   const dist = sim.world.dist(e.x0, e.y0, e.x1, e.y1);
+  const cap = e.captain ? sim.people.slotOf(e.captain) : -1;
+  const captain = cap >= 0 ? sim.personName(cap) : '';
   if (sim.rng.chance(LOSS[e.ship] * Math.min(1.5, dist / RANGE[e.ship]))) {
-    sim.events.add(sim.day, 'disaster', `${e.kind === 'colonia' ? 'O navio de colonos' : 'A expedição'} de ${polityDisplayName(pol)} desapareceu no mar.`, e.x1, e.y1, 1, port?.id ?? 0);
+    sim.events.add(sim.day, 'disaster', `${e.kind === 'colonia' ? 'O navio de colonos' : 'A expedição'} de ${polityDisplayName(pol)}${captain ? `, comandad${e.kind === 'colonia' ? 'o' : 'a'} por ${captain},` : ''} desapareceu no mar.`, e.x1, e.y1, 1, port?.id ?? 0);
+    logVoyage(sim, e, false, false);
     return;
   }
   const first = !sim.polities.some((o) => o.id !== pol.id && o.knownLands.includes(e.land));
   if (!pol.knownLands.includes(e.land)) pol.knownLands.push(e.land);
+  logVoyage(sim, e, true, first && e.kind === 'exploracao');
+  if (cap >= 0) {
+    sim.people.remember(cap, e.kind === 'exploracao' ? Mem.DISCOVERY : Mem.FOUNDED, sim.day, e.land);
+    sim.people.flags[cap] |= PFlag.NOTABLE;
+  }
   if (e.kind === 'exploracao') {
-    sim.events.news(sim.day, 'discovery', first ? `Exploradores de ${polityDisplayName(pol)} desembarcam numa terra nunca vista por nenhum povo.` : `Exploradores de ${polityDisplayName(pol)} chegam a uma terra nova para eles, além do mar.`, e.tx, e.ty, first ? 2 : 1, {
+    sim.events.news(sim.day, 'discovery', first ? `Exploradores de ${polityDisplayName(pol)}${captain ? `, liderados por ${captain},` : ''} desembarcam numa terra nunca vista por nenhum povo.` : `Exploradores de ${polityDisplayName(pol)}${captain ? `, liderados por ${captain},` : ''} chegam a uma terra nova para eles, além do mar.`, e.tx, e.ty, first ? 2 : 1, {
       country: pol.id,
+      person: e.captain ?? 0,
       headline: first ? `${pol.name} descobre uma nova terra` : `${pol.name} chega a novas terras`,
     });
     return;
@@ -259,6 +295,13 @@ function land(sim: Simulation, e: Expedition): void {
     settlement: colony.id,
     headline: `Nasce a colônia de ${colony.name}`,
   });
+}
+
+/** Records a voyage for the explorers' ranking. */
+function logVoyage(sim: Simulation, e: Expedition, ok: boolean, first: boolean): void {
+  if (!e.captain) return;
+  sim.voyages.push({ uid: e.captain, day: sim.day, kind: e.kind, ok, first });
+  if (sim.voyages.length > 1500) sim.voyages.splice(0, sim.voyages.length - 1500);
 }
 
 /**

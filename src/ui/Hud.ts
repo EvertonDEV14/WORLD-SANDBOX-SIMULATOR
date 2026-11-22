@@ -141,8 +141,8 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Água', icon: 'water', items: [{ tool: T('spring') }, { tool: T('flood') }, { tool: T('rains') }, { layer: 'precipitation' }] },
   { name: 'Vegetação', icon: 'tree', items: [{ tool: T('forest') }, { tool: T('clear') }, { tool: T('protect') }, { tool: T('unprotect') }, { tool: T('fertile') }, { tool: T('barren') }, { layer: 'biomes' }, { layer: 'fertility' }] },
   { name: 'Animais', icon: 'paw', items: [{ tool: T('animal') }, { win: 'favorites' }] },
-  { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'favorites' }, { layer: 'population' }] },
-  { name: 'Civilizações', icon: 'temple', items: [{ tool: T('human') }, { tool: T('village') }, { tool: T('eraseCity') }, { win: 'countries' }, { win: 'stats' }] },
+  { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'rankings' }, { win: 'favorites' }, { layer: 'population' }] },
+  { name: 'Civilizações', icon: 'temple', items: [{ tool: T('human') }, { tool: T('village') }, { tool: T('eraseCity') }, { win: 'countries' }, { win: 'rankings' }, { win: 'stats' }] },
   { name: 'Países', icon: 'flag', items: [{ tool: T('selectCountry') }, { win: 'countries' }, { layer: 'political' }, { win: 'relations' }, { win: 'orgs' }] },
   { name: 'Cidades', icon: 'city', items: [{ tool: T('eraseCity') }, { win: 'cities' }] },
   { name: 'Recursos', icon: 'gem', items: [{ tool: T('deposit') }, { layer: 'resources' }] },
@@ -820,6 +820,11 @@ export class Hud {
       const slot = g.sim.people.slotOf(uid);
       const s = slot >= 0 ? g.sim.settlements[g.sim.people.settlement[slot]] : null;
       g.select({ kind: 'person', id: uid, x: s ? s.x : 0, y: s ? s.y : 0 });
+      // "Localizar": close the window and fly to the person's town, where they are highlighted.
+      if (d.locate !== undefined && s) {
+        this.closeModal();
+        g.goTo(s.x, s.y, Math.max(g.camera.zoom, 90));
+      }
     } else if (d.settlement) {
       const s = g.sim.settlements[Number(d.settlement)];
       if (s && s.alive) {

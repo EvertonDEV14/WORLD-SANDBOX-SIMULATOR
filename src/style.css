@@ -338,3 +338,5 @@ button.chip { background: transparent; cursor: pointer; margin: 2px 3px 2px 0; }
 .tbl.league tr.champ td:first-child { box-shadow: inset 3px 0 0 #d9a441; }
 .tbl.league tr.up td:first-child { box-shadow: inset 3px 0 0 #3fa66b; }
 .tbl.league tr.down td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+img.portrait { width: 32px; height: 32px; image-rendering: pixelated; display: block; background: rgba(255,255,255,0.06); border-radius: 4px; }
+.tbl.rank td { vertical-align: middle; }

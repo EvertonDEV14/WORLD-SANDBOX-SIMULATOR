@@ -8,7 +8,7 @@ import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
 import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMinerals, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
-import { erasePerson, eraseSettlement, isNation, relocatePeople, spawnHuman } from '../sim/sandbox';
+import { erasePerson, eraseSettlement, isNation, relocatePeople, spawnHuman, batchPoints } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
@@ -873,15 +873,7 @@ export class Game {
    * the game never stalls.
    */
   private startSpawnBatch(x: number, y: number, n = 100): void {
-    const points: [number, number][] = [];
-    const spacing = 0.05;
-    for (let k = 0; points.length < n && k < n * 4; k++) {
-      const r = spacing * Math.sqrt(k + 0.5);
-      const a = k * 2.39996;
-      const px = x + Math.cos(a) * r;
-      const py = y + Math.sin(a) * r;
-      if (this.world.landAt(px, py)) points.push([px, py]);
-    }
+    const points = batchPoints(this.world, x, y, n);
     if (points.length === 0) {
       this.onToast('As pessoas precisam de terra firme.');
       return;

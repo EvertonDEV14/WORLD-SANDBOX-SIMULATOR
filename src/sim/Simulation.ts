@@ -40,6 +40,7 @@ import { currenciesDaily, currenciesYearly, unionMonthly, updateWorldMacro, type
 import { orgsYearly } from './orgs';
 import { businessMonthly, businessYearly } from './business';
 import { emptyFootball, footballDaily, footballYearly, type FootballState } from './football';
+import type { Voyage } from './rankings';
 import { ideologyYearly } from './ideology';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
@@ -150,6 +151,8 @@ export class Simulation {
   milestones = new Set<string>();
   /** Ships at sea: explorers and settlers (see expeditions.ts). */
   expeditions: Expedition[] = [];
+  /** Voyages led by captains (for the explorers' ranking). */
+  voyages: Voyage[] = [];
   /** Football: clubs, players, leagues, transfers and World Cups. */
   football: FootballState = emptyFootball();
   /** World inflation and growth of last month (recomputed monthly; the yardstick of currencies). */
