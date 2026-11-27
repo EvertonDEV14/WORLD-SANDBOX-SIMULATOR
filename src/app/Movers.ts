@@ -18,6 +18,7 @@ import { plantKind } from '../sim/power';
 import type { Company, Plant } from '../sim/companies';
 import { PlantKind } from '../sim/business';
 import { stadiumsIn } from '../sim/football';
+import { Act, INDOORS, agentAt } from '../sim/living';
 import { District } from '../world/World';
 
 /**
@@ -353,7 +354,11 @@ export class Movers {
     return clamp(26 / zoom, 0.028, 0.075);
   }
 
-  build(cam: Camera, animTime: number, zoom: number, night: number): void {
+  /** Time of day at longitude 0 (0 = midnight), for the plans of the living population. */
+  dayFraction = 0.5;
+
+  build(cam: Camera, animTime: number, zoom: number, night: number, dayFraction = 0.5): void {
+    this.dayFraction = dayFraction;
     this.ground.clear();
     this.upright.clear();
     this.air.clear();
@@ -881,8 +886,38 @@ export class Movers {
       const rush = panic ? 4 : 1;
       const plan = this.cityPlan(s);
       const world = sim.world;
+      // ── Living Population: everybody where their plan for the day puts them ──
+      if (sim.config.living.enabled) {
+        for (const i of s.members) {
+          const a = agentAt(sim, i, this.dayFraction);
+          if (INDOORS.has(a.act)) continue;
+          let x = a.x;
+          let y = a.y;
+          if (!cam.isVisible(x, y, 0.2)) continue;
+          const uid = p.uid[i];
+          let left = hashFloat(uid, 1, 33) < 0.5;
+          if (a.moving) {
+            [x, y] = this.snapStreet(x, y, hashFloat(uid, 5, 52) < 0.5);
+            left = hashFloat(uid, Math.floor(t / 3), 39) < 0.5;
+          } else {
+            const ax = Math.sin(t * 0.5 + uid) * 0.05;
+            [x, y] = this.snapStreet(x + ax, y, true);
+            left = Math.cos(t * 0.5 + uid) < 0;
+          }
+          if (!this.onLand(x, y)) continue;
+          const age = (day - p.birthDay[i]) / DAYS_PER_YEAR;
+          const d: Doing = { moving: a.moving, run: a.act === Act.FLEE || (panic && a.moving), flip: left, tool: '', swing: 0, carry: '', swim: false, bubble: !a.moving && (a.act === Act.SOCIAL || a.act === Act.MARKET || a.act === Act.PROTEST) && hashFloat(uid, Math.floor(t / 2.5), 34) < 0.3, chips: false, scale: 1 };
+          if (a.act === Act.PROTEST) {
+            d.tool = 'tool:staff';
+            d.swing = (left ? -1 : 1) * (0.3 + 0.25 * Math.sin(t * 3 + uid));
+          }
+          void age;
+          this.pushVillager(x, y, fig, t * rush, i, era, d);
+          this.people.push({ uid, x, y });
+        }
+      }
       // ── the people we follow: a home, a place of work or study, errands; families together ──
-      for (const i of s.members) {
+      for (const i of (sim.config.living.enabled ? [] : s.members)) {
         const uid = p.uid[i];
         const hh = p.household[i];
         const age = (day - p.birthDay[i]) / DAYS_PER_YEAR;
@@ -989,12 +1024,13 @@ export class Movers {
       // ── football stadiums (in the colours of their clubs) ──
       this.stadiums(cam, s, plan, lmSize);
       // ── the crowd: groups of passers-by on every visible street, busier downtown ──
-      const tilePop = s.population() / Math.max(1, plan.tiles.length);
+      // (Living Population: there is no statistical crowd — only the people above.)
+      const tilePop = sim.config.living.enabled ? 0 : s.population() / Math.max(1, plan.tiles.length);
       const mix = s.econ.jobMix;
       let mixSum = 0;
       for (let j = 0; j < JOB_COUNT; j++) mixSum += mix[j];
       for (const tile of plan.tiles) {
-        if (crowdDrawn > 1400) break;
+        if (crowdDrawn > 1400 || sim.config.living.enabled) break;
         const tx = (tile % world.w) + 0.5;
         const ty = Math.floor(tile / world.w) + 0.5;
         if (!cam.isVisible(tx, ty, 0.8)) continue;

@@ -69,6 +69,33 @@ const FIELDS: Record<string, [TACtor, number]> = {
   tbits: [Uint32Array, 1],
   /** Equipment: tool material, weapon (kind << 4 | material), armour (see equipment.ts). */
   gear: [Uint8Array, 3],
+  // ── living population (living.ts): needs, the plan of the day, places, journeys, relations ──
+  /** Needs 0 (satisfied) … 100 (urgent): food, rest, company, safety, leisure. */
+  needs: [Uint8Array, 5],
+  /** Activity being done now (see Act in living.ts). */
+  act: [Uint8Array, 1],
+  /** Plan of the day: up to 8 activities, each with its start (quarter-hour 0…95) and place. */
+  planA: [Uint8Array, 8],
+  planH: [Uint8Array, 8],
+  planX: [Float32Array, 8],
+  planY: [Float32Array, 8],
+  planN: [Uint8Array, 1],
+  /** Where the person lives and works (map coordinates; 0,0 = not assigned yet). */
+  homeXY: [Float32Array, 2],
+  workXY: [Float32Array, 2],
+  /** A journey: destination settlement id + 1 (0 = none), start point, departure and arrival days, kind. */
+  travelTo: [Int32Array, 1],
+  travelXY: [Float32Array, 2],
+  travelStart: [Int32Array, 1],
+  travelEnd: [Int32Array, 1],
+  travelKind: [Uint8Array, 1],
+  fledFrom: [Int32Array, 1],
+  /** Somebody this person cannot stand (uid, 0 = nobody). */
+  rival: [Uint32Array, 1],
+  /** Army group the person marches with (id + 1, 0 = none). */
+  squad: [Int32Array, 1],
+  /** Last day the person made up their mind (planned a day). */
+  thinkDay: [Int32Array, 1],
 };
 
 /** Minimal record kept for the dead so family trees and chronicles still resolve names. */
@@ -133,6 +160,25 @@ export class People {
   look!: Uint8Array;
   tbits!: Uint32Array;
   gear!: Uint8Array;
+  needs!: Uint8Array;
+  act!: Uint8Array;
+  planA!: Uint8Array;
+  planH!: Uint8Array;
+  planX!: Float32Array;
+  planY!: Float32Array;
+  planN!: Uint8Array;
+  homeXY!: Float32Array;
+  workXY!: Float32Array;
+  travelTo!: Int32Array;
+  travelXY!: Float32Array;
+  travelStart!: Int32Array;
+  travelEnd!: Int32Array;
+  travelKind!: Uint8Array;
+  /** Living mode: town (id + 1) the person fled from, to go back when it is safe again. */
+  fledFrom!: Int32Array;
+  rival!: Uint32Array;
+  squad!: Int32Array;
+  thinkDay!: Int32Array;
 
   private freeList: number[] = [];
   private uidToSlot = new Map<number, number>();

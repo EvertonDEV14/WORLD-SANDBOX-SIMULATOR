@@ -12,6 +12,7 @@ import { T } from '../sim/traits';
 import { Building, Good, Job, Sex } from '../sim/types';
 import { Movers, materialTint, type Doing } from './Movers';
 import { Weapon, weaponOf } from '../sim/equipment';
+import { Act, INDOORS, agentAt } from '../sim/living';
 
 /**
  * Turns the visible part of the simulation into sprites and labels.
@@ -432,8 +433,75 @@ export class Scene {
    * @param animTime seconds of animation clock (stops while the game is paused)
    * @param nightAt  returns 0..1 darkness at a longitude/latitude (people sleep at night)
    */
-  build(cam: Camera, animTime: number, opts: { showLabels: boolean; night: (x: number, y: number) => number; picked?: Set<number> }): void {
-    this.movers.build(cam, animTime, cam.zoom, opts.night(cam.x, cam.y));
+  /** A person of the living population away from work: market, friends, temple, school, army… */
+  private drawAgent(i: number, a: { x: number; y: number; act: number; moving: boolean }, fig: number, animTime: number, era: number, uid: number): void {
+    const p = this.sim.people;
+    const tb = p.tbits[i];
+    const d: Doing = { moving: a.moving, run: a.act === Act.FLEE || a.act === Act.PLAY, flip: hashFloat(uid, 1, 33) < 0.5, tool: '', swing: 0, carry: '', swim: false, bubble: false, chips: false, scale: tb & (1 << T.TALL) ? 1.15 : 1 };
+    let x = a.x;
+    let y = a.y;
+    if (!a.moving) {
+      // Standing about the place: a little coming and going.
+      x += Math.sin(animTime * 0.55 + uid) * 0.035;
+      y += Math.cos(animTime * 0.45 + uid * 1.7) * 0.022;
+      d.flip = Math.cos(animTime * 0.55 + uid) < 0;
+    } else d.flip = hashFloat(uid, Math.floor(animTime), 36) < 0.5;
+    const side = d.flip ? -1 : 1;
+    const beat = Math.floor(animTime / 2.5);
+    switch (a.act) {
+      case Act.SOCIAL:
+      case Act.MARKET:
+      case Act.LEISURE:
+      case Act.JOBSEEK:
+        d.bubble = !a.moving && hashFloat(uid, beat, 34) < 0.3;
+        if (a.act === Act.MARKET && hashFloat(uid, 3, 37) < 0.5) d.carry = 'basket';
+        break;
+      case Act.PROTEST:
+        d.bubble = hashFloat(uid, beat, 35) < 0.55;
+        d.tool = 'tool:staff';
+        d.swing = side * (0.3 + 0.25 * Math.sin(animTime * 3 + uid));
+        break;
+      case Act.BUILD: {
+        d.tool = 'tool:hammer';
+        const v = (animTime * 2.4 + hashFloat(uid, 1, 14)) % 1;
+        d.swing = side * (v < 0.5 ? 0.7 - 1.6 * (v / 0.5) : -0.9 + 1.6 * ((v - 0.5) / 0.5));
+        d.tint = materialTint(p.gear[i * 3] || 1);
+        break;
+      }
+      case Act.ARMY: {
+        const w = weaponOf(p, i);
+        d.tool = w.kind === Weapon.RIFLE ? 'tool:rifle' : w.kind === Weapon.SWORD ? 'tool:sword' : w.kind === Weapon.BOW ? 'tool:bow' : w.kind === Weapon.SPEAR ? 'tool:spear' : era >= 9 ? 'tool:rifle' : 'tool:spear';
+        d.tint = materialTint(w.tier || 1);
+        d.swing = side * 0.08;
+        const armor = p.gear[i * 3 + 2];
+        if (armor >= 2 && armor <= 4) d.helmet = materialTint(armor + 1);
+        break;
+      }
+      case Act.TRAVEL:
+      case Act.FLEE:
+        if (hashFloat(uid, 4, 38) < 0.5) d.carry = 'log';
+        break;
+      default:
+        break;
+    }
+    const water = this.movers.waterAt(x, y);
+    if (water === 2) return;
+    d.swim = water === 1;
+    if (d.swim) {
+      d.tool = '';
+      d.carry = '';
+      d.bubble = false;
+    }
+    this.movers.pushVillager(x, y, fig, animTime, i, era, d);
+    this.people.push({ uid, x, y });
+  }
+
+  /** Time of day at longitude 0 (0 = midnight), for the plans of the living population. */
+  dayFraction = 0.5;
+
+  build(cam: Camera, animTime: number, opts: { showLabels: boolean; night: (x: number, y: number) => number; picked?: Set<number>; dayFraction?: number }): void {
+    this.dayFraction = opts.dayFraction ?? 0.5;
+    this.movers.build(cam, animTime, cam.zoom, opts.night(cam.x, cam.y), this.dayFraction);
     const sim = this.sim;
     const world = sim.world;
     this.solid.clear();
@@ -520,6 +588,7 @@ export class Scene {
       if (zoom < ZOOM_PEOPLE) continue;
 
       // ── people ──
+      const living = sim.config.living.enabled;
       const members = s.members;
       const nDw = layout.dwellings.length;
       const personSize = 0.023;
@@ -546,11 +615,22 @@ export class Scene {
           hy += (hashFloat(uid, 2, 5) - 0.5) * 0.5;
         }
         const job = p.job[i];
-        const asleep = night > 0.6;
+        let asleep = night > 0.6;
         const tb = p.tbits[i];
         const d: Doing = { moving: false, run: false, flip: (uid & 1) === 1, tool: '', swing: 0, carry: '', swim: false, bubble: false, chips: false, scale: tb & (1 << T.TALL) ? 1.15 : 1 };
         let x = hx;
         let y = hy;
+        // Living Population: the person is where their plan for the day puts them.
+        if (living && !pos.moving) {
+          const a = agentAt(sim, i, this.dayFraction);
+          if (INDOORS.has(a.act)) continue;
+          if (a.act !== Act.WORK) {
+            if (!pixel) continue;
+            this.drawAgent(i, a, fig, animTime, era, uid);
+            continue;
+          }
+          asleep = false; // at work: the trade's own round below
+        }
         if (pos.moving) {
           // The whole people on the move: walking along with the group.
           d.moving = true;

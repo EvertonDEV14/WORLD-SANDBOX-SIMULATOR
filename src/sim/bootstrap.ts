@@ -1,4 +1,5 @@
 import { bootstrapFootball } from './football';
+import { livingPopulationTargets, livingTownCount } from './living';
 import { clamp, clamp01, mod } from '../core/math';
 import { Biome } from '../world/biomes';
 import { FoodGroup } from '../world/resources';
@@ -185,7 +186,10 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
   sim.config.rules.maxCityPop = 0;
   const rng = sim.rng;
   const area = (world.w * world.h) / (1024 * 512);
-  const nCountries = countries > 0 ? countries : Math.round(clamp(22 * area, 6, 40));
+  // Living Population: fewer, fuller countries (each one is a few thousand individuals).
+  const living = sim.config.living.enabled;
+  const autoCountries = living ? Math.round(clamp(6 * Math.sqrt(area), 4, Math.max(4, Math.floor(sim.config.living.maxTotal / Math.max(500, sim.config.living.perCountry))))) : Math.round(clamp(22 * area, 6, 40));
+  const nCountries = countries > 0 ? countries : autoCountries;
 
   // ── candidate sites (best first, spaced out) ──
   yield ['Escolhendo onde nascem as cidades…', 0.05];
@@ -285,13 +289,15 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
     const p = sim.polities[cap.polity];
     const capPop = capitalSize(era, rng) * (0.6 + 0.8 * dev) * (0.6 + Math.min(1, list.length / 20));
     const cities: { s: Settlement; pop: number }[] = [{ s: cap, pop: capPop }];
-    const nCities = Math.min(list.length, Math.round(4 + rng.float() * 30 * Math.min(1, list.length / 12)));
+    const nCities = living ? livingTownCount(sim, list.length) : Math.min(list.length, Math.round(4 + rng.float() * 30 * Math.min(1, list.length / 12)));
     for (let r = 0; r < nCities; r++) {
       const site = list[r];
       const pop = Math.max(townFloor(era) * (0.6 + rng.float()), (capPop / Math.pow(r + 2, 1.08)) * Math.exp(rng.gauss() * 0.45));
       const s = sim.createSettlement(site.x, site.y, culture, p.id, false, cap.id);
       cities.push({ s, pop });
     }
+    // Living Population: a country of a few thousand individuals, most of them in the capital.
+    if (living) livingPopulationTargets(sim, cities, capitals.length);
     for (const { s, pop } of cities) {
       s.tech.set(tech);
       s.nomadic = false;
@@ -348,11 +354,12 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
       cap += foodCapacity(s);
       pop += s.population();
     }
-    const k = clamp((0.82 * cap) / Math.max(1, pop), 0.01, 4);
+    // (Living Population: the country keeps the size the player chose, unless its land cannot feed it.)
+    const k = clamp((0.82 * cap) / Math.max(1, pop), 0.01, sim.config.living.enabled ? 1 : 4);
     for (const id of p.settlements) {
       const s = sim.settlements[id];
       if (!s) continue;
-      const np = Math.max(townFloor(era) * 0.5, s.population() * k);
+      const np = sim.config.living.enabled ? Math.max(20, s.population() * k) : Math.max(townFloor(era) * 0.5, s.population() * k);
       fillCohorts(s, np, era, devOf.get(s.id) ?? 0.5);
       s.radius = territoryRadius(np, false);
       s.reach = reachOf(s, np);
@@ -385,10 +392,12 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
 
   // ── people ──
   yield ['Criando os habitantes…', 0.45];
+  const livingWorld = sim.config.living.enabled;
   for (const s of all) {
-    const want = Math.min(36, Math.floor(s.population()));
+    // In a living world everybody is an individual; otherwise a sample of each town.
+    const want = livingWorld ? Math.floor(s.population()) : Math.min(36, Math.floor(s.population()));
     let guard = 0;
-    while (s.members.length < want && s.aggPop() >= 1 && sim.canAddIndividual(s) && guard++ < 60) {
+    while (s.members.length < want && s.aggPop() >= 1 && sim.canAddIndividual(s) && guard++ < (livingWorld ? 100000 : 60)) {
       const r = rng.float() * s.aggPop();
       let acc = 0;
       let band = 0;
@@ -401,6 +410,7 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
       }
       if (sim.materialize(s, band * COHORT_YEARS + 2, rng.chance(0.5) ? Sex.MALE : Sex.FEMALE) < 0) break;
     }
+    if (livingWorld) s.agg.fill(0);
     yearlyMarriages(sim, s);
   }
 

@@ -5,6 +5,7 @@ import { polityDisplayName } from './country';
 import { Landmark, type Settlement } from './Settlement';
 import type { Simulation } from './Simulation';
 import { TECHS, TECH_COUNT, eraOf } from './tech';
+import { moneyScale } from './living';
 
 /**
  * The life of companies as the business press tells it.
@@ -158,7 +159,8 @@ function eraOfCompany(sim: Simulation, c: Company): number {
 /** Monthly: launches, breakthroughs, records, crashes, crises, recoveries and leaderships. */
 export function businessMonthly(sim: Simulation): void {
   const rng = sim.rng;
-  const alive = sim.companies.filter((c) => c.alive && c.revenue > 2e7);
+  const ms = moneyScale(sim);
+  const alive = sim.companies.filter((c) => c.alive && c.revenue > 2e7 * ms);
   alive.sort((a, b) => b.revenue - a.revenue);
   let budget = 6; // stories per month the business pages can carry
   for (const c of alive) {
@@ -166,8 +168,8 @@ export function businessMonthly(sim: Simulation): void {
     const def = SECTORS[c.sector];
     const quiet = sim.day - (c.lastNews ?? -1e9) > 180;
     // Small firms live their stories too, but only notable ones make the business pages.
-    const notable = c.revenue > 3e8 || c.share > 0.05;
-    const big = c.revenue > 2e9 ? 1 : 0;
+    const notable = c.revenue > 3e8 * ms || c.share > 0.05;
+    const big = c.revenue > 2e9 * ms ? 1 : 0;
     const era = eraOfCompany(sim, c);
     // ── financial crisis and recovery ──
     if (!c.crisis && c.distress >= 3) {
@@ -186,14 +188,14 @@ export function businessMonthly(sim: Simulation): void {
     // ── shares crash ──
     const last = c.lastValue ?? c.marketValue;
     c.lastValue = c.marketValue;
-    if (last > 5e8 && c.marketValue < last * 0.72) {
+    if (last > 5e8 * ms && c.marketValue < last * 0.72) {
       note(c, sim.day, 'Ações despencam.');
       if (budget-- > 0) say(sim, c, hq, `As ações da ${c.name} despencam ${Math.round((1 - c.marketValue / last) * 100)}% em um mês; a empresa passa a valer ${moneyShort(c.marketValue)}.`, `Ações da ${c.name} despencam`, 1);
       continue;
     }
     // ── record revenue (against the last record announced) ──
     if (c.recordRevenue === undefined) c.recordRevenue = c.revenue;
-    else if (c.revenue > c.recordRevenue * 1.3 && c.revenue > 5e8 && quiet && budget > 0) {
+    else if (c.revenue > c.recordRevenue * 1.3 && c.revenue > 5e8 * ms && quiet && budget > 0) {
       c.recordRevenue = c.revenue;
       budget--;
       note(c, sim.day, `Faturamento recorde: ${moneyShort(c.revenue)} por ano.`);
@@ -271,7 +273,7 @@ function sectorLeaders(sim: Simulation): void {
   for (let s = 0; s < SECTORS.length; s++) {
     const now = lead[s];
     const was = old[s];
-    if (!now || now === was || now.revenue < 1e8) continue;
+    if (!now || now === was || now.revenue < 1e8 * moneyScale(sim)) continue;
     // Hysteresis: the challenger must be clearly ahead.
     if (was && was.alive && now.revenue < was.revenue * 1.05) continue;
     if (was) was.leader = false;
@@ -292,7 +294,8 @@ export function businessYearly(sim: Simulation): void {
     if (!p || !p.alive) continue;
     const hq = where(sim, c);
     // ── a bigger headquarters as the firm grows ──
-    const level = c.marketValue >= 5e10 || c.employees >= 60000 ? 2 : c.marketValue >= 2e9 || c.employees >= 6000 ? 1 : 0;
+    const mss = moneyScale(sim);
+    const level = c.marketValue >= 5e10 * mss || c.employees >= 60000 * mss ? 2 : c.marketValue >= 2e9 * mss || c.employees >= 6000 * mss ? 1 : 0;
     if (level > (c.hqLevel ?? 0)) {
       c.hqLevel = level;
       const building = level === 2 ? hqTower(c.sector) : 'um novo edifício-sede';
@@ -304,7 +307,7 @@ export function businessYearly(sim: Simulation): void {
     const home = c.plants.filter((pl) => sim.settlements[pl.city]?.polity === c.country);
     const base = c.plantCap ?? c.capacity;
     if (c.plantCap === undefined) c.plantCap = c.capacity;
-    if (c.capacity > base * 1.6 && c.employees > 1500 && home.length < 4 && !c.crisis) {
+    if (c.capacity > base * 1.6 && c.employees > 1500 * mss && home.length < 4 && !c.crisis) {
       const city = siteFor(sim, c);
       if (city) {
         const kind = plantKindOf(c.sector);
@@ -312,14 +315,14 @@ export function businessYearly(sim: Simulation): void {
         c.plantCap = c.capacity;
         const jobs = Math.round(c.employees * 0.6 / (home.length + 1.5));
         note(c, sim.day, `Inaugura ${PLANT_NAMES[kind].toLowerCase()} em ${city.name}.`);
-        if (c.revenue > 3e8) say(sim, c, city, `A ${c.name} inaugura ${kind === PlantKind.OFFICE || kind === PlantKind.DEPOT ? 'um' : 'uma'} ${PLANT_NAMES[kind].toLowerCase()} em ${city.name} (${polityDisplayName(p)}), com cerca de ${jobs.toLocaleString('pt-BR')} empregos.`, `${c.name} abre ${PLANT_NAMES[kind].toLowerCase()} em ${city.name}`, c.revenue > 3e9 ? 1 : 0);
+        if (c.revenue > 3e8 * mss) say(sim, c, city, `A ${c.name} inaugura ${kind === PlantKind.OFFICE || kind === PlantKind.DEPOT ? 'um' : 'uma'} ${PLANT_NAMES[kind].toLowerCase()} em ${city.name} (${polityDisplayName(p)}), com cerca de ${jobs.toLocaleString('pt-BR')} empregos.`, `${c.name} abre ${PLANT_NAMES[kind].toLowerCase()} em ${city.name}`, c.revenue > 3e9 ? 1 : 0);
       }
     }
     // ── hiring and layoffs, against a year ago ──
     const before = c.prevEmployees ?? c.employees;
-    if (before > 800 && c.employees > before * 1.35 && c.employees - before > 2000) {
+    if (before > 800 * mss && c.employees > before * 1.35 && c.employees - before > 2000 * mss) {
       say(sim, c, hq, `A ${c.name} contrata ${Math.round(c.employees - before).toLocaleString('pt-BR')} pessoas em um ano e chega a ${Math.round(c.employees).toLocaleString('pt-BR')} funcionários.`, `${c.name} faz contratação em massa`, c.employees > 50000 ? 1 : 0);
-    } else if (before > 1500 && c.employees < before * 0.78 && before - c.employees > 1000) {
+    } else if (before > 1500 * mss && c.employees < before * 0.78 && before - c.employees > 1000 * mss) {
       say(sim, c, hq, `A ${c.name} demite ${Math.round(before - c.employees).toLocaleString('pt-BR')} funcionários em um ano${c.crisis ? ' em meio à crise' : ' para cortar custos'}.`, `Demissões na ${c.name}`, before - c.employees > 20000 ? 2 : 1);
     }
     c.prevEmployees = c.employees;

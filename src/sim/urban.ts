@@ -23,7 +23,7 @@ import { Good } from './types';
 export const URBAN_MIN_POP = 1200;
 
 export function urbanMode(s: Settlement): boolean {
-  return !s.nomadic && s.population() >= URBAN_MIN_POP;
+  return !s.nomadic && s.urbanPop() >= URBAN_MIN_POP;
 }
 
 /**
@@ -42,7 +42,7 @@ const heap = new MinHeap(1024);
 export function layoutCity(sim: Simulation, s: Settlement): void {
   const world = sim.world;
   const { w, h } = world;
-  const pop = s.population();
+  const pop = s.urbanPop();
   const era = eraOf(s.tech);
   const wealth = clamp01(s.econ.wealth);
   const cx = Math.round(s.x);
@@ -255,7 +255,7 @@ export function clearCity(sim: Simulation, s: Settlement): void {
 /** Notable buildings a city has, given its size, wealth, era and role. */
 export function updateLandmarks(sim: Simulation, s: Settlement): void {
   const L = s.landmarks;
-  const pop = s.population();
+  const pop = s.urbanPop();
   const era = eraOf(s.tech);
   const k = s.tech;
   const wealth = s.econ.wealth;

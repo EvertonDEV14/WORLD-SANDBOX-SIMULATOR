@@ -10,6 +10,7 @@ import { countryProductivity } from './econ';
 import { T, hasTrait } from './traits';
 import { Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
 import { IDEOLOGIES, privateEnterprise } from './ideology';
+import { moneyScale } from './living';
 import { currencyStability } from './currency';
 import { jobSites, openForeignUnit, plantKindOf } from './business';
 
@@ -244,7 +245,7 @@ function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number
     founded: sim.day,
     alive: true,
     closed: 0,
-    capacity: Math.max(2e5, demand * sim.rng.range(0.03, 0.09)),
+    capacity: Math.max(2e5 * moneyScale(sim), demand * sim.rng.range(0.03, 0.09)),
     quality: clamp(0.8 + 0.25 * sim.rng.float() + 0.3 * hc, 0.6, 1.6),
     cash: demand * 0.01,
     debt: 0,
@@ -376,6 +377,7 @@ export function companiesMonthly(sim: Simulation): Map<number, CompanyTotals> {
   for (const m of markets) byId.set(m.p.id, m);
 
   const alive = sim.companies.filter((c) => c.alive);
+  const ms = moneyScale(sim);
   for (const c of alive) {
     c.sales = {};
     // Firms whose home country vanished move their seat to their largest market or close.
@@ -423,7 +425,7 @@ export function companiesMonthly(sim: Simulation): Map<number, CompanyTotals> {
             if (sim.sameBloc(cid, c.country)) score *= 1.1;
           }
         } else score *= 1.35;
-        score *= Math.pow(Math.max(1e5, c.capacity) / 1e6, 0.12);
+        score *= Math.pow(Math.max(1e5 * ms, c.capacity) / (1e6 * ms), 0.12);
         const v = Math.pow(Math.max(0, score), def.concentration);
         SCORE[k] = v;
         sum += v;
@@ -547,7 +549,7 @@ export function companiesYearly(sim: Simulation): void {
       if (!cap.tech[def.unlock]) continue;
       const demand = consumption * sectorWeight(def, income);
       const formal = demand * penetration(era, def.id);
-      if (formal < 2e6) continue;
+      if (formal < 2e6 * moneyScale(sim)) continue;
       let present = 0;
       let served = 0;
       let homeFirms = 0;
@@ -579,7 +581,7 @@ export function companiesYearly(sim: Simulation): void {
     const home = sim.polities[c.country];
     if (!home || !home.alive) continue;
     // Bankruptcy.
-    if (c.distress >= 6 && (rules.economicCrises || c.revenue < 1e5)) {
+    if (c.distress >= 6 && (rules.economicCrises || c.revenue < 1e5 * moneyScale(sim))) {
       const buyer = alive.find((o) => o.alive && o !== c && o.sector === c.sector && o.cash > c.capacity * 0.15 && (o.country === c.country || o.branches.includes(c.country)));
       if (buyer && sim.rng.chance(0.5)) acquire(sim, buyer, c, true);
       else closeCompany(sim, c, 'Falência.', null);
@@ -610,7 +612,7 @@ export function companiesYearly(sim: Simulation): void {
         openForeignUnit(sim, c, best.id);
         note(c, sim.day, `Abre filial em ${best.name}.`);
         const cap = sim.settlements[best.capital];
-        if (c.revenue > 5e8 || c.branches.length === 1) {
+        if (c.revenue > 5e8 * moneyScale(sim) || c.branches.length === 1) {
           sim.events.news(sim.day, 'company', `A ${c.name}, de ${home.name}, chega a ${best.name} e abre sua ${c.branches.length}ª filial no exterior.`, cap ? cap.x : 0, cap ? cap.y : 0, c.revenue > 5e9 ? 1 : 0, { company: c.id, country: best.id });
         }
       }
@@ -641,7 +643,7 @@ export function companiesYearly(sim: Simulation): void {
   // The world's largest company.
   if (alive.length > 0) {
     const top = alive.reduce((a, b) => (b.alive && b.marketValue > a.marketValue ? b : a), alive[0]);
-    if (top.alive && sim.topCompany !== top.id && top.marketValue > 1e9) {
+    if (top.alive && sim.topCompany !== top.id && top.marketValue > 1e9 * moneyScale(sim)) {
       const prev = sim.companies[sim.topCompany];
       sim.topCompany = top.id;
       const hq = sim.settlements[top.hq];

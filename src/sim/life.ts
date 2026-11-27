@@ -6,6 +6,7 @@ import type { Simulation } from './Simulation';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
 import { T, deathFactor, fertilityFactor, hasTrait, workFactor } from './traits';
+import { birthRoom, countsChanged } from './living';
 import { gearFactor } from './equipment';
 import { COHORTS, COHORT_YEARS, Death, Goal, JOB_COUNT, JOB_EDUCATION, JOB_SKILL, Job, Mem, SKILL_COUNT, Sex, Skill, TRAIT_COUNT, Trait, isFoodJob } from './types';
 
@@ -180,7 +181,7 @@ function companyJob(job: number): boolean {
 }
 
 /** Picks the occupation where this person is most wanted and most able. */
-function chooseJob(sim: Simulation, s: Settlement, i: number): number {
+export function chooseJob(sim: Simulation, s: Settlement, i: number): number {
   let best: number = Job.FORAGER;
   let bestScore = -Infinity;
   for (let j = 1; j < JOB_COUNT; j++) {
@@ -198,7 +199,7 @@ function chooseJob(sim: Simulation, s: Settlement, i: number): number {
   return best;
 }
 
-function setJob(sim: Simulation, s: Settlement, i: number, job: number): void {
+export function setJob(sim: Simulation, s: Settlement, i: number, job: number): void {
   const p = sim.people;
   const old = p.job[i];
   if (old === job) return;
@@ -351,6 +352,8 @@ export function updatePerson(sim: Simulation, i: number): void {
           if (p.childCount[i] >= want) chance *= 0.04;
           else if (want < 10 && (p.job[i] === Job.STUDENT || age < 21)) chance *= 0.3;
           if (s.housed < 0.6) chance *= 0.75;
+          // Living Population: births slow down as the country reaches its limit.
+          if (sim.config.living.enabled) chance *= birthRoom(sim, s);
           if (p.goal[i] === Goal.FAMILY || p.goal[i] === Goal.PROVIDE) chance *= 1.1;
           if (rng.float() < chance) {
             p.pregnantUntil[i] = day + 270;
@@ -504,9 +507,11 @@ function giveBirth(sim: Simulation, s: Settlement, mother: number): void {
     if (sim.canAddIndividual(s)) {
       const c = sim.createChild(s, mother, father, fatherUid);
       childUid = p.uid[c];
-    } else {
+      if (sim.config.living.enabled) countsChanged(sim);
+    } else if (!sim.config.living.enabled) {
       s.agg[0] += 1;
-    }
+    } else continue; // the country is full: no statistical crowd in living mode
+
     p.remember(mother, Mem.CHILD_BORN, day, childUid);
     if (father >= 0) p.remember(father, Mem.CHILD_BORN, day, childUid);
     sim.stats.births++;

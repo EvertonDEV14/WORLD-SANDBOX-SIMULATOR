@@ -908,7 +908,7 @@ function foundClub(sim: Simulation, p: Polity, city: Settlement, established: bo
 
 /** Clubs a town can hold: one per small town, more in big cities. */
 function cityRoom(s: Settlement): number {
-  const pop = s.population();
+  const pop = s.urbanPop();
   return pop < 1500 ? 0 : clamp(Math.floor(pop / 6000), 1, 10);
 }
 
@@ -919,8 +919,10 @@ function cityRoom(s: Settlement): number {
 function clubTarget(sim: Simulation, p: Polity, n: NationFootball): number {
   let room = 0;
   for (const s of cities(sim, p)) room += cityRoom(s);
-  const want = n.popularity >= 0.3 ? MAX_CLUBS : Math.round((20 * n.popularity) / 0.3);
-  return clamp(Math.min(want, room), 4, MAX_CLUBS);
+  // Living Population mode: a small country of a few thousand people has one league of clubs.
+  const max = sim.config.living.enabled ? 12 : MAX_CLUBS;
+  const want = n.popularity >= 0.3 ? max : Math.round((Math.min(20, max) * n.popularity) / 0.3);
+  return clamp(Math.min(want, room), 4, max);
 }
 
 /** New clubs where the game is popular and cities have none (or room for another). */
@@ -931,7 +933,7 @@ function growClubs(sim: Simulation, p: Polity, n: NationFootball, established: b
   let missing = target - have.length;
   if (missing <= 0) return;
   if (!established) missing = Math.min(missing, 8);
-  const list = cities(sim, p).filter((s) => s.population() >= 1500);
+  const list = cities(sim, p).filter((s) => s.urbanPop() >= 1500);
   if (list.length === 0) return;
   const count = new Map<number, number>();
   for (const c of have) count.set(c.city, (count.get(c.city) ?? 0) + 1);
@@ -971,11 +973,11 @@ function relocations(sim: Simulation, p: Polity): void {
   const list = cities(sim, p);
   const count = new Map<number, number>();
   for (const c of clubsOf(fs, p.id)) count.set(c.city, (count.get(c.city) ?? 0) + 1);
-  const empty = list.find((s) => s.population() > 50000 && (count.get(s.id) ?? 0) < cityRoom(s) / 2);
+  const empty = list.find((s) => s.urbanPop() > 50000 && (count.get(s.id) ?? 0) < cityRoom(s) / 2);
   if (!empty) return;
   for (const c of clubsOf(fs, p.id)) {
     const s = sim.settlements[c.city];
-    const small = !s || !s.alive || s.population() < 3000 || s.polity !== p.id;
+    const small = !s || !s.alive || s.urbanPop() < 3000 || s.polity !== p.id;
     if (!(small || (c.budget < 0 && c.debtSeasons > 0)) || !rng.chance(small ? 0.6 : 0.15)) continue;
     const from = s ? s.name : cityName(sim, c.city);
     c.city = empty.id;
@@ -1012,7 +1014,7 @@ export function footballYearly(sim: Simulation): void {
   const rng = sim.rng;
   const states = sim.polities.filter((p) => p.alive && p.stage >= 3);
   if (fs.invented < 0) {
-    const cand = states.filter((p) => eraOfCountry(sim, p) >= 9 && cities(sim, p).some((s) => s.population() >= 20000));
+    const cand = states.filter((p) => eraOfCountry(sim, p) >= 9 && cities(sim, p).some((s) => s.urbanPop() >= 20000));
     if (cand.length === 0 || !rng.chance(0.3)) return;
     const k = rng.weighted(cand.map((p) => Math.sqrt(cities(sim, p)[0]?.population() ?? 1)));
     const p = cand[Math.max(0, k)];
@@ -1053,7 +1055,7 @@ export function footballYearly(sim: Simulation): void {
     let pop = 0;
     for (const s of cities(sim, p)) {
       pop += s.population();
-      if (s.population() >= 20000) urban += s.population();
+      if (s.urbanPop() >= 20000) urban += s.population();
     }
     const media = cap ? (cap.tech[Tech.RADIO] ? 0.12 : 0) + (cap.tech[Tech.INTERNET] ? 0.08 : 0) : 0;
     const taste = (hash32(p.id * 31 + 7) % 1000) / 1000 - 0.5;
@@ -1130,7 +1132,7 @@ function planCups(sim: Simulation, year: number): void {
     const stadiums = clubsOf(fs, id).map((c) => c.stadium.capacity).sort((a, b) => b - a).slice(0, 8);
     let seats = 0;
     for (const v of stadiums) seats += v;
-    const big = cities(sim, p).filter((s) => s.population() > 100000).length;
+    const big = cities(sim, p).filter((s) => s.urbanPop() > 100000).length;
     const score =
       0.3 * Math.min(1, Math.log10(Math.max(1e8, p.eco.gdp)) / 13) +
       0.2 * p.eco.infrastructure +

@@ -44,7 +44,7 @@ export function powerMonthly(sim: Simulation, s: Settlement): void {
     if (s.power > 0) s.power = Math.max(0, s.power - 0.01);
     return;
   }
-  const pop = s.population();
+  const pop = s.urbanPop();
   if (pop < 1) return;
   const pol = sim.polities[s.polity];
   const infra = pol ? pol.eco.infrastructure : 0.1;
@@ -76,7 +76,7 @@ export function powerMonthly(sim: Simulation, s: Settlement): void {
       if (!o || !o.alive || o.polity !== s.polity) continue;
       const oPlants = o.landmarks[Landmark.POWER_PLANT];
       if (oPlants === 0) continue;
-      const spare = oPlants * plantCapacity(o) - o.population();
+      const spare = oPlants * plantCapacity(o) - o.urbanPop();
       if (spare > 0) supply += spare * 0.5;
       if (supply >= pop) break;
     }
@@ -102,7 +102,7 @@ export function nationalPower(sim: Simulation, polityId: number): number {
   for (const id of p.settlements) {
     const s = sim.settlements[id];
     if (!s || !s.alive) continue;
-    const n = s.population();
+    const n = s.urbanPop();
     pop += n;
     lit += n * s.power;
   }

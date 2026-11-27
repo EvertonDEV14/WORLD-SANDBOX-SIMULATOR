@@ -284,6 +284,14 @@ export class Settlement {
     return this.members.length + this.aggPop();
   }
 
+  /** People each inhabitant stands for in the size rules of cities (60 in Living Population mode). */
+  urbanScale = 1;
+
+  /** Population as seen by the size rules of cities (layout, landmarks, plants, clubs). */
+  urbanPop(): number {
+    return this.population() * this.urbanScale;
+  }
+
   totalFood(): number {
     let s = 0;
     for (let i = 0; i < FOOD_GROUP_COUNT; i++) s += this.food[i];

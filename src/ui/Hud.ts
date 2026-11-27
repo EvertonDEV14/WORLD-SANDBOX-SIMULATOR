@@ -21,6 +21,8 @@ import { convertText } from './finance';
 import { clubPanel } from './football';
 import { WORLD_TABS, personPanel, settlementPanel, tilePanel, worldPanel, type PanelView } from './panels';
 import { personGodHtml } from './traitsUi';
+import { livingWindowHtml, personLivingHtml, townLivingHtml } from './livingUi';
+import { applySetting, settingsHtml } from './settings';
 
 interface ToolDef {
   id: ToolId;
@@ -141,7 +143,7 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Água', icon: 'water', items: [{ tool: T('spring') }, { tool: T('flood') }, { tool: T('rains') }, { layer: 'precipitation' }] },
   { name: 'Vegetação', icon: 'tree', items: [{ tool: T('forest') }, { tool: T('clear') }, { tool: T('protect') }, { tool: T('unprotect') }, { tool: T('fertile') }, { tool: T('barren') }, { layer: 'biomes' }, { layer: 'fertility' }] },
   { name: 'Animais', icon: 'paw', items: [{ tool: T('animal') }, { win: 'favorites' }] },
-  { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'rankings' }, { win: 'favorites' }, { layer: 'population' }] },
+  { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'living' }, { win: 'rankings' }, { win: 'favorites' }, { layer: 'population' }] },
   { name: 'Civilizações', icon: 'temple', items: [{ tool: T('human') }, { tool: T('village') }, { tool: T('eraseCity') }, { win: 'countries' }, { win: 'rankings' }, { win: 'stats' }] },
   { name: 'Países', icon: 'flag', items: [{ tool: T('selectCountry') }, { win: 'countries' }, { layer: 'political' }, { win: 'relations' }, { win: 'orgs' }] },
   { name: 'Cidades', icon: 'city', items: [{ tool: T('eraseCity') }, { win: 'cities' }] },
@@ -153,7 +155,7 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Futebol', icon: 'ball', items: [{ win: 'football' }, { win: 'news' }] },
   { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('epidemic') }] },
   { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
-  { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }] },
+  { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }, { win: 'settings' }] },
 ];
 
 const LAYERS: { id: LayerId; label: string }[] = [
@@ -317,6 +319,7 @@ export class Hud {
       isSandboxed() ? null : h('button', { class: 'opt', onclick: () => this.save(true) }, 'Exportar para arquivo'),
       h('hr'),
       h('button', { class: 'opt', onclick: () => this.openWindow('rules') }, 'Regras do mundo'),
+      h('button', { class: 'opt', onclick: () => this.openWindow('settings') }, 'Configurações da simulação'),
       h('button', { class: 'opt', onclick: () => this.openWorld(5) }, 'Ajuda e controles'),
       exitBtn,
     );
@@ -539,7 +542,7 @@ export class Hud {
     if (!sel) return null;
     if (sel.kind === 'person') {
       const v = personPanel(sim, sel.id, this.panelTab);
-      if (v && this.panelTab === 0 && sim.people.slotOf(sel.id) >= 0) v.html = personGodHtml(sim, sel.id, this.editTraits) + personModernHtml(sim, sel.id) + v.html;
+      if (v && this.panelTab === 0 && sim.people.slotOf(sel.id) >= 0) v.html = personGodHtml(sim, sel.id, this.editTraits) + personLivingHtml(sim, sel.id, this.game.dayFraction) + personModernHtml(sim, sel.id) + v.html;
       return v;
     }
     if (sel.kind === 'settlement') {
@@ -554,7 +557,7 @@ export class Hud {
       const v = settlementPanel(sim, sel.id, this.panelTab);
       if (!v) return null;
       if (modern) v.tabs = [...v.tabs, 'Cidade'];
-      if (this.panelTab === 0) v.html += `<div class="actions"><button class="btn small" data-act="rename-city">Renomear cidade</button><button class="btn small" data-act="pick-town">Selecionar habitantes</button></div>`;
+      if (this.panelTab === 0) v.html += townLivingHtml(sim, sel.id, this.game.dayFraction) + `<div class="actions"><button class="btn small" data-act="rename-city">Renomear cidade</button><button class="btn small" data-act="pick-town">Selecionar habitantes</button></div>`;
       return v;
     }
     if (sel.kind === 'polity') {
@@ -1001,9 +1004,18 @@ export class Hud {
       const out = body.querySelector<HTMLElement>('[data-conv-out]');
       if (out) out.textContent = convertText(this.game.sim, conv);
     };
+    const onSetting = (e: Event): void => {
+      const t = e.target as HTMLInputElement | HTMLSelectElement;
+      if (!t.dataset || t.dataset.setting === undefined) return;
+      const label = applySetting(this.game, t);
+      const val = body.querySelector<HTMLElement>(`[data-setting-val="${t.dataset.setting}"]`);
+      if (val && label !== null) val.textContent = label;
+    };
     body.addEventListener('change', onConv);
+    body.addEventListener('change', onSetting);
     body.addEventListener('input', (e) => {
       onConv(e);
+      onSetting(e);
       const t = e.target as HTMLInputElement;
       const key = t.dataset.rule as keyof WorldRules | undefined;
       if (!key) return;
@@ -1026,13 +1038,16 @@ export class Hud {
     const body = this.modalBack.querySelector<HTMLElement>('.panel-body');
     const tabsEl = this.modalBack.querySelector<HTMLElement>('.tabs');
     if (!body || !tabsEl) return;
-    // Controls of the rules window are live: rebuild only on demand.
-    if (this.winId === 'rules' && !force) return;
+    // Controls of the rules and settings windows are live: rebuild only on demand.
+    if ((this.winId === 'rules' || this.winId === 'settings') && !force) return;
     // Never rebuild under the player's fingers (the currency converter's fields).
     const active = document.activeElement;
     if (!force && active && body.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) return;
     if (this.winId === 'selection') this.winState.picked = Array.from(this.game.picked);
-    const { tabs, html } = windowHtml(this.game.sim, this.winId, this.winState);
+    const { tabs, html } =
+      this.winId === 'settings' ? { tabs: [], html: settingsHtml(this.game) }
+      : this.winId === 'living' ? livingWindowHtml(this.game.sim, this.winState.sub, this.game.dayFraction)
+      : windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
     if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;
     const tabKey = tabs.join('|') + this.winState.sub;

@@ -41,6 +41,7 @@ import { orgsYearly } from './orgs';
 import { businessMonthly, businessYearly } from './business';
 import { emptyFootball, footballDaily, footballYearly, type FootballState } from './football';
 import type { Voyage } from './rankings';
+import { LIVING_URBAN_SCALE, NO_HAZARDS, livingCanAdd, livingDaily, type Hazards } from './living';
 import { ideologyYearly } from './ideology';
 import { drawTraits } from './traits';
 import { isNation } from './sandbox';
@@ -56,13 +57,29 @@ export interface SimConfig {
   naturalDisasters: boolean;
   /** What the player allows the world to do (see rules.ts). */
   rules: WorldRules;
+  /** Living Population mode (living.ts): every human an individual, a limit per country. */
+  living: LivingConfig;
 }
+
+export interface LivingConfig {
+  /** Every human is simulated one by one (no statistical crowd). */
+  enabled: boolean;
+  /** Inhabitants a country can reach (individuals). */
+  perCountry: number;
+  /** Decision rhythm: 0 economy (every 3 days), 1 balanced (every 2 days), 2 high (daily). */
+  quality: number;
+  /** Safety limit for the whole world (individuals), whatever the number of countries. */
+  maxTotal: number;
+}
+
+export const DEFAULT_LIVING: LivingConfig = { enabled: false, perCountry: 2000, quality: 1, maxTotal: 60000 };
 
 export const DEFAULT_SIM_CONFIG: SimConfig = {
   maxIndividuals: 30000,
   pace: 1,
   naturalDisasters: true,
   rules: { ...DEFAULT_RULES },
+  living: { ...DEFAULT_LIVING },
 };
 
 /** Fills in settings missing from configurations saved by older versions. */
@@ -72,6 +89,7 @@ export function normalizeConfig(c: Partial<SimConfig>): SimConfig {
     pace: c.pace ?? 1,
     naturalDisasters: c.naturalDisasters ?? true,
     rules: { ...DEFAULT_RULES, ...(c.rules ?? {}) },
+    living: { ...DEFAULT_LIVING, ...(c.living ?? {}) },
   };
 }
 
@@ -151,6 +169,13 @@ export class Simulation {
   milestones = new Set<string>();
   /** Ships at sea: explorers and settlers (see expeditions.ts). */
   expeditions: Expedition[] = [];
+  /** Dangers other systems report to people deciding their day (weather, radiation…). */
+  hazards: Hazards = NO_HAZARDS;
+  /** Position of an army group (war AI), or null. */
+  armyPos(id: number): [number, number] | null {
+    void id;
+    return null;
+  }
   /** Voyages led by captains (for the explorers' ranking). */
   voyages: Voyage[] = [];
   /** Football: clubs, players, leagues, transfers and World Cups. */
@@ -237,6 +262,8 @@ export class Simulation {
     this.weather = new Weather(world);
     this.coverNoise = new CylNoise(world.params.seed + COVER_NOISE_SEED, world.w);
     if (!this.config.rules) this.config.rules = { ...DEFAULT_RULES };
+    // Each world owns its settings (never the shared defaults).
+    (this.config as { living: LivingConfig }).living = { ...DEFAULT_LIVING, ...(this.config.living ?? {}) };
   }
 
   // ───────────────────────────── time ─────────────────────────────
@@ -264,6 +291,8 @@ export class Simulation {
     // Each person takes a turn once every 30 days (staggered by slot).
     const p = this.people;
     for (let i = d % 30; i < p.hi; i += 30) if (p.alive[i]) updatePerson(this, i);
+    // Living Population: the day of every individual (needs, plans, journeys).
+    livingDaily(this);
 
     // Each settlement runs its economy once every 30 days and its yearly affairs once a year.
     const n = this.settlements.length;
@@ -513,6 +542,7 @@ export class Simulation {
     s.parent = parent;
     s.founded = this.day;
     s.lastMoveDay = this.day;
+    s.urbanScale = this.config.living.enabled ? LIVING_URBAN_SCALE : 1;
     const style = NAME_STYLES[this.cultures[culture].style];
     // Avoid duplicate names among living settlements.
     let name = makePlaceName(style, this.rng);
@@ -544,6 +574,8 @@ export class Simulation {
 
   /** True while the detailed-population budget allows one more individual in this settlement. */
   canAddIndividual(s: Settlement): boolean {
+    // Living Population: everybody is an individual, up to the country's limit.
+    if (this.config.living.enabled) return livingCanAdd(this, s);
     if (this.people.count >= this.config.maxIndividuals) return false;
     const per = clamp((this.config.maxIndividuals / Math.max(1, this.aliveSettlementsCached())) * 1.4, 40, 400);
     return s.members.length < per;

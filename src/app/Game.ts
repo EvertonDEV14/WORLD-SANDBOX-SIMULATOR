@@ -75,6 +75,10 @@ export class Game {
   onToolUsed: () => void = () => {};
 
   private acc = 0;
+  /** Time of day at longitude 0 (fraction of the current day). */
+  get dayFraction(): number {
+    return mod(this.acc, 1);
+  }
   private sunMix = 0;
   private animTime = 0;
   private lastFrame = 0;
@@ -241,7 +245,7 @@ export class Game {
       const dayAmt = clamp((up + 0.1) / 0.22, 0, 1);
       return (1 - dayAmt) * sunMix;
     };
-    this.scene.build(this.camera, this.animTime, { showLabels: this.showLabels, night, picked: this.picked });
+    this.scene.build(this.camera, this.animTime, { showLabels: this.showLabels, night, picked: this.picked, dayFraction });
     this.addEffects(now);
 
     // ── selection ring and brush cursor ──

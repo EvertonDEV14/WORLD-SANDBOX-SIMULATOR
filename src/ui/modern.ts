@@ -408,6 +408,8 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'rankings', label: 'Rankings', subtitle: 'Os humanos mais ricos, fortes, influentes, poderosos, sábios e lendários' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
+  { id: 'living', label: 'População individual', subtitle: 'O que cada habitante está fazendo, necessidades, viagens e limites por país' },
+  { id: 'settings', label: 'Configurações da simulação', subtitle: 'População, símbolos do mapa, clima e som' },
   { id: 'selection', label: 'Seleção', subtitle: 'Os humanos que você selecionou' },
 ];
 

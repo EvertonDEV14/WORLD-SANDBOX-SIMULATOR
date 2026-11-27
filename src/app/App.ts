@@ -3,7 +3,7 @@ import { seedWildlife } from '../sim/animals';
 import { bootstrapEraAsync } from '../sim/bootstrap';
 import { seedSandbox } from '../sim/sandbox';
 import { loadGame } from '../sim/save';
-import { DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
+import { DEFAULT_LIVING, DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
 import { compact, confirmClick, h, num } from '../ui/dom';
 import { Hud } from '../ui/Hud';
 import { DEFAULT_WORLD_PARAMS, World, type WorldParams } from '../world/World';
@@ -47,7 +47,13 @@ export class App {
         {
           name: 'Mundo de teste',
           params: { ...DEFAULT_WORLD_PARAMS, seed: n('seed', 777), width: n('w', 1024) },
-          config: { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace: n('pace', 1) },
+          config: {
+            ...DEFAULT_SIM_CONFIG,
+            rules: { ...DEFAULT_SIM_CONFIG.rules },
+            pace: n('pace', 1),
+            // ?living=1&per=2000&lq=1: Living Population mode.
+            living: { ...DEFAULT_LIVING, enabled: q.has('living'), perCountry: n('per', DEFAULT_LIVING.perCountry), quality: n('lq', DEFAULT_LIVING.quality), maxTotal: n('total', DEFAULT_LIVING.maxTotal) },
+          },
           bands: n('bands', q.has('groups') ? 0 : 8),
           groups: n('groups', 0),
           startEra: n('era', -1),
@@ -78,6 +84,14 @@ export class App {
       groups: 0,
       pace: 12,
       detail: 16000,
+      /** −1: an empty world; otherwise the era the world begins in, with countries. */
+      start: -1,
+      countries: 0,
+      /** Living Population mode (every human an individual). */
+      living: 0,
+      perCountry: DEFAULT_LIVING.perCountry,
+      quality: DEFAULT_LIVING.quality,
+      maxTotal: DEFAULT_LIVING.maxTotal,
     };
     const field = (label: string, control: HTMLElement, value?: HTMLElement): HTMLElement => h('div', { class: 'field' }, h('label', null, label, value ?? null), control);
     const range = (label: string, key: keyof typeof state, min: number, max: number, step: number, fmt: (v: number) => string): HTMLElement => {
@@ -108,6 +122,34 @@ export class App {
     const importInput = h('input', { type: 'file', accept: '.wsim', class: 'hidden' });
 
     const groupsField = range('Humanos iniciais', 'groups', 0, 12, 1, (v) => (v === 0 ? 'nenhum — você cria os primeiros' : `${v} ${v === 1 ? 'grupo' : 'grupos'} de 6 pessoas`));
+    const startField = select('Começo da história', 'start', [
+      [-1, 'Do zero — você cria os primeiros humanos'],
+      [4, 'Idade do Bronze, com os primeiros reinos'],
+      [6, 'Antiguidade, com reinos e impérios'],
+      [7, 'Idade Média'],
+      [8, 'Era dos Descobrimentos'],
+      [9, 'Era Industrial'],
+      [10, 'Era Contemporânea'],
+      [11, 'Era Moderna'],
+    ]);
+    const countriesField = range('Países iniciais', 'countries', 0, 40, 1, (v) => (v === 0 ? 'automático' : String(v)));
+    const detailField = select('Pessoas simuladas individualmente', 'detail', [
+      [8000, 'Até 8 mil (computadores modestos)'],
+      [16000, 'Até 16 mil'],
+      [30000, 'Até 30 mil (computadores rápidos)'],
+    ]);
+    const perCountryField = range('Habitantes por país', 'perCountry', 500, 5000, 100, (v) => `${num(v)} pessoas`);
+    const qualityField = select('Qualidade da simulação individual', 'quality', [
+      [0, 'Leve — cada pessoa decide a cada 3 dias'],
+      [1, 'Normal — a cada 2 dias'],
+      [2, 'Detalhada — todos os dias (exige mais do computador)'],
+    ]);
+    const maxTotalField = select('Limite de habitantes no mundo', 'maxTotal', [
+      [30000, 'Até 30 mil (computadores modestos)'],
+      [60000, 'Até 60 mil'],
+      [100000, 'Até 100 mil (computadores rápidos)'],
+    ]);
+    const livingHint = h('p', { class: 'note' }, 'Cada pessoa tem nome, idade, família, casa, trabalho, necessidades e uma rotina diária; viaja, muda de cidade, foge de guerras e desastres. A capital concentra a maior parte dos habitantes de cada país.');
     const intro = h(
       'div',
       { class: 'intro' },
@@ -136,12 +178,34 @@ export class App {
         [4, 'Acelerado'],
         [1, 'Realista — milênios até as cidades'],
       ]),
-      select('Pessoas simuladas individualmente', 'detail', [
-        [8000, 'Até 8 mil (computadores modestos)'],
-        [16000, 'Até 16 mil'],
-        [30000, 'Até 30 mil (computadores rápidos)'],
+      startField,
+      countriesField,
+      h('div', { class: 'sec-title' }, 'População'),
+      select('Modo de população', 'living', [
+        [0, 'Clássico — multidões estatísticas e pessoas acompanhadas'],
+        [1, 'População Viva — cada habitante é um indivíduo'],
       ]),
+      livingHint,
+      detailField,
+      perCountryField,
+      qualityField,
+      maxTotalField,
     );
+    // Options that only make sense with some choices are shown with them.
+    const sync = (): void => {
+      const living = state.living === 1;
+      detailField.classList.toggle('hidden', living);
+      perCountryField.classList.toggle('hidden', !living);
+      qualityField.classList.toggle('hidden', !living);
+      maxTotalField.classList.toggle('hidden', !living);
+      livingHint.classList.toggle('hidden', !living);
+      countriesField.classList.toggle('hidden', state.start < 0);
+      groupsField.classList.toggle('hidden', state.start >= 0);
+      intro.classList.toggle('hidden', state.start >= 0);
+    };
+    form.addEventListener('change', sync);
+    form.addEventListener('input', sync);
+    sync();
 
 
 
@@ -196,11 +260,17 @@ export class App {
           temperatureBias: state.temp,
           humidity: state.humidity / 100,
         },
-        config: { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules }, pace: state.pace, maxIndividuals: state.detail },
+        config: {
+          ...DEFAULT_SIM_CONFIG,
+          rules: { ...DEFAULT_SIM_CONFIG.rules },
+          pace: state.pace,
+          maxIndividuals: state.detail,
+          living: { enabled: state.living === 1, perCountry: state.perCountry, quality: state.quality, maxTotal: state.maxTotal },
+        },
         bands: 0,
-        groups: state.groups,
-        startEra: -1,
-        countries: 0,
+        groups: state.start < 0 ? state.groups : 0,
+        startEra: state.start,
+        countries: state.start < 0 ? 0 : state.countries,
       };
       this.createWorld(opts, 0, onProgress).catch((e) => showError('Não foi possível criar o mundo: ' + (e as Error).message));
     });
