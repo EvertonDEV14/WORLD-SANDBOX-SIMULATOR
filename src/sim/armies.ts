@@ -618,7 +618,9 @@ function besiege(sim: Simulation, g: ArmyGroup, war: War): void {
   const gar = garrisonOf(sim, t);
   const ratio = powerOf(sim, g) / Math.max(1, gar.power);
   const rng = sim.rng;
-  g.siege += clamp(0.04 * ratio, 0.004, 0.35) * (0.7 + rng.float() * 0.6);
+  // Big cities hold out for weeks or months; villages fall in days.
+  const size = 1 + Math.log10(Math.max(1, t.population() / 1000));
+  g.siege += (clamp(0.016 * Math.pow(ratio, 0.6), 0.003, 0.08) / size) * (0.7 + rng.float() * 0.6);
   // The walls take their toll on the attacker; the garrison and townsfolk suffer too.
   const own = takeLosses(sim, g, war, Math.min(g.men, gar.men * 0.006 * (0.7 + rng.float() * 0.6)));
   const theirs = Math.min(gar.men, g.men * 0.004 * g.equip / Math.max(0.5, g.equip));

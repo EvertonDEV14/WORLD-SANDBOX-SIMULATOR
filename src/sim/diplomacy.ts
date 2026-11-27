@@ -384,6 +384,14 @@ export function warsMonthly(sim: Simulation): void {
     const exA = Math.max(...war.attackers.map((id) => sim.polities[id]?.army.exhaustion ?? 1));
     const exD = Math.max(...war.defenders.map((id) => sim.polities[id]?.army.exhaustion ?? 1));
     const decisive = Math.abs(war.score) > 0.45 && months > 8;
+    // A side that has lost half its people to occupation capitulates.
+    const fallD = occA / Math.max(1, popD + occA);
+    const fallA = occD / Math.max(1, popA + occD);
+    const capitulation = months > 2 && (fallD > 0.5 || fallA > 0.5);
+    if (capitulation) {
+      finishWar(sim, war, fallD > fallA ? 1 : -1, 'capitulação');
+      continue;
+    }
     if (decisive || exA > 0.75 || exD > 0.75 || months > 15 * 12 || !sim.config.rules.wars) {
       finishWar(sim, war, decisive ? Math.sign(war.score) : exA > exD ? -1 : 1, decisive ? 'vitória militar' : 'esgotamento');
     }
@@ -477,11 +485,24 @@ function finishWar(sim: Simulation, war: War, winner: number, why: string): void
   const winners = winner > 0 ? war.attackers : war.defenders;
   const losers = winner > 0 ? war.defenders : war.attackers;
   const ceded: string[] = [];
+  // A beaten country is seldom wiped off the map: unless the victory is total, it keeps its capital
+  // and the towns around it (a rump state); the rest of what was occupied is annexed.
+  const keep = new Set<number>();
+  for (const id of losers) {
+    const p = sim.polities[id];
+    if (!p || !p.alive || Math.abs(war.score) >= 0.97) continue;
+    const towns = p.settlements.map((sid) => sim.settlements[sid]).filter((x): x is Settlement => !!x && x.alive);
+    if (towns.length === 0 || !towns.every((t) => war.occupied[String(t.id)] !== undefined)) continue;
+    const cap = sim.settlements[p.capital] ?? towns[0];
+    towns.sort((a, b) => sim.world.dist(a.x, a.y, cap.x, cap.y) - sim.world.dist(b.x, b.y, cap.x, cap.y));
+    for (const t of towns.slice(0, Math.max(1, Math.ceil(towns.length * 0.25)))) keep.add(t.id);
+  }
   for (const [sid, occ] of Object.entries(war.occupied)) {
     const s = sim.settlements[Number(sid)];
     if (!s || !s.alive) continue;
     const occupier = sim.polities[occ];
     s.occupiedBy = -1;
+    if (keep.has(s.id)) continue;
     if (occupier && occupier.alive && winners.includes(occ) && Math.abs(war.score) > 0.1) {
       transferSettlement(sim, s, occupier, 'conquest');
       ceded.push(s.name);

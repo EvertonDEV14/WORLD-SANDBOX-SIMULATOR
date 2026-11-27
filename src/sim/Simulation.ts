@@ -13,6 +13,7 @@ import { type Bloc, type Party, type Polity, type Province, type Relation, type 
 import { crisesMonthly, obituary, worldEventsYearly } from './crises';
 import { computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
 import { armiesDaily, armyPosition, type ArmyGroup } from './armies';
+import { DEFAULT_WEATHER, emptyMeteo, meteoDaily, meteoNews, stormAtPoint, tornadoDanger, type MeteoState, type WeatherConfig } from './meteo';
 import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
 import { runSettlementMonth } from './economy';
 import { ensureParties, holdElection } from './elections';
@@ -60,6 +61,8 @@ export interface SimConfig {
   rules: WorldRules;
   /** Living Population mode (living.ts): every human an individual, a limit per country. */
   living: LivingConfig;
+  /** Dynamic weather (meteo.ts): what may form, how often and how strong. */
+  weather: WeatherConfig;
 }
 
 export interface LivingConfig {
@@ -81,6 +84,7 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
   naturalDisasters: true,
   rules: { ...DEFAULT_RULES },
   living: { ...DEFAULT_LIVING },
+  weather: { ...DEFAULT_WEATHER },
 };
 
 /** Fills in settings missing from configurations saved by older versions. */
@@ -91,6 +95,7 @@ export function normalizeConfig(c: Partial<SimConfig>): SimConfig {
     naturalDisasters: c.naturalDisasters ?? true,
     rules: { ...DEFAULT_RULES, ...(c.rules ?? {}) },
     living: { ...DEFAULT_LIVING, ...(c.living ?? {}) },
+    weather: { ...DEFAULT_WEATHER, ...(c.weather ?? {}) },
   };
 }
 
@@ -172,6 +177,8 @@ export class Simulation {
   expeditions: Expedition[] = [];
   /** Dangers other systems report to people deciding their day (weather, radiation…). */
   hazards: Hazards = NO_HAZARDS;
+  /** Weather systems, tornadoes and lightning (meteo.ts). */
+  meteo: MeteoState = emptyMeteo();
   /** Army groups of the countries at war (armies.ts). */
   armies: ArmyGroup[] = [];
   nextArmyId = 1;
@@ -267,6 +274,9 @@ export class Simulation {
     if (!this.config.rules) this.config.rules = { ...DEFAULT_RULES };
     // Each world owns its settings (never the shared defaults).
     (this.config as { living: LivingConfig }).living = { ...DEFAULT_LIVING, ...(this.config.living ?? {}) };
+    (this.config as { weather: WeatherConfig }).weather = { ...DEFAULT_WEATHER, ...(this.config.weather ?? {}) };
+    // What people feel around them: storms to shelter from, tornadoes to flee.
+    this.hazards = { at: (x, y) => tornadoDanger(this, x, y), storm: (x, y) => stormAtPoint(this, x, y) };
   }
 
   // ───────────────────────────── time ─────────────────────────────
@@ -295,6 +305,8 @@ export class Simulation {
     const p = this.people;
     for (let i = d % 30; i < p.hi; i += 30) if (p.alive[i]) updatePerson(this, i);
     // Living Population: the day of every individual (needs, plans, journeys).
+    meteoDaily(this);
+    if (d % 2 === 0) meteoNews(this);
     armiesDaily(this);
     livingDaily(this);
 

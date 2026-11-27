@@ -8,6 +8,7 @@ import { People } from './People';
 import { migratePolity } from './politics';
 import { Simulation, normalizeConfig, type SimConfig } from './Simulation';
 import { Settlement, migrateSettlement } from './Settlement';
+import { emptyMeteo, type MeteoState } from './meteo';
 
 /**
  * Saving and loading whole worlds.
@@ -192,6 +193,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       nextExpeditionId: sim.nextExpeditionId,
       armies: sim.armies,
       nextArmyId: sim.nextArmyId,
+      meteo: sim.meteo,
     },
   };
   return pack(state);
@@ -275,6 +277,8 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   // Army groups (version 1.3): older saves start without any; wars raise them again.
   sim.armies = arr('armies');
   sim.nextArmyId = (d.nextArmyId as number) ?? 1;
+  // Weather systems (version 1.3): older saves start with a clear sky.
+  if (d.meteo) sim.meteo = { ...emptyMeteo(), ...(d.meteo as Partial<MeteoState>) };
   if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);
   if (d.commodityPrice) sim.commodityPrice = d.commodityPrice as Simulation['commodityPrice'];
   sim.topCompany = (d.topCompany as number) ?? -1;

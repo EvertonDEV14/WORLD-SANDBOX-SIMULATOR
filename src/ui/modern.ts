@@ -2,7 +2,7 @@ import { SPECIES } from '../sim/animals';
 import { DAYS_PER_YEAR, formatDate, yearOf } from '../sim/Clock';
 import { SECTORS, moneyShort } from '../sim/companies';
 import { GOV_NAMES, SPENDING, headTitle, ideologyName, isDemocracy, polityDisplayName, relKey, type Polity } from '../sim/country';
-import { NEWS_CATEGORIES, type NewsCategory, type SimEvent } from '../sim/events';
+import { NEWS_CATEGORIES, formatMinute, type NewsCategory, type SimEvent } from '../sim/events';
 import { PFlag } from '../sim/People';
 import { countryEra, partyIdeology, rulerSlot } from '../sim/politics';
 import { isNation } from '../sim/sandbox';
@@ -409,6 +409,7 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'rankings', label: 'Rankings', subtitle: 'Os humanos mais ricos, fortes, influentes, poderosos, sábios e lendários' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
+  { id: 'meteo', label: 'Central meteorológica', subtitle: 'Previsão do tempo por país, alertas, sistemas ativos e tornados' },
   { id: 'living', label: 'População individual', subtitle: 'O que cada habitante está fazendo, necessidades, viagens e limites por país' },
   { id: 'settings', label: 'Configurações da simulação', subtitle: 'População, símbolos do mapa, clima e som' },
   { id: 'selection', label: 'Seleção', subtitle: 'Os humanos que você selecionou' },
@@ -421,7 +422,8 @@ function newsItem(sim: Simulation, e: SimEvent): string {
     const best = Math.max(...e.data.candidates.map((c) => c.pct));
     extra = `<ul class="rows small">${e.data.candidates.map((c) => `<li><span><i class="swatch" style="background:rgb(${c.color.join(',')})"></i>${c.uid ? pLink(sim, c.uid) : esc(c.name)} <span class="note">${esc(c.party)}</span>${c.pct === best ? ' ✔' : ''}</span><span>${num(c.pct, 1)}%</span></li>`).join('')}</ul>`;
   }
-  return `<article class="news i${e.importance}"><small>${esc(formatDate(e.day))} · ${esc(NEWS_CATEGORIES.find((c) => c.id === e.category)?.label ?? '')}</small><h4><a class="link" data-goto="${e.x.toFixed(1)},${e.y.toFixed(1)}"${e.settlement ? ` data-settlement="${e.settlement}"` : ''}>${esc(e.headline || e.text)}</a></h4>${e.headline ? `<p>${esc(e.text)}</p>` : ''}${extra}${links ? `<div class="note">${links}</div>` : ''}</article>`;
+  const place = e.settlement && sim.settlements[e.settlement] ? sim.settlements[e.settlement]!.name : e.country >= 0 && sim.polities[e.country] ? sim.polities[e.country].name : '';
+  return `<article class="news i${e.importance}"><small>${esc(formatDate(e.day))}, ${formatMinute(e.minute)}${place ? ` · ${esc(place)}` : ''} · ${esc(NEWS_CATEGORIES.find((c) => c.id === e.category)?.label ?? '')}</small><h4><a class="link" data-goto="${e.x.toFixed(1)},${e.y.toFixed(1)}"${e.settlement ? ` data-settlement="${e.settlement}"` : ''}>${esc(e.headline || e.text)}</a></h4>${e.headline ? `<p>${esc(e.text)}</p>` : ''}${extra}${links ? `<div class="note">${links}</div>` : ''}</article>`;
 }
 
 export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs: string[]; html: string } {

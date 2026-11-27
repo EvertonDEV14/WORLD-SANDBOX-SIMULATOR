@@ -167,6 +167,8 @@ describe('minerais, eletricidade, pontes e viagens', () => {
     const sim = makeWorld(85, Era.CONTEMPORARY);
     run(sim, 3);
     expect(sim.roadEdges.some((e) => e.bridges > 0)).toBe(true);
+    // Voyages are rare events (a few per decade where free coasts remain): wait for the first.
+    for (let y = 0; y < 8 && !sim.voyages.some((v) => v.ok); y++) run(sim, 1);
     expect(sim.voyages.length).toBeGreaterThan(0);
     expect(sim.voyages.some((v) => v.ok)).toBe(true);
     expect(sim.polities.some((p) => p.alive && p.knownLands.length > 1)).toBe(true);

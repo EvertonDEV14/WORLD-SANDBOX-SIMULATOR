@@ -14,13 +14,15 @@ import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
 import { flagImage } from '../ui/flags';
 import { ArmyMode, atWar, warArrows, type WarArrow } from '../sim/armies';
+import { Sky, spawnSystem, spawnTornado, strikeLightning } from '../sim/meteo';
 import { PFlag } from '../sim/People';
 import { Scene, type Label } from './Scene';
 
 export type ToolId =
   | 'inspect' | 'selectPerson' | 'selectCountry' | 'human' | 'erasePerson' | 'eraseCity' | 'relocate'
   | BrushOp | 'spring' | 'deposit' | 'band' | 'village' | 'protect' | 'unprotect' | 'animal'
-  | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave';
+  | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave'
+  | 'tornado' | 'blizzard' | 'lightning';
 
 const BRUSH_TOOLS = new Set<string>(['raise', 'lower', 'smooth', 'forest', 'clear', 'fertile', 'barren', 'warm', 'cool', 'wet', 'dry']);
 const TERRAIN_TOOLS = new Set<string>(['raise', 'lower', 'smooth']);
@@ -67,6 +69,8 @@ export class Game {
   dayNight = true;
   /** War symbols on the map: who attacks whom, crowns over rulers, swords on countries at war. */
   showWarArrows = true;
+  /** Weather systems, rain, snow, lightning and tornadoes drawn over the map. */
+  showWeather = true;
   showCrowns = true;
   showWarSwords = true;
   selection: Selection | null = null;
@@ -253,6 +257,7 @@ export class Game {
     };
     this.scene.build(this.camera, this.animTime, { showLabels: this.showLabels, night, picked: this.picked, dayFraction });
     this.addEffects(now);
+    if (this.showWeather) this.addWeather(now);
 
     // ── selection ring and brush cursor ──
     let select: { x: number; y: number; radius: number; alpha: number } | null = null;
@@ -552,6 +557,7 @@ export class Game {
       ctx.strokeRect(x, y, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0));
       ctx.setLineDash([]);
     }
+    if (this.showWeather) this.drawWeather(ctx);
     this.drawWarOverlay(ctx);
     if (!this.showLabels) return;
     const labels = this.scene.labels;
@@ -644,6 +650,221 @@ export class Game {
       }
     }
   }
+
+  /** Clouds of the weather systems (soft sprites lit by the sun): grey rain, dark storms, white snow, spiralling cyclones. */
+  private addWeather(now: number): void {
+    const cells = this.sim.meteo.cells;
+    if (cells.length === 0) return;
+    const cam = this.camera;
+    const zoom = cam.zoom;
+    // From up close the ground matters more than the clouds above it.
+    const fade = zoom < 8 ? 1 : zoom < 40 ? 1 - ((zoom - 8) / 32) * 0.8 : 0.2;
+    const tsec = now / 1000;
+    for (const c of cells) {
+      if (!cam.isVisible(c.x, c.y, c.radius + 2)) continue;
+      const n = Math.round(clamp(c.radius * 1.3, 6, 28));
+      let r = 0.8;
+      let gC = 0.8;
+      let b = 0.82;
+      let a = 0.35 + 0.45 * c.intensity;
+      if (c.kind === Sky.STORM || c.kind === Sky.CYCLONE) {
+        r = 0.42;
+        gC = 0.44;
+        b = 0.5;
+        a += 0.1;
+      } else if (c.kind === Sky.SNOW || c.kind === Sky.BLIZZARD) {
+        r = 0.95;
+        gC = 0.97;
+        b = 1;
+      } else if (c.kind === Sky.WIND) {
+        r = 0.78;
+        gC = 0.7;
+        b = 0.55;
+        a *= 0.45;
+      }
+      for (let k = 0; k < n; k++) {
+        const h1 = Math.sin(c.id * 12.9898 + k * 78.233) * 43758.5453;
+        const h2 = Math.sin(c.id * 39.3468 + k * 11.135) * 24634.6345;
+        const u = h1 - Math.floor(h1);
+        const v = h2 - Math.floor(h2);
+        let ang = u * Math.PI * 2;
+        const rr = Math.sqrt(v) * c.radius * 0.85;
+        if (c.kind === Sky.CYCLONE) ang = (k % 3) * ((Math.PI * 2) / 3) + (rr / c.radius) * 4 - tsec * 0.25;
+        const x = c.x + Math.cos(ang) * rr + Math.sin(tsec * 0.2 + k) * 0.3;
+        const y = c.y + Math.sin(ang) * rr * 0.8;
+        const size = c.radius * (0.28 + 0.3 * ((u + v) % 1));
+        this.scene.solid.push(x, y, size, 0, Sprite.SMOKE, c.id * 32 + k, 0, 0, r, gC, b, a * fade);
+      }
+    }
+  }
+
+  /** Rain and snow falling under the systems, the day's real lightning and the tornadoes with their tracks. */
+  private drawWeather(ctx: CanvasRenderingContext2D): void {
+    const sim = this.sim;
+    const m = sim.meteo;
+    const cam = this.camera;
+    const tsec = performance.now() / 1000;
+    // ── rain and snow ──
+    if (cam.zoom >= 3 && m.cells.length > 0) {
+      let budget = 1100;
+      ctx.save();
+      for (const c of m.cells) {
+        if (budget <= 0) break;
+        if (c.kind === Sky.WIND || !cam.isVisible(c.x, c.y, c.radius)) continue;
+        const sp = cam.worldToScreen(c.x, c.y);
+        const R = c.radius * cam.zoom;
+        const snow = c.kind === Sky.SNOW || c.kind === Sky.BLIZZARD;
+        const count = Math.min(budget, Math.round(Math.min(420, (R * R * 0.0016 + 20) * c.intensity)));
+        budget -= count;
+        const slant = clamp(c.vx * 0.12, -0.6, 0.6) + (c.kind === Sky.BLIZZARD ? 0.8 : 0);
+        ctx.strokeStyle = c.kind === Sky.STORM || c.kind === Sky.CYCLONE ? 'rgba(170,190,220,0.55)' : 'rgba(190,210,235,0.45)';
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k < count; k++) {
+          const h1 = Math.sin(c.id * 91.7 + k * 12.3) * 9341.13;
+          const h2 = Math.sin(c.id * 17.1 + k * 7.77) * 5133.71;
+          const u = h1 - Math.floor(h1);
+          const v = h2 - Math.floor(h2);
+          const ang = u * Math.PI * 2;
+          const rr = Math.sqrt(v) * R;
+          const fall = ((tsec * (snow ? 0.25 : 1.6) + u * 7) % 1) * (snow ? 40 : 60);
+          const x = sp.x + Math.cos(ang) * rr + fall * slant;
+          const y = sp.y + Math.sin(ang) * rr * 0.8 - 30 + fall;
+          if (x < 0 || x > cam.viewW || y < 0 || y > cam.viewH) continue;
+          if (snow) {
+            ctx.moveTo(x + 1.2, y);
+            ctx.arc(x, y, 1.2, 0, Math.PI * 2);
+          } else {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + slant * 6, y + 7);
+          }
+        }
+        if (snow) ctx.fill();
+        else ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // ── lightning: the strikes of the day, each shown once at its time ──
+    if (m.strikes.length > 0) {
+      const fast = this.daysPerSecond > 1.5;
+      if (this.strikeDay !== m.strikeDay) {
+        this.strikeDay = m.strikeDay;
+        this.strikeSeen.clear();
+      }
+      for (let k = 0; k < m.strikes.length; k += 3) {
+        const x = m.strikes[k];
+        const y = m.strikes[k + 1];
+        const minute = m.strikes[k + 2];
+        let start = this.strikeSeen.get(k);
+        if (start === undefined) {
+          // At its minute of the day (local time), or right away when days fly by (or a god threw it).
+          const local = ((this.dayFraction + x / this.world.w) % 1) * 1440;
+          if (!(fast || minute < 0 || local >= minute)) continue;
+          start = tsec + (fast ? (k / 3) * 0.05 : 0);
+          this.strikeSeen.set(k, start);
+        }
+        const age = tsec - start;
+        if (age < 0 || age > 0.35 || !cam.isVisible(x, y, 2)) continue;
+        const sp = cam.worldToScreen(x, y);
+        const alpha = 1 - age / 0.35;
+        const top = sp.y - clamp(cam.zoom * 2.5, 60, 220);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = 'rgba(235,242,255,1)';
+        ctx.shadowColor = 'rgba(150,180,255,0.95)';
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        let px = sp.x + Math.sin(k * 3.1) * 20;
+        let py = top;
+        ctx.moveTo(px, py);
+        const segs = 7;
+        for (let j = 1; j <= segs; j++) {
+          const f = j / segs;
+          px = sp.x + Math.sin(k * 3.1) * 20 * (1 - f) + (j < segs ? Math.sin(k * 7.3 + j * 2.1) * 9 : 0);
+          py = top + (sp.y - top) * f;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        // The flash lights the ground.
+        const g = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, 60);
+        g.addColorStop(0, 'rgba(220,230,255,0.55)');
+        g.addColorStop(1, 'rgba(220,230,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(sp.x - 60, sp.y - 60, 120, 120);
+        ctx.restore();
+      }
+    }
+    // ── tornadoes: the scar they leave, and the funnel while on the ground ──
+    for (const t of m.tornadoes) {
+      const fadeScar = t.alive ? 0.55 : Math.max(0, 0.45 * (1 - (sim.day - t.dies) / 30));
+      if (fadeScar > 0.02 && t.track.length >= 4) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(105,78,52,${fadeScar})`;
+        ctx.lineWidth = Math.max(2, (0.25 + t.ef * 0.07) * cam.zoom);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        let started = false;
+        let lastX = 0;
+        for (let k = 0; k < t.track.length; k += 2) {
+          const p = cam.worldToScreen(t.track[k], t.track[k + 1]);
+          // Break the line where it wraps around the planet.
+          if (!started || Math.abs(p.x - lastX) > cam.viewW * 0.5) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+          started = true;
+          lastX = p.x;
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (!t.alive || !cam.isVisible(t.x, t.y, 3)) continue;
+      const sp = cam.worldToScreen(t.x + Math.sin(tsec * 0.7 + t.id) * 0.15, t.y);
+      const H = clamp(cam.zoom * 1.6 * (1 + t.ef * 0.2), 34, 180);
+      const W0 = H * 0.07;
+      const W1 = H * 0.42;
+      ctx.save();
+      // The wall cloud above.
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y - H, W1 * 2.2, W1 * 0.55, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(58,60,68,0.72)';
+      ctx.fill();
+      for (let k = 0; k <= 16; k++) {
+        const f = k / 16;
+        const y = sp.y - f * H;
+        const w = W0 + (W1 - W0) * f * f;
+        const sway = Math.sin(tsec * 3 + f * 4 + t.id) * H * 0.05 * f;
+        ctx.beginPath();
+        ctx.ellipse(sp.x + sway, y, w, w * 0.3, 0, 0, Math.PI * 2);
+        const shade = Math.round(52 + f * 50);
+        ctx.fillStyle = `rgba(${shade},${shade + 3},${shade + 9},${0.88 - 0.25 * f})`;
+        ctx.fill();
+        // Bands of the vortex, turning.
+        ctx.strokeStyle = `rgba(150,152,160,${0.35 * (1 - f)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(sp.x + sway, y, w, w * 0.3, 0, tsec * 5 + k, tsec * 5 + k + 1.6);
+        ctx.stroke();
+      }
+      // Dust kicked up at the ground.
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, W1 * 0.9, W1 * 0.3, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(120,96,70,0.45)';
+      ctx.fill();
+      // Debris whirling at the base.
+      ctx.fillStyle = 'rgba(80,60,40,0.85)';
+      for (let k = 0; k < 16; k++) {
+        const a = tsec * 6 + k * 0.8;
+        const r = W1 * (0.3 + 0.5 * ((k * 0.37) % 1));
+        ctx.fillRect(sp.x + Math.cos(a) * r, sp.y - 4 - ((k * 7) % 20) * 0.6 + Math.sin(a) * r * 0.25, 2, 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  private strikeSeen = new Map<number, number>();
+  private strikeDay = -1;
 
   /** Arrows of the wars, banners of the armies and crowns over the rulers on screen. */
   private drawWarOverlay(ctx: CanvasRenderingContext2D): void {
@@ -1289,6 +1510,24 @@ export class Game {
         break;
       case 'storm':
         storm(sim, x, y, this.toolRadius(), true);
+        // …and the storm system goes on, drifting with the winds.
+        spawnSystem(sim, Sky.STORM, x, y, 0.6 + this.brushStrength * 0.4);
+        break;
+      case 'tornado': {
+        if (!land) {
+          this.onToast('Tornados tocam o chão em terra firme.');
+          break;
+        }
+        const t = spawnTornado(sim, null, x, y, Math.min(5, Math.round(this.brushStrength * 5)));
+        this.onToast(`Um tornado F${t.ef} toca o chão.`);
+        break;
+      }
+      case 'blizzard':
+        spawnSystem(sim, Sky.BLIZZARD, x, y, 0.55 + this.brushStrength * 0.45);
+        this.onToast('Uma nevasca se forma e segue com os ventos.');
+        break;
+      case 'lightning':
+        strikeLightning(sim, x, y);
         break;
       case 'epidemic': {
         const s = nearestSettlement(sim, x, y, 12);

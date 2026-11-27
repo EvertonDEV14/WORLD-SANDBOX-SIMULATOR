@@ -23,6 +23,7 @@ import { WORLD_TABS, personPanel, settlementPanel, tilePanel, worldPanel, type P
 import { personGodHtml } from './traitsUi';
 import { livingWindowHtml, personLivingHtml, townLivingHtml } from './livingUi';
 import { applySetting, settingsHtml } from './settings';
+import { meteoWindowHtml } from './meteoUi';
 
 interface ToolDef {
   id: ToolId;
@@ -125,7 +126,10 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
       { id: 'meteor', label: 'Meteoro', hint: 'Abre uma cratera e devasta os arredores.', strength: 'Tamanho' },
       { id: 'fire', label: 'Incêndio', hint: 'Ateia fogo à vegetação. O fogo se alastra conforme a secura e o combustível.' },
       { id: 'flood', label: 'Inundação', hint: 'Faz as águas subirem junto a rios, lagos e costas.', radius: true },
-      { id: 'storm', label: 'Tempestade', hint: 'Ventos violentos derrubam construções leves e árvores.', radius: true },
+      { id: 'storm', label: 'Tempestade', hint: 'Ventos violentos derrubam construções leves e árvores — e a tempestade segue viagem com os ventos, com chuva e raios.', radius: true },
+      { id: 'tornado', label: 'Tornado', hint: 'Um tornado toca o chão e corta o terreno em linha: derruba árvores, destrói casas, mata e deixa desabrigados. A intensidade escolhe a escala (F0 a F5).', strength: 'Intensidade' },
+      { id: 'blizzard', label: 'Nevasca', hint: 'Uma nevasca que se desloca com os ventos: frio extremo, neve e perigo para quem está sem abrigo.', strength: 'Intensidade' },
+      { id: 'lightning', label: 'Raio', hint: 'Um raio cai no ponto: incendeia a vegetação seca e pode atingir quem estiver ali.' },
       { id: 'epidemic', label: 'Epidemia', hint: 'Solta uma doença fictícia no povoado mais próximo; ela pode se espalhar aos vizinhos.', strength: 'Letalidade' },
     ],
   },
@@ -148,12 +152,12 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Países', icon: 'flag', items: [{ tool: T('selectCountry') }, { win: 'countries' }, { layer: 'political' }, { win: 'relations' }, { win: 'orgs' }] },
   { name: 'Cidades', icon: 'city', items: [{ tool: T('eraseCity') }, { win: 'cities' }] },
   { name: 'Recursos', icon: 'gem', items: [{ tool: T('deposit') }, { layer: 'resources' }] },
-  { name: 'Clima', icon: 'cloud', items: [{ tool: T('warm') }, { tool: T('cool') }, { tool: T('wet') }, { tool: T('dry') }, { tool: T('drought') }, { tool: T('coldwave') }, { tool: T('heatwave') }, { layer: 'temperature' }] },
+  { name: 'Clima', icon: 'cloud', items: [{ win: 'meteo' }, { tool: T('storm') }, { tool: T('tornado') }, { tool: T('blizzard') }, { tool: T('lightning') }, { tool: T('warm') }, { tool: T('cool') }, { tool: T('wet') }, { tool: T('dry') }, { tool: T('drought') }, { tool: T('coldwave') }, { tool: T('heatwave') }, { layer: 'temperature' }] },
   { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'currencies' }, { win: 'companies' }, { win: 'orgs' }] },
   { name: 'Política', icon: 'vote', items: [{ win: 'elections' }, { win: 'ideologies' }, { win: 'countries' }, { win: 'orgs' }] },
   { name: 'Guerras', icon: 'swords', items: [{ win: 'relations' }] },
   { name: 'Futebol', icon: 'ball', items: [{ win: 'football' }, { win: 'news' }] },
-  { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('epidemic') }] },
+  { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('tornado') }, { tool: T('epidemic') }] },
   { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
   { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }, { win: 'settings' }] },
 ];
@@ -388,6 +392,7 @@ export class Hud {
       }),
       chk('Nomes', () => g.showLabels, (v) => (g.showLabels = v)),
       chk('Nuvens', () => g.showClouds, (v) => (g.showClouds = v)),
+      chk('Tempo: chuva, raios e tornados', () => g.showWeather, (v) => (g.showWeather = v)),
       chk('Dia e noite (em 1 hora/s)', () => g.dayNight, (v) => (g.dayNight = v)),
     );
     m.appendChild(h('hr'));
@@ -1052,6 +1057,7 @@ export class Hud {
     const { tabs, html } =
       this.winId === 'settings' ? { tabs: [], html: settingsHtml(this.game) }
       : this.winId === 'living' ? livingWindowHtml(this.game.sim, this.winState.sub, this.game.dayFraction)
+      : this.winId === 'meteo' ? meteoWindowHtml(this.game.sim, this.winState.sub, this.game.dayFraction)
       : windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
     if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;

@@ -33,19 +33,22 @@ export type EventKind =
   | 'record'
   | 'sport';
 
-export type NewsCategory = 'politica' | 'economia' | 'empresas' | 'esportes' | 'guerra' | 'desastres' | 'sociedade' | 'ciencia' | 'natureza' | 'mundo';
+export type NewsCategory = 'politica' | 'economia' | 'empresas' | 'esportes' | 'guerra' | 'desastres' | 'sociedade' | 'ciencia' | 'tecnologia' | 'meteorologia' | 'espaco' | 'natureza' | 'mundo';
 
 export const NEWS_CATEGORIES: { id: NewsCategory; label: string }[] = [
   { id: 'mundo', label: 'Mundo' },
   { id: 'politica', label: 'Política' },
+  { id: 'guerra', label: 'Guerras' },
   { id: 'economia', label: 'Economia' },
   { id: 'empresas', label: 'Empresas' },
+  { id: 'tecnologia', label: 'Tecnologia' },
+  { id: 'ciencia', label: 'Ciência' },
   { id: 'esportes', label: 'Esportes' },
-  { id: 'guerra', label: 'Guerras e diplomacia' },
+  { id: 'meteorologia', label: 'Meteorologia' },
   { id: 'desastres', label: 'Desastres' },
   { id: 'sociedade', label: 'Sociedade' },
-  { id: 'ciencia', label: 'Ciência e tecnologia' },
-  { id: 'natureza', label: 'Clima e natureza' },
+  { id: 'espaco', label: 'Exploração espacial' },
+  { id: 'natureza', label: 'Natureza' },
 ];
 
 const KIND_CATEGORY: Record<EventKind, NewsCategory> = {
@@ -53,7 +56,7 @@ const KIND_CATEGORY: Record<EventKind, NewsCategory> = {
   death: 'sociedade',
   found: 'mundo',
   move: 'sociedade',
-  tech: 'ciencia',
+  tech: 'tecnologia',
   disaster: 'desastres',
   leader: 'politica',
   famine: 'sociedade',
@@ -62,7 +65,7 @@ const KIND_CATEGORY: Record<EventKind, NewsCategory> = {
   build: 'sociedade',
   god: 'mundo',
   ruin: 'mundo',
-  weather: 'natureza',
+  weather: 'meteorologia',
   culture: 'sociedade',
   election: 'politica',
   war: 'guerra',
@@ -100,6 +103,8 @@ export interface ElectionData {
 export interface SimEvent {
   id: number;
   day: number;
+  /** Time of day (minutes since midnight, local time of the place). */
+  minute: number;
   kind: EventKind;
   category: NewsCategory;
   /** Short headline; when empty the text doubles as headline. */
@@ -124,6 +129,20 @@ export interface NewsOptions {
   settlement?: number;
   data?: ElectionData;
   category?: NewsCategory;
+  /** Time of day when known (minutes); otherwise a plausible hour is derived from the event. */
+  minute?: number;
+}
+
+/** A plausible time for news without a known hour: mostly in the waking hours. */
+export function newsMinute(id: number, day: number): number {
+  const h = (Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(day, 0xc2b2ae35)) >>> 0;
+  return 6 * 60 + (h % (17 * 60));
+}
+
+/** "14:35". */
+export function formatMinute(m: number): string {
+  const v = ((Math.round(m) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
 }
 
 const MAX_EVENTS = 5000;
@@ -140,9 +159,11 @@ export class EventLog {
 
   /** Adds an entry with a headline and the entities involved. */
   news(day: number, kind: EventKind, text: string, x: number, y: number, importance: number, o: NewsOptions = {}): SimEvent {
+    const id = this.nextId++;
     const ev: SimEvent = {
-      id: this.nextId++,
+      id,
       day,
+      minute: o.minute ?? newsMinute(id, day),
       kind,
       category: o.category ?? KIND_CATEGORY[kind] ?? 'mundo',
       headline: o.headline ?? '',
@@ -184,6 +205,7 @@ export class EventLog {
     return list.map((e) => ({
       id: e.id ?? 0,
       day: e.day ?? 0,
+      minute: e.minute ?? newsMinute(e.id ?? 0, e.day ?? 0),
       kind: (e.kind ?? 'god') as EventKind,
       category: e.category ?? KIND_CATEGORY[(e.kind ?? 'god') as EventKind] ?? 'mundo',
       headline: e.headline ?? '',

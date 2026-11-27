@@ -45,6 +45,10 @@ export function strike(sim: Simulation, s: Settlement, share: number, cause: num
 }
 
 /** Destroys a share of the buildings; flimsy shelters matter less than masonry. */
+export function wreckBuildings(s: Settlement, share: number, masonryBias: number): number {
+  return wreck(s, share, masonryBias);
+}
+
 function wreck(s: Settlement, share: number, masonryBias: number): number {
   let lost = 0;
   for (let b = 0; b < BUILDING_COUNT; b++) {
@@ -537,8 +541,8 @@ export function naturalHazards(sim: Simulation): void {
       break;
     }
   }
-  // Lightning fires in the dry season.
-  if (rng.chance(0.05 * scale * extreme)) {
+  // Lightning fires in the dry season (dry thunderstorms; storm systems strike in meteo.ts).
+  if (sim.config.weather.lightning && rng.chance(0.05 * scale * extreme)) {
     for (let tries = 0; tries < 25; tries++) {
       const x = rng.int(world.w);
       const y = rng.int(world.h);
@@ -546,21 +550,7 @@ export function naturalHazards(sim: Simulation): void {
       if (world.cover[i * 4] > 110 && dryness(sim, i) > 0.72 && ignite(sim, x, y)) break;
     }
   }
-  // Tropical cyclones hit warm coasts in the warm season.
-  if (rng.chance(0.03 * scale * extreme)) {
-    const candidates: Settlement[] = [];
-    for (const s of sim.settlements) {
-      if (!s || !s.alive || !s.catchment || !s.catchment.coastal) continue;
-      const lat = Math.abs(world.latitude(Math.round(s.y)));
-      if (lat < 8 || lat > 32) continue;
-      const i = Math.round(s.y) * world.w + mod(Math.round(s.x), world.w);
-      if (world.tempAt(i, yearFrac(sim.day)) > 24) candidates.push(s);
-    }
-    if (candidates.length > 0) {
-      const s = rng.pick(candidates);
-      storm(sim, s.x + rng.range(-5, 5), s.y + rng.range(-5, 5), 10 + rng.float() * 8, false);
-    }
-  }
+  // Tropical cyclones are weather systems now: they form over warm seas and make landfall (meteo.ts).
   // Droughts, heat waves, cold snaps and seasons of heavy rain over whole regions.
   if (rng.chance(0.045 * scale * extreme)) {
     for (let tries = 0; tries < 20; tries++) {
