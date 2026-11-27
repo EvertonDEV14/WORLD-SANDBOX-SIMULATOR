@@ -215,6 +215,8 @@ export interface Polity {
   /** 0..1 — risk of revolts, coups and secession. */
   unrest: number;
   army: Army;
+  /** Army groups raised so far (for their names: 1st, 2nd army…). */
+  armiesRaised?: number;
   /** Settlements this country considers its own (lost in wars). */
   claims: number[];
   /** Days of the last major decisions, to pace them. */
@@ -310,6 +312,9 @@ export interface War {
   status: 'ativa' | 'encerrada';
   result: string;
   battles: number;
+  /** Losses of each side since the last monthly reckoning (army groups, sieges). */
+  lossA?: number;
+  lossD?: number;
 }
 
 /**

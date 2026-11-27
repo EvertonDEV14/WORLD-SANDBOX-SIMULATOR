@@ -278,7 +278,7 @@ function warName(att: Polity, def: Polity, cause: string): string {
   return `Guerra ${att.name}–${def.name}`;
 }
 
-function sideOf(war: War, country: number): number {
+export function sideOf(war: War, country: number): number {
   if (war.attackers.includes(country)) return 1;
   if (war.defenders.includes(country)) return -1;
   return 0;
@@ -305,7 +305,7 @@ export function endWarsOf(sim: Simulation, country: number): void {
 }
 
 /** Kills soldiers (and some civilians) of a country: from the crowd and, sometimes, named people. */
-function inflictLosses(sim: Simulation, p: Polity, soldiers: number, civilians: number, at: Settlement | null, war: War): void {
+export function inflictLosses(sim: Simulation, p: Polity, soldiers: number, civilians: number, at: Settlement | null, war: War): void {
   p.army.soldiers = Math.max(0, p.army.soldiers - soldiers);
   p.army.casualties += soldiers + civilians;
   war.casualties[String(p.id)] = (war.casualties[String(p.id)] ?? 0) + soldiers + civilians;
@@ -341,32 +341,18 @@ function inflictLosses(sim: Simulation, p: Polity, soldiers: number, civilians: 
   }
 }
 
-/** One month of every active war. */
+/**
+ * One month of every active war. The fighting itself is done day by day by the army groups
+ * (armies.ts): they march to the front, meet in battle, besiege and take cities. Here the month is
+ * weighed — who holds what, who bled more, how tired each side is — and peace may come.
+ */
 export function warsMonthly(sim: Simulation): void {
   for (const war of sim.wars) {
     if (war.status !== 'ativa') continue;
-    const sides: [number[], number[]] = [war.attackers, war.defenders];
-    let lossesA = 0;
-    let lossesD = 0;
-    for (let side = 0; side < 2; side++) {
-      const us = sides[side];
-      const them = sides[1 - side];
-      for (const cid of us) {
-        const p = sim.polities[cid];
-        if (!p || !p.alive) continue;
-        const targets = frontTargets(sim, p, them, war);
-        if (targets.length === 0) continue;
-        const n = Math.min(2, targets.length);
-        for (let k = 0; k < n; k++) {
-          const t = targets[sim.rng.int(Math.min(targets.length, 4))];
-          const lost = battle(sim, war, p, t, n);
-          if (side === 0) lossesA += lost[0];
-          else lossesD += lost[0];
-          if (side === 0) lossesD += lost[1];
-          else lossesA += lost[1];
-        }
-      }
-    }
+    const lossesA = war.lossA ?? 0;
+    const lossesD = war.lossD ?? 0;
+    war.lossA = 0;
+    war.lossD = 0;
     // Score: territory held plus who bleeds more.
     let popA = 0;
     let popD = 0;
@@ -393,7 +379,7 @@ export function warsMonthly(sim: Simulation): void {
       if (!p) continue;
       const pop = Math.max(1, countryPopulation(sim, p));
       const lost = war.attackers.includes(id) ? lossesA : lossesD;
-      p.army.exhaustion = clamp01(p.army.exhaustion + (lost / pop) * 60 + 0.006 + (p.eco.crisis > 0 ? 0.005 : 0));
+      p.army.exhaustion = clamp01(p.army.exhaustion + (lost / pop) * 25 + 0.006 + (p.eco.crisis > 0 ? 0.005 : 0));
     }
     const exA = Math.max(...war.attackers.map((id) => sim.polities[id]?.army.exhaustion ?? 1));
     const exD = Math.max(...war.defenders.map((id) => sim.polities[id]?.army.exhaustion ?? 1));
@@ -405,7 +391,7 @@ export function warsMonthly(sim: Simulation): void {
 }
 
 /** Enemy cities this country can reach from its own (or occupied) territory, nearest first. */
-function frontTargets(sim: Simulation, p: Polity, enemies: number[], war: War): Settlement[] {
+export function frontTargets(sim: Simulation, p: Polity, enemies: number[], war: War): Settlement[] {
   const out: { s: Settlement; d: number }[] = [];
   const seen = new Set<number>();
   const ours: Settlement[] = [];
@@ -434,61 +420,54 @@ function frontTargets(sim: Simulation, p: Polity, enemies: number[], war: War): 
   return out.map((o) => o.s);
 }
 
-/** A battle for a city. Returns [our losses, their losses]. */
-function battle(sim: Simulation, war: War, att: Polity, target: Settlement, fronts: number): [number, number] {
+/**
+ * A city falls to (or is liberated by) an army: occupation, news, and the end of resistance when a
+ * capital is lost. `victims` are the dead of the fighting for it.
+ */
+export function captureTown(sim: Simulation, war: War, att: Polity, target: Settlement, victims: number): void {
   const holder = target.occupiedBy >= 0 ? sim.polities[target.occupiedBy] : sim.polities[target.polity];
-  if (!holder || !holder.alive) return [0, 0];
-  const capA = sim.settlements[att.capital];
-  const capH = sim.settlements[holder.capital];
-  if (!capA || !capH) return [0, 0];
-  const share = 1 / Math.max(1, fronts + 1);
-  // Defenders blow up bridges and armies fight over them.
-  breakBridges(sim, target.x, target.y, 5, 0.12);
-  const soldiersA = att.army.soldiers * share;
-  const soldiersH = holder.army.soldiers * 0.3 + target.population() * 0.01;
-  const fort = fortFactor(target.tech, target.buildings[Building.PALISADE] > 0);
-  const fA = soldiersA * militaryTech(capA.tech) * (1 - 0.5 * att.army.exhaustion);
-  const fH = soldiersH * militaryTech(capH.tech) * fort * (1 - 0.5 * holder.army.exhaustion);
-  if (fA <= 0) return [0, 0];
-  const ratio = (fA / Math.max(1, fH)) * (0.7 + sim.rng.float() * 0.6);
-  const lossA = soldiersA * 0.04 * Math.pow(1 / Math.max(0.2, ratio), 0.5);
-  const lossH = soldiersH * 0.04 * Math.pow(Math.max(0.2, ratio), 0.5);
-  const civilians = target.population() * 0.002 * Math.min(3, ratio) * (militaryTech(capA.tech) > 8 ? 2 : 1);
-  war.battles++;
-  inflictLosses(sim, att, lossA, 0, null, war);
-  inflictLosses(sim, holder, lossH, civilians, target, war);
-  target.damage = clamp01(target.damage + 0.06 + 0.05 * Math.min(2, ratio));
-  sim.addEffect('battle', target.x, target.y, 4 + Math.log10(soldiersA + soldiersH + 10) * 2);
-  // Refugees flee to safer cities of the same country.
-  const refugees = target.population() * 0.03;
-  const safe = holder.settlements.map((id) => sim.settlements[id]).find((s) => s && s.alive && s !== target && s.occupiedBy < 0 && sim.world.dist(s.x, s.y, target.x, target.y) > 30);
-  if (safe && refugees > 1) moveCrowd(target, safe, refugees);
-  if (ratio > 1.4) {
-    // The city falls (or is liberated).
-    const liberation = target.polity === att.id;
-    if (liberation) {
-      target.occupiedBy = -1;
-      delete war.occupied[String(target.id)];
-    } else {
-      target.occupiedBy = att.id;
-      war.occupied[String(target.id)] = att.id;
-    }
-    sim.paletteVersion++;
-    const victims = Math.round(civilians + lossH);
-    sim.events.news(
-      sim.day,
-      'war',
-      liberation ? `Tropas de ${att.name} libertam ${target.name}.` : `${target.name} cai: tropas de ${att.name} ocupam a cidade de ${holder.name}. ${victims.toLocaleString('pt-BR')} mortos na batalha.`,
-      target.x,
-      target.y,
-      target.population() > 100000 || target.id === holder.capital ? 3 : 2,
-      { country: att.id, settlement: target.id, headline: liberation ? `${target.name} é libertada` : `${att.name} toma ${target.name}` },
-    );
-    // Losing the capital ends resistance.
-    if (!liberation && target.id === holder.capital && war.defenders.includes(holder.id) && war.defenders.length === 1) war.score = Math.max(war.score, 0.6);
-    if (!liberation && target.id === holder.capital && war.attackers.includes(holder.id) && war.attackers.length === 1) war.score = Math.min(war.score, -0.6);
+  if (!holder) return;
+  const liberation = target.polity === att.id;
+  if (liberation) {
+    target.occupiedBy = -1;
+    delete war.occupied[String(target.id)];
+  } else {
+    target.occupiedBy = att.id;
+    war.occupied[String(target.id)] = att.id;
   }
-  return [lossA, lossH + civilians];
+  sim.paletteVersion++;
+  sim.events.news(
+    sim.day,
+    'war',
+    liberation ? `Tropas de ${att.name} libertam ${target.name}.` : `${target.name} cai: tropas de ${att.name} ocupam a cidade de ${holder.name}.${victims >= 1 ? ` ${Math.round(victims).toLocaleString('pt-BR')} mortos na luta pela cidade.` : ''}`,
+    target.x,
+    target.y,
+    target.population() > 100000 || target.id === holder.capital ? 3 : 2,
+    { country: att.id, settlement: target.id, headline: liberation ? `${target.name} é libertada` : `${att.name} toma ${target.name}` },
+  );
+  // Losing the capital ends resistance.
+  if (!liberation && target.id === holder.capital && war.defenders.includes(holder.id) && war.defenders.length === 1) war.score = Math.max(war.score, 0.6);
+  if (!liberation && target.id === holder.capital && war.attackers.includes(holder.id) && war.attackers.length === 1) war.score = Math.min(war.score, -0.6);
+}
+
+/** Refugees of a besieged town flee to a safer city of the same country (statistical crowd). */
+export function siegeRefugees(sim: Simulation, target: Settlement, share: number): void {
+  const holder = target.occupiedBy >= 0 ? sim.polities[target.occupiedBy] : sim.polities[target.polity];
+  if (!holder) return;
+  const refugees = target.aggPop() * share;
+  if (refugees <= 1) return;
+  const safe = holder.settlements.map((id) => sim.settlements[id]).find((s) => s && s.alive && s !== target && s.occupiedBy < 0 && sim.world.dist(s.x, s.y, target.x, target.y) > 30);
+  if (safe) moveCrowd(target, safe, refugees);
+}
+
+/** Strength of a town's defenders when no field army protects it: garrison, militia, walls. */
+export function garrisonOf(sim: Simulation, target: Settlement): { men: number; power: number } {
+  const holder = target.occupiedBy >= 0 ? sim.polities[target.occupiedBy] : sim.polities[target.polity];
+  const cap = holder ? sim.settlements[holder.capital] : null;
+  if (!holder || !cap) return { men: 0, power: 0 };
+  const men = holder.army.soldiers * 0.12 + target.population() * 0.01;
+  const fort = fortFactor(target.tech, target.buildings[Building.PALISADE] > 0);
+  return { men, power: men * militaryTech(cap.tech) * fort * (1 - 0.5 * holder.army.exhaustion) };
 }
 
 /** Peace treaty: occupied cities change hands according to the outcome. */

@@ -381,6 +381,11 @@ export class Hud {
     };
     m.append(
       chk('Fronteiras', () => g.showBorders, (v) => (g.showBorders = v)),
+      chk('Setas de guerra', () => g.showWarArrows, (v) => (g.showWarArrows = v)),
+      chk('Coroas e espadas', () => g.showCrowns, (v) => {
+        g.showCrowns = v;
+        g.showWarSwords = v;
+      }),
       chk('Nomes', () => g.showLabels, (v) => (g.showLabels = v)),
       chk('Nuvens', () => g.showClouds, (v) => (g.showClouds = v)),
       chk('Dia e noite (em 1 hora/s)', () => g.dayNight, (v) => (g.dayNight = v)),

@@ -18,6 +18,8 @@ export const PFlag = {
   RULER: 16,
   /** Holds or seeks public office (party member). */
   POLITICAL: 32,
+  /** Drafted into an army for a war (goes back to a civilian trade at peace). */
+  DRAFTED: 64,
 } as const;
 
 type TA = Uint8Array | Int8Array | Uint16Array | Int32Array | Uint32Array | Float32Array;

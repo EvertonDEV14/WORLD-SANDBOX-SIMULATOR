@@ -13,6 +13,8 @@ import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
 import { flagImage } from '../ui/flags';
+import { ArmyMode, atWar, warArrows, type WarArrow } from '../sim/armies';
+import { PFlag } from '../sim/People';
 import { Scene, type Label } from './Scene';
 
 export type ToolId =
@@ -63,6 +65,10 @@ export class Game {
   showClouds = true;
   showLabels = true;
   dayNight = true;
+  /** War symbols on the map: who attacks whom, crowns over rulers, swords on countries at war. */
+  showWarArrows = true;
+  showCrowns = true;
+  showWarSwords = true;
   selection: Selection | null = null;
 
   /** Measured simulation rate (days per real second). */
@@ -481,6 +487,21 @@ export class Game {
   }
 
   private addEffects(now: number): void {
+    // Smoke of gunpowder (or dust of older battles) over armies fighting.
+    for (const g of this.sim.armies) {
+      if (g.mode !== ArmyMode.BATTLE && g.mode !== ArmyMode.SIEGE) continue;
+      if (!this.camera.isVisible(g.x, g.y, 2)) continue;
+      const pol = this.sim.polities[g.country];
+      const cap = pol ? this.sim.settlements[pol.capital] : null;
+      const powder = !!cap && cap.tech[Tech.GUNPOWDER] > 0;
+      for (let k = 0; k < 5; k++) {
+        const ph = mod(now / 1000 * 0.55 + k * 0.2 + g.id * 0.13, 1);
+        const ox = Math.sin(g.id * 3.1 + k * 2.3) * 0.45;
+        const oy = Math.cos(g.id * 1.7 + k * 1.9) * 0.25;
+        const c = powder ? 0.72 : 0.6;
+        this.scene.solid.push(g.x + ox, g.y + oy - ph * 0.5, 0.2 + ph * 0.6, 0, Sprite.SMOKE, g.id * 8 + k, 0, 0, c, c * (powder ? 1 : 0.9), c * (powder ? 1 : 0.75), 0.5 * (1 - ph));
+      }
+    }
     const DUR = 3200;
     for (const e of this.sim.effects) {
       let start = this.effectStart.get(e.id);
@@ -496,6 +517,8 @@ export class Game {
       }
       const t = (now - start) / DUR;
       if (t < 0 || t > 1) continue;
+      // Up close, battles show their soldiers and smoke rather than a ring.
+      if (e.kind === 'battle' && this.camera.zoom > 30) continue;
       const size = e.radius / 1.9;
       const col: [number, number, number] =
         e.kind === 'quake' ? [0.95, 0.85, 0.6] : e.kind === 'meteor' ? [1, 0.7, 0.35] : e.kind === 'eruption' ? [1, 0.45, 0.2] : e.kind === 'storm' ? [0.85, 0.92, 1] : e.kind === 'flood' ? [0.45, 0.7, 1] : [1, 0.9, 0.5];
@@ -529,6 +552,7 @@ export class Game {
       ctx.strokeRect(x, y, Math.abs(box.x1 - box.x0), Math.abs(box.y1 - box.y0));
       ctx.setLineDash([]);
     }
+    this.drawWarOverlay(ctx);
     if (!this.showLabels) return;
     const labels = this.scene.labels;
     labels.sort((a, b) => b.rank - a.rank);
@@ -621,6 +645,171 @@ export class Game {
     }
   }
 
+  /** Arrows of the wars, banners of the armies and crowns over the rulers on screen. */
+  private drawWarOverlay(ctx: CanvasRenderingContext2D): void {
+    const sim = this.sim;
+    const cam = this.camera;
+    const now = performance.now() / 1000;
+    if (this.showWarArrows && sim.wars.length > 0) for (const a of warArrows(sim)) this.drawWarArrow(ctx, a, now);
+    // ── army banners: flag, strength, swords while fighting ──
+    if (sim.armies.length > 0) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const font = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      for (const g of sim.armies) {
+        const pol = sim.polities[g.country];
+        if (!pol) continue;
+        const sp = cam.worldToScreen(g.x, g.y);
+        if (sp.x < -40 || sp.x > cam.viewW + 40 || sp.y < -40 || sp.y > cam.viewH + 40) continue;
+        const fig = Math.min(0.3, Math.max(clamp(26 / cam.zoom, 0.028, 0.075) * 1.05, 8 / cam.zoom)) * cam.zoom;
+        const close = cam.zoom >= 18;
+        let bx = sp.x;
+        let by = close ? sp.y - fig * 2.6 - 10 : sp.y;
+        // In battle each standard stands over its own side of the field.
+        if (g.mode === ArmyMode.BATTLE) {
+          const foe = sim.armies.find((o) => o.id === g.foe);
+          if (foe) {
+            let dx = foe.x - g.x;
+            if (dx > this.world.w / 2) dx -= this.world.w;
+            if (dx < -this.world.w / 2) dx += this.world.w;
+            const dy = foe.y - g.y;
+            const l = Math.hypot(dx, dy) || 1;
+            bx -= (dx / l) * 34;
+            by -= (dy / l) * 22;
+          }
+        }
+        const fighting = g.mode === ArmyMode.BATTLE || g.mode === ArmyMode.SIEGE;
+        const men = sim.config.living.enabled ? String(Math.round(g.men)) : g.men >= 10000 ? `${(g.men / 1000).toFixed(0)} mil` : g.men >= 1000 ? `${(g.men / 1000).toFixed(1).replace('.', ',')} mil` : String(Math.round(g.men));
+        ctx.font = `700 10px ${font}`;
+        const tw = ctx.measureText(men).width;
+        const fw = 16;
+        const W = 4 + fw + 4 + (fighting ? 14 : 0) + tw + 5;
+        const H = 15;
+        const x0 = Math.round(bx - W / 2);
+        const y0 = Math.round(by - H / 2);
+        if (close) {
+          // The pole of the standard.
+          ctx.strokeStyle = 'rgba(30,24,16,0.9)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(bx, y0 + H);
+          ctx.lineTo(bx, sp.y - fig * 0.4);
+          ctx.stroke();
+        }
+        const c = pol.color;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') ctx.roundRect(x0, y0, W, H, 3);
+        else ctx.rect(x0, y0, W, H);
+        ctx.fillStyle = `rgba(${Math.round(c[0] * 0.4)},${Math.round(c[1] * 0.4)},${Math.round(c[2] * 0.4)},0.92)`;
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = g.mode === ArmyMode.RETREAT ? 'rgba(200,200,200,0.7)' : `rgb(${Math.min(255, c[0] + 60)},${Math.min(255, c[1] + 60)},${Math.min(255, c[2] + 60)})`;
+        ctx.stroke();
+        let x = x0 + 4;
+        const img = flagImage(pol.flag);
+        if (img) ctx.drawImage(img, x, y0 + 3, fw, H - 6);
+        x += fw + 4;
+        if (fighting) {
+          drawSwords(ctx, x + 6, y0 + H / 2, 12);
+          x += 14;
+        }
+        ctx.textAlign = 'left';
+        ctx.fillStyle = g.mode === ArmyMode.RETREAT ? '#c9c9c9' : '#fff3d6';
+        ctx.fillText(men, x, y0 + H / 2 + 0.5);
+        ctx.textAlign = 'center';
+      }
+    }
+    // ── crowns over the heads of rulers drawn on screen ──
+    if (this.showCrowns && cam.zoom >= 9) {
+      const p = sim.people;
+      const fig = clamp(26 / cam.zoom, 0.028, 0.075) * cam.zoom;
+      for (const q of this.scene.people) {
+        const i = p.slotOf(q.uid);
+        if (i < 0 || (p.flags[i] & PFlag.RULER) === 0) continue;
+        const sp = cam.worldToScreen(q.x, q.y);
+        if (sp.x < -20 || sp.x > cam.viewW + 20 || sp.y < -20 || sp.y > cam.viewH + 20) continue;
+        const size = clamp(fig * 0.9, 9, 22);
+        drawCrown(ctx, sp.x - size / 2, sp.y - fig * 1.25 - size * 0.8, size);
+      }
+    }
+  }
+
+  /** A bent arrow from the attacker to the front, in the attacker's colour, with swords halfway. */
+  private drawWarArrow(ctx: CanvasRenderingContext2D, a: WarArrow, now: number): void {
+    const cam = this.camera;
+    const pol = this.sim.polities[a.attacker];
+    if (!pol) return;
+    const p0 = cam.worldToScreen(a.x0, a.y0);
+    // The end is placed relative to the start (shortest way around the planet).
+    let dx = a.x1 - a.x0;
+    const w = this.world.w;
+    if (dx > w / 2) dx -= w;
+    if (dx < -w / 2) dx += w;
+    const p1 = { x: p0.x + dx * cam.zoom, y: p0.y + (a.y1 - a.y0) * cam.zoom };
+    const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    if (len < 24) return;
+    const minX = Math.min(p0.x, p1.x) - len * 0.3;
+    const maxX = Math.max(p0.x, p1.x) + len * 0.3;
+    const minY = Math.min(p0.y, p1.y) - len * 0.3;
+    const maxY = Math.max(p0.y, p1.y) + len * 0.3;
+    if (maxX < 0 || minX > cam.viewW || maxY < 0 || minY > cam.viewH) return;
+    // Bend: to one side, so arrows of a war and its counterattack do not overlap.
+    const nx = -(p1.y - p0.y) / len;
+    const ny = (p1.x - p0.x) / len;
+    const bend = len * 0.18;
+    const cx = (p0.x + p1.x) / 2 + nx * bend;
+    const cy = (p0.y + p1.y) / 2 + ny * bend;
+    // Stop short of the target so the head sits before it.
+    const back = Math.min(18, len * 0.1);
+    const tx = p1.x - cx;
+    const ty = p1.y - cy;
+    const tl = Math.hypot(tx, ty) || 1;
+    const ex = p1.x - (tx / tl) * back;
+    const ey = p1.y - (ty / tl) * back;
+    const c = pol.color;
+    const col = `rgb(${Math.min(255, c[0] + 40)},${Math.min(255, c[1] + 40)},${Math.min(255, c[2] + 40)})`;
+    const width = clamp(len / 60, 3, 6);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.quadraticCurveTo(cx, cy, ex, ey);
+    ctx.strokeStyle = 'rgba(10,10,14,0.75)';
+    ctx.lineWidth = width + 3;
+    ctx.stroke();
+    ctx.setLineDash([width * 3, width * 2]);
+    ctx.lineDashOffset = -now * 30;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Head.
+    const ang = Math.atan2(ey - cy, ex - cx);
+    const hl = width * 3.4;
+    ctx.beginPath();
+    ctx.moveTo(ex + Math.cos(ang) * hl * 0.6, ey + Math.sin(ang) * hl * 0.6);
+    ctx.lineTo(ex + Math.cos(ang + 2.5) * hl, ey + Math.sin(ang + 2.5) * hl);
+    ctx.lineTo(ex + Math.cos(ang - 2.5) * hl, ey + Math.sin(ang - 2.5) * hl);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(10,10,14,0.85)';
+    ctx.stroke();
+    ctx.fill();
+    // Crossed swords on the curve, halfway.
+    const mx = 0.25 * p0.x + 0.5 * cx + 0.25 * ex;
+    const my = 0.25 * p0.y + 0.5 * cy + 0.25 * ey;
+    ctx.beginPath();
+    ctx.arc(mx, my, 11, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(20,16,14,0.85)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = col;
+    ctx.stroke();
+    drawSwords(ctx, mx, my, 15);
+    ctx.restore();
+  }
+
   /** A country's banner, as in god games: flag, crown, name and number of towns. */
   private drawBanner(ctx: CanvasRenderingContext2D, l: Label, cx: number, cy: number): boolean {
     const pol = this.sim.polities[l.id];
@@ -637,7 +826,8 @@ export class Game {
     const fh = H - 8;
     const fw = Math.round(fh * 1.5);
     const crown = l.ruled ? 14 : 0;
-    const W = 5 + fw + 6 + (crown ? crown + 5 : 0) + tw + 8 + cw + 4;
+    const swords = this.showWarSwords && atWar(this.sim, pol.id) ? 15 : 0;
+    const W = 5 + fw + 6 + (crown ? crown + 5 : 0) + tw + 8 + (swords ? swords + 6 : 0) + cw + 4;
     const x0 = Math.round(cx - W / 2);
     const y0 = Math.round(cy - H / 2);
     const box = { x0: x0 - 3, y0: y0 - 3, x1: x0 + W + 3, y1: y0 + H + 3 };
@@ -688,6 +878,10 @@ export class Game {
     ctx.strokeText(l.text, x, y0 + H / 2 + 0.5);
     ctx.fillText(l.text, x, y0 + H / 2 + 0.5);
     x += tw + 8;
+    if (swords) {
+      drawSwords(ctx, x + swords / 2, y0 + H / 2, swords);
+      x += swords + 6;
+    }
     rr(x, y0 + 3, cw, H - 6, 3);
     ctx.fillStyle = 'rgba(0,0,0,0.42)';
     ctx.fill();
@@ -1334,3 +1528,51 @@ export class Game {
 }
 
 export type { Label };
+
+/** Two crossed swords (wars). */
+export function drawSwords(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
+  const r = size / 2;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const dir of [1, -1]) {
+    // Blade.
+    ctx.beginPath();
+    ctx.moveTo(cx - dir * r * 0.8, cy + r * 0.8);
+    ctx.lineTo(cx + dir * r * 0.85, cy - r * 0.85);
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.lineWidth = Math.max(2.5, size / 5);
+    ctx.stroke();
+    ctx.strokeStyle = '#e8ecf0';
+    ctx.lineWidth = Math.max(1.4, size / 9);
+    ctx.stroke();
+    // Guard and hilt.
+    const gx = cx - dir * r * 0.45;
+    const gy = cy + r * 0.45;
+    ctx.beginPath();
+    ctx.moveTo(gx - r * 0.28, gy - dir * r * 0.28);
+    ctx.lineTo(gx + r * 0.28, gy + dir * r * 0.28);
+    ctx.strokeStyle = '#d9a43a';
+    ctx.lineWidth = Math.max(1.6, size / 8);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** A golden crown (rulers). */
+export function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, crown: number): void {
+  const h = crown * 0.72;
+  ctx.beginPath();
+  ctx.moveTo(x, y + h);
+  ctx.lineTo(x, y + h * 0.2);
+  ctx.lineTo(x + crown * 0.27, y + h * 0.55);
+  ctx.lineTo(x + crown * 0.5, y);
+  ctx.lineTo(x + crown * 0.73, y + h * 0.55);
+  ctx.lineTo(x + crown, y + h * 0.2);
+  ctx.lineTo(x + crown, y + h);
+  ctx.closePath();
+  ctx.fillStyle = '#f4c542';
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#5a3c08';
+  ctx.fill();
+  ctx.stroke();
+}

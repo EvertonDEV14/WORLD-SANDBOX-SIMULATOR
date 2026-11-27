@@ -12,6 +12,7 @@ import { companiesMonthly, companiesYearly, type Company, type CompanyTotals } f
 import { type Bloc, type Party, type Polity, type Province, type Relation, type War } from './country';
 import { crisesMonthly, obituary, worldEventsYearly } from './crises';
 import { computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
+import { armiesDaily, armyPosition, type ArmyGroup } from './armies';
 import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
 import { runSettlementMonth } from './economy';
 import { ensureParties, holdElection } from './elections';
@@ -171,10 +172,12 @@ export class Simulation {
   expeditions: Expedition[] = [];
   /** Dangers other systems report to people deciding their day (weather, radiation…). */
   hazards: Hazards = NO_HAZARDS;
+  /** Army groups of the countries at war (armies.ts). */
+  armies: ArmyGroup[] = [];
+  nextArmyId = 1;
   /** Position of an army group (war AI), or null. */
   armyPos(id: number): [number, number] | null {
-    void id;
-    return null;
+    return armyPosition(this, id);
   }
   /** Voyages led by captains (for the explorers' ranking). */
   voyages: Voyage[] = [];
@@ -292,6 +295,7 @@ export class Simulation {
     const p = this.people;
     for (let i = d % 30; i < p.hi; i += 30) if (p.alive[i]) updatePerson(this, i);
     // Living Population: the day of every individual (needs, plans, journeys).
+    armiesDaily(this);
     livingDaily(this);
 
     // Each settlement runs its economy once every 30 days and its yearly affairs once a year.
@@ -1127,7 +1131,7 @@ export class Simulation {
 
   addEffect(kind: Effect['kind'], x: number, y: number, radius: number): void {
     this.effects.push({ kind, x, y, radius, day: this.day, id: this.nextEffect++ });
-    if (this.effects.length > 64) this.effects.shift();
+    if (this.effects.length > 128) this.effects.shift();
   }
 
   // ───────────────────────────── seeding humanity ─────────────────────────────

@@ -13,7 +13,8 @@ import { Landmark, type Settlement } from '../sim/Settlement';
 import { Tech, eraOf } from '../sim/tech';
 import { JOB_COUNT, Job, Sex } from '../sim/types';
 import { hasMiningCenter } from '../sim/mining';
-import { MATERIAL_COLORS } from '../sim/equipment';
+import { MATERIAL_COLORS, Weapon, weaponOf } from '../sim/equipment';
+import { ArmyMode, armyMembers } from '../sim/armies';
 import { plantKind } from '../sim/power';
 import type { Company, Plant } from '../sim/companies';
 import { PlantKind } from '../sim/business';
@@ -108,6 +109,8 @@ export interface Doing {
   tint?: C3;
   helmet?: C3 | null;
   shield?: C3 | null;
+  /** Clothing colours replacing the outfit's (soldiers in their country's uniform). */
+  uniform?: [C3, C3];
 }
 
 /** Colour of an equipment material (equipment.ts tiers). */
@@ -372,6 +375,7 @@ export class Movers {
     if (zoom >= 3) this.planes(cam, animTime, zoom);
     if (zoom >= 2.5) this.ships(cam, animTime, zoom);
     if (zoom >= 1.5) this.expeditionShips(cam, animTime, zoom);
+    if (zoom >= 18) this.armies(cam, animTime, zoom);
     if (zoom >= 30) this.roadTraffic(cam, animTime, zoom);
     if (zoom >= 12) this.minerals(cam, animTime, zoom);
     if (zoom >= 45) {
@@ -889,6 +893,8 @@ export class Movers {
       // ── Living Population: everybody where their plan for the day puts them ──
       if (sim.config.living.enabled) {
         for (const i of s.members) {
+          // Soldiers of an army group are drawn with their unit.
+          if (sim.people.squad[i] > 0 && sim.armyPos(sim.people.squad[i] - 1)) continue;
           const a = agentAt(sim, i, this.dayFraction);
           if (INDOORS.has(a.act)) continue;
           let x = a.x;
@@ -1146,7 +1152,7 @@ export class Movers {
     const body = this.rect(`body:${ageClass}:${outfit}:${frame}`);
     const hs = p.look[i * 4 + 2];
     const hairRect = this.rect(`hair:${ageClass === AgeClass.CHILD ? 0 : 1}:${(ageClass === AgeClass.ELDER && !female && hashFloat(uid, 3, 81) < 0.4 ? 2 : hs) & 7}`);
-    const [c1, c2] = outfitColors(outfit, hashFloat(uid, 1, 81), hashFloat(uid, 2, 81));
+    const [c1, c2] = d.uniform ?? outfitColors(outfit, hashFloat(uid, 1, 81), hashFloat(uid, 2, 81));
     const side = d.flip ? -1 : 1;
     const flags = PixFlag.UPRIGHT | (d.flip ? PixFlag.FLIP : 0);
     const tool = d.tool ? this.rect(d.tool) : null;
@@ -1171,6 +1177,146 @@ export class Movers {
         if (carry) up.push(x, y - size * 0.56, size * 0.72, 0, carry, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
         if (chips) up.push(x + side * size * 0.55, y - size * 0.12, size * 0.6, 0, chips, null, flags, 1, WHITE3, WHITE3, WHITE3, WHITE3);
         if (bubble) up.push(x + side * size * 0.3, y - size * 0.92, size * 0.6, 0, bubble, null, flags, 0.95, WHITE3, WHITE3, WHITE3, WHITE3);
+      },
+    });
+  }
+
+  // ───────────────────────────── armies ─────────────────────────────
+
+  /**
+   * Army groups at war: soldiers in ranks facing where they march, in the uniform of their country
+   * and with the weapons of their era; lunging and striking in battle and at sieges; on ships when
+   * crossing the sea. In a living world the soldiers are the real people of the group.
+   */
+  private armies(cam: Camera, t: number, zoom: number): void {
+    const sim = this.sim;
+    if (sim.armies.length === 0) return;
+    // Soldiers stay readable from afar (at least ~11 pixels tall), as units in a god game.
+    const fig = Math.min(0.3, Math.max(this.figure(zoom) * 1.4, 11 / zoom));
+    const crews = sim.config.living.enabled ? armyMembers(sim) : null;
+    for (const g of sim.armies) {
+      if (!cam.isVisible(g.x, g.y, 2.5)) continue;
+      const pol = sim.polities[g.country];
+      if (!pol) continue;
+      const cap = sim.settlements[pol.capital];
+      const era = cap ? eraOf(cap.tech) : 0;
+      const uniform = rgb(pol.color[0] * 0.75, pol.color[1] * 0.75, pol.color[2] * 0.75);
+      const trim = rgb(pol.color[0] * 0.45, pol.color[1] * 0.45, pol.color[2] * 0.45);
+      const flipAll = Math.cos(g.mode === ArmyMode.BATTLE ? Math.atan2((sim.armies.find((o) => o.id === g.foe)?.y ?? g.y) - g.y, (sim.armies.find((o) => o.id === g.foe)?.x ?? g.x + 1) - g.x) : g.heading) < 0;
+      if (g.sea) {
+        // Embarked: transports in the country's colours.
+        const ships = clamp(Math.round(Math.sqrt(g.men) / 6), 1, 5);
+        const kind = era >= 9 ? 'ferry' : 'sailboat';
+        const size = clamp(26 / zoom, 0.1, 2) * 1.1;
+        for (let k = 0; k < ships; k++) {
+          const x = g.x - Math.cos(g.heading) * k * size * 0.9 + Math.sin(g.heading) * (k % 2 ? 1 : -1) * size * 0.4;
+          const y = g.y - Math.sin(g.heading) * k * size * 0.9 + Math.sin(t * 1.3 + k) * size * 0.04;
+          this.ground.push(x, y, size, g.heading, this.rect(kind), null, 0, 1, uniform, uniform, uniform, uniform);
+        }
+        continue;
+      }
+      const slots = crews ? crews.get(g.id) ?? [] : null;
+      const n = slots ? Math.min(slots.length, 80) : clamp(Math.round(Math.sqrt(g.men) * 0.55), 4, 48);
+      const fighting = g.mode === ArmyMode.BATTLE || g.mode === ArmyMode.SIEGE;
+      const moving = g.mode === ArmyMode.MARCH || g.mode === ArmyMode.RETREAT || g.mode === ArmyMode.HOME;
+      let heading = g.heading;
+      let ax = g.x;
+      let ay = g.y;
+      const cols = Math.max(2, Math.ceil(Math.sqrt(n * 2.2)));
+      const gap = fig * 0.85;
+      if (g.mode === ArmyMode.BATTLE) {
+        // Two lines facing each other: each army stands on its side of the field.
+        const foe = sim.armies.find((o) => o.id === g.foe);
+        if (foe) {
+          let dx = foe.x - g.x;
+          if (dx > sim.world.w / 2) dx -= sim.world.w;
+          if (dx < -sim.world.w / 2) dx += sim.world.w;
+          const dy = foe.y - g.y;
+          heading = Math.atan2(dy, dx);
+          const mx = g.x + dx / 2;
+          const my = g.y + dy / 2;
+          const off = gap * 1.1;
+          ax = mx - Math.cos(heading) * off;
+          ay = my - Math.sin(heading) * off;
+        }
+      } else if (g.mode === ArmyMode.SIEGE) {
+        const t = sim.settlements[g.target];
+        if (t) heading = Math.atan2(t.y - g.y, t.x - g.x);
+      }
+      const hx = Math.cos(heading);
+      const hy = Math.sin(heading);
+      for (let k = 0; k < n; k++) {
+        const row = Math.floor(k / cols);
+        const col = k % cols;
+        const lateral = (col - (cols - 1) / 2) * gap;
+        const back = row * gap * 0.8;
+        const seed = g.id * 977 + k * 131;
+        let x = ax - hy * lateral - hx * back + (hashFloat(seed, 1, 61) - 0.5) * gap * 0.35;
+        let y = ay + hx * lateral * 0.7 - hy * back * 0.7 + (hashFloat(seed, 2, 61) - 0.5) * gap * 0.3;
+        let swing = 0.08;
+        if (fighting) {
+          // The front ranks lunge and strike; the others press forward.
+          const v = Math.sin(t * (5 + hashFloat(seed, 3, 61) * 3) + k);
+          x += hx * v * gap * 0.25;
+          y += hy * v * gap * 0.12;
+          swing = v * 0.8;
+        } else if (!moving) {
+          x += Math.sin(t * 0.5 + k) * gap * 0.06;
+        }
+        if (!this.onLand(x, y)) continue;
+        const flip = fighting ? (k % 7 === 0 ? !flipAll : flipAll) : flipAll;
+        if (slots) {
+          const i = slots[k];
+          const w = weaponOf(sim.people, i);
+          const d: Doing = {
+            moving: moving || fighting,
+            run: g.mode === ArmyMode.RETREAT || fighting,
+            flip,
+            tool: w.kind === Weapon.RIFLE || (w.kind === Weapon.NONE && era >= 9) ? 'tool:rifle' : w.kind === Weapon.SWORD ? 'tool:sword' : w.kind === Weapon.BOW ? 'tool:bow' : 'tool:spear',
+            swing: (flip ? -1 : 1) * swing,
+            carry: '',
+            swim: false,
+            bubble: false,
+            chips: false,
+            scale: 1,
+            tint: materialTint(w.tier || (era >= 9 ? 6 : 2)),
+            helmet: era >= 4 ? materialTint(era >= 9 ? 6 : era >= 7 ? 4 : 3) : null,
+            shield: era >= 4 && era <= 8 ? uniform : null,
+            uniform: [uniform, trim],
+          };
+          this.pushVillager(x, y, fig, t, i, era, d);
+          this.people.push({ uid: sim.people.uid[i], x, y });
+        } else {
+          this.pushTrooper(x, y, fig, t, seed, era, flip, moving || fighting, fighting || g.mode === ArmyMode.RETREAT, (flip ? -1 : 1) * swing, uniform, trim, pol.army.gear ?? 0);
+        }
+      }
+    }
+  }
+
+  /** An anonymous soldier (classic population): uniform, helmet, shield and weapon of the era. */
+  private pushTrooper(x: number, y: number, size: number, t: number, seed: number, era: number, flip: boolean, moving: boolean, run: boolean, swing: number, uniform: C3, trim: C3, gear: number): void {
+    const outfit = era >= 9 ? Outfit.SOLDIER : era >= 4 ? Outfit.ARMOR : era >= 2 ? Outfit.TUNIC : Outfit.PRIMITIVE;
+    const frame = moving ? Math.floor(t * (run ? 11 : 4) + seed * 0.37) % 3 : 0;
+    const body = this.rect(`body:${AgeClass.MAN}:${outfit}:${frame}`);
+    const hairRect = this.rect(`hair:1:${Math.floor(hashFloat(seed, 4, 61) * 8) & 7}`);
+    const skin = SKIN[Math.floor(hashFloat(seed, 5, 61) * 8) & 7];
+    const hc = HAIR[Math.floor(hashFloat(seed, 6, 61) * 8) & 7];
+    const weapon = era >= 9 ? 'tool:rifle' : era >= 7 ? (hashFloat(seed, 7, 61) < 0.3 ? 'tool:bow' : 'tool:sword') : era >= 4 ? (hashFloat(seed, 7, 61) < 0.5 ? 'tool:sword' : 'tool:spear') : 'tool:spear';
+    const tool = this.rect(weapon);
+    const metal = materialTint(Math.max(1, Math.min(7, gear || (era >= 9 ? 6 : era >= 5 ? 3 : 2))));
+    const helmet = era >= 4 ? this.rect('gear:helmet') : null;
+    const shield = era >= 4 && era <= 8 ? this.rect('gear:shield') : null;
+    const flags = PixFlag.UPRIGHT | (flip ? PixFlag.FLIP : 0);
+    const side = flip ? -1 : 1;
+    this.uprightList.push({
+      y,
+      draw: () => {
+        const up = this.upright;
+        up.shadow(x, y, size * 0.45, size * 0.14, 1);
+        if (shield) up.push(x - side * size * 0.2, y - size * 0.12, size * 0.6, 0, shield, null, flags, 1, uniform, trim, WHITE3, WHITE3);
+        up.push(x, y, size, 0, body, hairRect, flags, 1, uniform, trim, hc, skin);
+        if (helmet) up.push(x, y, size, 0, helmet, null, flags, 1, metal, metal, WHITE3, WHITE3);
+        up.push(x + side * size * 0.19, y - size * 0.3, size * 0.85, swing, tool, null, flags, 1, metal, metal, WHITE3, WHITE3);
       },
     });
   }

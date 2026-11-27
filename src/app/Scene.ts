@@ -622,6 +622,8 @@ export class Scene {
         let y = hy;
         // Living Population: the person is where their plan for the day puts them.
         if (living && !pos.moving) {
+          // Soldiers of an army group are drawn with their unit.
+          if (p.squad[i] > 0 && sim.armyPos(p.squad[i] - 1)) continue;
           const a = agentAt(sim, i, this.dayFraction);
           if (INDOORS.has(a.act)) continue;
           if (a.act !== Act.WORK) {

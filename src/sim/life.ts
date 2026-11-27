@@ -372,7 +372,7 @@ export function updatePerson(sim: Simulation, i: number): void {
     if (job === Job.NONE || job === Job.STUDENT || job === Job.RETIRED) {
       job = chooseJob(sim, s, i);
       setJob(sim, s, i, job);
-    } else if (job !== Job.LEADER && (p.flags[i] & PFlag.RULER) === 0 && (s.gap[job] < -0.8 || (job === Job.UNEMPLOYED && rng.chance(0.5))) && rng.chance(0.35)) {
+    } else if (job !== Job.LEADER && (p.flags[i] & PFlag.RULER) === 0 && p.squad[i] === 0 && (s.gap[job] < -0.8 || (job === Job.UNEMPLOYED && rng.chance(0.5))) && rng.chance(0.35)) {
       const nj = chooseJob(sim, s, i);
       if (nj !== job && (s.gap[nj] > 0.3 || job === Job.UNEMPLOYED)) {
         setJob(sim, s, i, nj);

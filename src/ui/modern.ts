@@ -23,6 +23,7 @@ import { IDEOLOGIES, civilRights, ideologyName as ideoName } from '../sim/ideolo
 import { PLANT_NAMES } from '../sim/business';
 import { footballWindowHtml } from './football';
 import { rankingsWindowHtml } from './rankings';
+import { ARMY_MODE_NAMES, ArmyMode } from '../sim/armies';
 
 /**
  * The modern side of the interface: countries, cities, companies, animals, the news center,
@@ -534,7 +535,7 @@ export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs
       let html = sec('Guerras em andamento');
       const active = sim.wars.filter((w) => w.status === 'ativa');
       html += active.length > 0
-        ? active.map((w) => `<div class="card-row"><b>${esc(w.name)}</b> <span class="note">desde ${yearOf(w.start)} · ${esc(w.cause)}</span><br>${w.attackers.map((x) => cLink(sim, x)).join(', ')} <b>×</b> ${w.defenders.map((x) => cLink(sim, x)).join(', ')}<br><span class="note">${w.battles} batalhas · ${num(Math.round(Object.values(w.casualties).reduce((a, b) => a + b, 0)))} mortos · ${w.score > 0.2 ? 'atacantes vencendo' : w.score < -0.2 ? 'defensores vencendo' : 'equilibrada'}</span></div>`).join('')
+        ? active.map((w) => `<div class="card-row"><b>${esc(w.name)}</b> <span class="note">desde ${yearOf(w.start)} · ${esc(w.cause)}</span><br>${w.attackers.map((x) => cLink(sim, x)).join(', ')} <b>⚔</b> ${w.defenders.map((x) => cLink(sim, x)).join(', ')}<br><span class="note">${w.battles} batalhas · ${num(Math.round(Object.values(w.casualties).reduce((a, b) => a + b, 0)))} mortos · ${Object.keys(w.occupied).length} cidades ocupadas · ${w.score > 0.2 ? 'atacantes vencendo' : w.score < -0.2 ? 'defensores vencendo' : 'equilibrada'}</span>${armiesHtml(sim, w.id)}</div>`).join('')
         : note('O mundo está em paz.');
       html += sec('Alianças e acordos comerciais');
       const rows: string[] = [];
@@ -594,6 +595,20 @@ export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs
     default:
       return { tabs: [], html: '' };
   }
+}
+
+/** The armies of a war: who they are, what they do, where they go. */
+function armiesHtml(sim: Simulation, war: number): string {
+  const list = sim.armies.filter((g) => g.war === war);
+  if (list.length === 0) return '<p class="note">Os exércitos ainda estão sendo reunidos.</p>';
+  const living = sim.config.living.enabled;
+  return `<table class="tbl small"><tr><th>Exército</th><th>Situação</th><th class="r">Soldados</th><th class="r">Moral</th><th>Comandante</th></tr>${list
+    .map((g) => {
+      const t = sim.settlements[g.target];
+      const where = g.mode === ArmyMode.MARCH || g.mode === ArmyMode.SIEGE || g.mode === ArmyMode.DEFEND ? (t ? ` — ${esc(t.name)}` : '') : '';
+      return `<tr><td>${cLink(sim, g.country).replace(/>[^<]*<\/a>$/, `>${esc(g.name)}</a>`)} <a class="link" data-goto="${g.x.toFixed(1)},${g.y.toFixed(1)}" title="Ver no mapa">◎</a></td><td>${esc(ARMY_MODE_NAMES[g.mode])}${where}${g.sea ? ' (embarcado)' : ''}</td><td class="r">${living ? num(Math.round(g.men)) : compact(g.men)}</td><td class="r">${pct(g.morale)}</td><td>${g.general ? pLink(sim, g.general) : '—'}</td></tr>`;
+    })
+    .join('')}</table>`;
 }
 
 /** Short description of a person's modern situation (education, employer, party). */

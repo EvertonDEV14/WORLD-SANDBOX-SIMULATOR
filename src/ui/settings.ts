@@ -58,6 +58,24 @@ registerSettings([
   },
 ]);
 
+registerSettings([
+  {
+    key: 'map.warArrows', group: 'Símbolos de guerra no mapa', label: 'Setas de ataque', kind: 'bool',
+    hint: 'Uma seta na cor do país atacante mostra quem ataca quem, apontando para a frente de batalha.',
+    get: (g) => g.showWarArrows, set: (g, v) => (g.showWarArrows = !!v),
+  },
+  {
+    key: 'map.swords', group: 'Símbolos de guerra no mapa', label: 'Espadas nos países em guerra', kind: 'bool',
+    hint: 'Duas espadas cruzadas no estandarte dos países em guerra e nos exércitos em combate.',
+    get: (g) => g.showWarSwords, set: (g, v) => (g.showWarSwords = !!v),
+  },
+  {
+    key: 'map.crowns', group: 'Símbolos de guerra no mapa', label: 'Coroa sobre os governantes', kind: 'bool',
+    hint: 'Uma coroa dourada sobre a cabeça de quem governa cada país, quando o mapa está próximo.',
+    get: (g) => g.showCrowns, set: (g, v) => (g.showCrowns = !!v),
+  },
+]);
+
 /** The settings window. */
 export function settingsHtml(g: Game): string {
   let html = '<p class="note">As opções valem na hora e são guardadas com o mundo (as de som e de exibição ficam neste computador).</p>';
