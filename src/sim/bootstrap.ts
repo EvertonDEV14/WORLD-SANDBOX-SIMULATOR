@@ -5,6 +5,7 @@ import { Biome } from '../world/biomes';
 import { FoodGroup } from '../world/resources';
 import { seedWildlife, syncDomestic } from './animals';
 import { DAYS_PER_YEAR } from './Clock';
+import { setCalendarYear } from './timeline';
 import { companiesMonthly, companiesYearly } from './companies';
 import { Gov, createCurrency, polityDisplayName, type Polity } from './country';
 import { computeCountryNeighbors, getRelation } from './diplomacy';
@@ -161,8 +162,8 @@ function furnish(s: Settlement, pop: number): void {
  * Populates an empty planet with the countries of a given era. `countries` and `cities` are
  * targets; the land available decides the final numbers. Returns the countries created.
  */
-export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProgress: (stage: string, f: number) => void = () => {}): Polity[] {
-  const it = bootstrapSteps(sim, era, countries);
+export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProgress: (stage: string, f: number) => void = () => {}, calendarYear?: number): Polity[] {
+  const it = bootstrapSteps(sim, era, countries, calendarYear);
   for (let r = it.next(); ; r = it.next()) {
     if (r.done) return r.value;
     onProgress(r.value[0], r.value[1]);
@@ -170,8 +171,8 @@ export function bootstrapEra(sim: Simulation, era: number, countries = 0, onProg
 }
 
 /** The same, giving the page a chance to repaint its progress bar between steps. */
-export async function bootstrapEraAsync(sim: Simulation, era: number, countries = 0, onProgress: (stage: string, f: number) => void = () => {}): Promise<Polity[]> {
-  const it = bootstrapSteps(sim, era, countries);
+export async function bootstrapEraAsync(sim: Simulation, era: number, countries = 0, onProgress: (stage: string, f: number) => void = () => {}, calendarYear?: number): Promise<Polity[]> {
+  const it = bootstrapSteps(sim, era, countries, calendarYear);
   for (let r = it.next(); ; r = it.next()) {
     if (r.done) return r.value;
     onProgress(r.value[0], r.value[1]);
@@ -181,8 +182,11 @@ export async function bootstrapEraAsync(sim: Simulation, era: number, countries 
 
 type Step = [string, number];
 
-function* bootstrapSteps(sim: Simulation, era: number, countries: number): Generator<Step, Polity[], void> {
+function* bootstrapSteps(sim: Simulation, era: number, countries: number, calendarYear?: number): Generator<Step, Polity[], void> {
   const world = sim.world;
+  // The calendar, when the world begins in a given year: set before anything is written (news of
+  // the first year of life mention years), so that this year of life ends in `calendarYear`.
+  if (calendarYear !== undefined) setCalendarYear(sim, calendarYear - 1);
   // Historical and modern worlds come with their real metropolises: no city size limit.
   sim.config.rules.maxCityPop = 0;
   const rng = sim.rng;
@@ -484,6 +488,7 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
     sim.stepDay();
     if (d % 30 === 29) yield ['Primeiro ano de história…', 0.9 + (0.09 * d) / DAYS_PER_YEAR];
   }
+  if (calendarYear !== undefined) setCalendarYear(sim, calendarYear);
 
   // ── the record of the world so far ──
   for (let t = 0; t < TECH_COUNT; t++) {

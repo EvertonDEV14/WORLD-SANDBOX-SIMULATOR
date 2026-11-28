@@ -21,6 +21,19 @@ function towns(sim: Simulation): number {
 }
 
 describe('história e calendário', () => {
+  it('um mundo que começa numa era já mostra um ano dela, também nas notícias do primeiro ano', () => {
+    const sim = new Simulation(new World(generateWorld({ ...DEFAULT_WORLD_PARAMS, seed: 904, width: 512 })), { ...DEFAULT_SIM_CONFIG, rules: { ...DEFAULT_SIM_CONFIG.rules } });
+    bootstrapEra(sim, Era.MODERN, 0, () => {}, 2000);
+    expect(shownYear(sim.day)).toBe(2000);
+    expect(formatDate(sim.day)).toContain('de 2000');
+    // Years written in the news of the first year of life are calendar years, never the
+    // simulation's own count (“sediará a Copa de 6”).
+    const cups = sim.events.list.map((e) => /Copa (?:do Mundo )?de (\d+)/.exec(`${e.headline ?? ''} ${e.text}`)).filter((m) => m !== null);
+    expect(cups.length).toBeGreaterThan(0);
+    for (const m of cups) expect(Number(m![1])).toBeGreaterThanOrEqual(2000);
+    CALENDAR.offset = 0;
+  });
+
   it('somente calendário: o ano mostrado muda, o mundo não', () => {
     const sim = makeWorld(901, Era.MEDIEVAL);
     const before = towns(sim);

@@ -1,6 +1,6 @@
 import { hashString } from '../core/rng';
 import { CALENDAR, yearText } from '../sim/Clock';
-import { setCalendarYear, startYearOfEra } from '../sim/timeline';
+import { startYearOfEra } from '../sim/timeline';
 import { seedWildlife } from '../sim/animals';
 import { bootstrapEraAsync } from '../sim/bootstrap';
 import { seedSandbox } from '../sim/sandbox';
@@ -358,10 +358,8 @@ export class App {
     if (opts.startEra >= 0 && !opts.oceanWorld) {
       onProgress('Povoando o mundo…', 0);
       await new Promise((r) => setTimeout(r, 20));
-      await bootstrapEraAsync(sim, opts.startEra, opts.countries, onProgress);
       // A world that begins in a historical era shows a year of that era (only the calendar).
-      const year = startYearOfEra(opts.startEra);
-      if (year !== null) setCalendarYear(sim, year);
+      await bootstrapEraAsync(sim, opts.startEra, opts.countries, onProgress, startYearOfEra(opts.startEra) ?? undefined);
     } else {
       seedWildlife(sim);
       if (opts.bands > 0) sim.seedHumanity(opts.bands);
