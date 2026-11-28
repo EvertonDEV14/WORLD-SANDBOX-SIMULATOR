@@ -11,6 +11,7 @@ import { Settlement, migrateSettlement } from './Settlement';
 import { emptyMeteo, type MeteoState } from './meteo';
 import { ensurePlants } from './energy';
 import { emptyMedia, type MediaState } from './media';
+import { emptySpace, type SpaceState } from './space';
 import { plantKind } from './power';
 
 /**
@@ -201,6 +202,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       nextPlantId: sim.nextPlantId,
       radiation: sim.radiation,
       media: sim.media,
+      space: sim.space,
     },
   };
   return pack(state);
@@ -292,6 +294,8 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   sim.radiation = arr('radiation');
   // Cinema and games (version 1.3).
   if (d.media) sim.media = { ...emptyMedia(), ...(d.media as Partial<MediaState>) };
+  // The space race (version 1.3).
+  if (d.space) sim.space = { ...emptySpace(), ...(d.space as Partial<SpaceState>) };
   ensurePlants(sim, (s) => plantKind(sim, s));
   if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);
   if (d.commodityPrice) sim.commodityPrice = d.commodityPrice as Simulation['commodityPrice'];

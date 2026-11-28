@@ -14,6 +14,7 @@ import { crisesMonthly, obituary, worldEventsYearly } from './crises';
 import { computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
 import { armiesDaily, armyPosition, type ArmyGroup } from './armies';
 import { emptyMedia, mediaMonthly, mediaYearly, type MediaState } from './media';
+import { emptySpace, spaceMonthly, spaceYearly, type SpaceState } from './space';
 import { plantsMonthly, radiationAt, radiationYearly, type PowerPlant, type RadiationZone } from './energy';
 import { DEFAULT_WEATHER, emptyMeteo, meteoDaily, meteoNews, stormAtPoint, tornadoDanger, type MeteoState, type WeatherConfig } from './meteo';
 import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
@@ -181,6 +182,8 @@ export class Simulation {
   hazards: Hazards = NO_HAZARDS;
   /** Weather systems, tornadoes and lightning (meteo.ts). */
   meteo: MeteoState = emptyMeteo();
+  /** Space agencies, their missions and the world firsts (space.ts). */
+  space: SpaceState = emptySpace();
   /** Film and game studios, their works and the awards (media.ts). */
   media: MediaState = emptyMedia();
   /** Power plants of every town (energy.ts) and the zones poisoned by nuclear accidents. */
@@ -346,6 +349,7 @@ export class Simulation {
     if (d % 30 === 15) this.nationalMonth();
     if (d % 30 === 3) plantsMonthly(this);
     if (d % 30 === 16) mediaMonthly(this);
+    if (d % 30 === 19) spaceMonthly(this);
     if (d % 30 === 22) {
       diplomacyMonthly(this);
       warsMonthly(this);
@@ -468,6 +472,7 @@ export class Simulation {
   private endOfYear(): void {
     radiationYearly(this);
     mediaYearly(this);
+    spaceYearly(this);
     let settlements = 0;
     for (const s of this.settlements) if (s && s.alive) settlements++;
     let polities = 0;

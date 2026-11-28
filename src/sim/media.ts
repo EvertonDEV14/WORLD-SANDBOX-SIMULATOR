@@ -237,7 +237,7 @@ function foundGameStudios(sim: Simulation): void {
       const st = sim.media.studios[k];
       if (st.kind === MediaKind.GAME && sim.companies[st.company]?.country === p.id) have++;
     }
-    if (have >= 4 || !rng.chance(0.012 * (1 + p.eco.humanCapital))) continue;
+    if (have >= 4 || !rng.chance(0.03 * (1 + p.eco.humanCapital))) continue;
     const c = foundCompanyOf(sim, p, 11, p.eco.gdp * 0.0004);
     if (!c) continue;
     const city = sim.settlements[c.hq];
@@ -407,7 +407,8 @@ function release(sim: Simulation, w: Work): void {
 
 export function mediaMonthly(sim: Simulation): void {
   registerStudios(sim);
-  if (sim.day % 90 === 0) foundGameStudios(sim);
+  // Once a quarter (this runs once a month, on a fixed day of it).
+  if (Math.floor(sim.day / 30) % 3 === 0) foundGameStudios(sim);
   const busy = new Map<number, number>();
   for (const w of sim.media.works) {
     if (w.released) continue;

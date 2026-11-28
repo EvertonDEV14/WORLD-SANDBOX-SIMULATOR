@@ -25,7 +25,8 @@ describe('cinema e jogos', () => {
     run(sim, 5 * 365);
     const studios = Object.values(sim.media.studios);
     expect(studios.some((s) => s.kind === MediaKind.FILM)).toBe(true);
-    expect(studios.some((s) => s.kind === MediaKind.GAME)).toBe(true);
+    // Game studios rise and fall; their games stay in the records.
+    expect(studios.some((s) => s.kind === MediaKind.GAME) || sim.media.works.some((w) => w.kind === MediaKind.GAME)).toBe(true);
     const released = sim.media.works.filter((w) => w.released && !w.title.endsWith('(cancelado)'));
     const films = released.filter((w) => w.kind === MediaKind.FILM);
     const games = released.filter((w) => w.kind === MediaKind.GAME);

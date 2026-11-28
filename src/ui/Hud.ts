@@ -26,6 +26,7 @@ import { applySetting, settingsHtml } from './settings';
 import { meteoWindowHtml } from './meteoUi';
 import { energyWindowHtml } from './energyUi';
 import { mediaWindowHtml } from './mediaUi';
+import { spaceWindowHtml } from './spaceUi';
 
 interface ToolDef {
   id: ToolId;
@@ -66,6 +67,7 @@ const ICON: Record<string, string> = {
   brush: '<path d="M14 2L7 9M7 9c-1.5-.5-3 .5-3 2 0 1-1 2-2.5 2.5C3 15 6 15 7 13c.8-1.4 1.2-2.6 0-4z"/>',
   rules: '<path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="8" r="1.5"/><circle cx="7" cy="12" r="1.5"/>',
   star: '<path d="M8 1.5l1.9 4.1 4.5.5-3.4 3 1 4.4L8 11.2l-4 2.3 1-4.4-3.4-3 4.5-.5z"/>',
+  rocket: '<path d="M8 1.5c2.2 1.6 3.2 4.2 3 7.5l-1.5 2.5h-3L5 9c-.2-3.3.8-5.9 3-7.5z"/><circle cx="8" cy="6" r="1.2"/><path d="M5.2 9.5L3.5 12l2.5-.5M10.8 9.5l1.7 2.5-2.5-.5M7 12.5l1 2 1-2"/>',
 };
 
 function icon(name: string): string {
@@ -161,6 +163,7 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Guerras', icon: 'swords', items: [{ win: 'relations' }] },
   { name: 'Futebol', icon: 'ball', items: [{ win: 'football' }, { win: 'news' }] },
   { name: 'Cultura', icon: 'star', items: [{ win: 'media' }, { win: 'rankings' }] },
+  { name: 'Espaço', icon: 'rocket', items: [{ win: 'space' }, { win: 'news' }] },
   { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('tornado') }, { tool: T('epidemic') }] },
   { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
   { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }, { win: 'settings' }] },
@@ -1071,6 +1074,7 @@ export class Hud {
       : this.winId === 'meteo' ? meteoWindowHtml(this.game.sim, this.winState.sub, this.game.dayFraction)
       : this.winId === 'energy' ? energyWindowHtml(this.game.sim, this.winState.sub, this.winState.filter)
       : this.winId === 'media' ? mediaWindowHtml(this.game.sim, this.winState.sub)
+      : this.winId === 'space' ? spaceWindowHtml(this.game.sim, this.winState.sub)
       : windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
     if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;

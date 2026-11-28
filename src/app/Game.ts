@@ -16,6 +16,7 @@ import { flagImage } from '../ui/flags';
 import { ArmyMode, atWar, warArrows, type WarArrow } from '../sim/armies';
 import { Sky, spawnSystem, spawnTornado, strikeLightning } from '../sim/meteo';
 import { radiationAt } from '../sim/energy';
+import { satellitesInOrbit } from '../sim/space';
 import { PFlag } from '../sim/People';
 import { Scene, type Label } from './Scene';
 
@@ -527,6 +528,18 @@ export class Game {
       if (t < 0 || t > 1) continue;
       // Up close, battles show their soldiers and smoke rather than a ring.
       if (e.kind === 'battle' && this.camera.zoom > 30) continue;
+      if (e.kind === 'launch') {
+        // A rocket climbs from the pad: flame at its tail, a column of smoke below.
+        const rise = this.launchHeight() * Math.pow(t, 1.6);
+        for (let k = 0; k < 12; k++) {
+          const f = k / 12;
+          const h = rise * f;
+          const age = 1 - f;
+          this.scene.solid.push(e.x + Math.sin(k * 1.7 + e.id) * 0.08 * age, e.y - h, (0.4 + 0.9 * age) * (1 + rise * 0.05), 0, Sprite.SMOKE, e.id * 16 + k, 0, 0, 0.95, 0.95, 0.93, 0.75 * (1 - t * 0.5));
+        }
+        this.scene.glow.push(e.x, e.y - rise + 0.15, 0.9, 0, Sprite.GLOW, e.id, 0, 0, 1, 0.7, 0.3, 1.4 * (1 - t * 0.5));
+        continue;
+      }
       const size = e.radius / 1.9;
       const col: [number, number, number] =
         e.kind === 'quake' ? [0.95, 0.85, 0.6] : e.kind === 'meteor' ? [1, 0.7, 0.35] : e.kind === 'eruption' ? [1, 0.45, 0.2] : e.kind === 'storm' ? [0.85, 0.92, 1] : e.kind === 'flood' ? [0.45, 0.7, 1] : [1, 0.9, 0.5];
@@ -562,6 +575,7 @@ export class Game {
     }
     if (this.showWeather) this.drawWeather(ctx);
     if (this.showRadiation && this.sim.radiation.length > 0) this.drawRadiation(ctx);
+    this.drawSpace(ctx);
     this.drawWarOverlay(ctx);
     if (!this.showLabels) return;
     const labels = this.scene.labels;
@@ -915,6 +929,76 @@ export class Game {
         // Above the sign: the town's own name sits below it.
         ctx.strokeText(text, sp.x, sp.y - r * 1.25 - 9);
         ctx.fillText(text, sp.x, sp.y - r * 1.25 - 9);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** How high (tiles) a rocket climbs on screen during its launch animation. */
+  private launchHeight(): number {
+    return clamp(this.camera.zoom * 8, 140, 420) / this.camera.zoom;
+  }
+
+  /** Rockets being launched (the body, over its smoke) and the satellites crossing the sky from afar. */
+  private drawSpace(ctx: CanvasRenderingContext2D): void {
+    const cam = this.camera;
+    const now = performance.now();
+    for (const e of this.sim.effects) {
+      if (e.kind !== 'launch') continue;
+      const start = this.effectStart.get(e.id);
+      if (start === undefined) continue;
+      const t = (now - start) / 3200;
+      if (t < 0 || t > 1 || !cam.isVisible(e.x, e.y, 3)) continue;
+      const rise = this.launchHeight() * Math.pow(t, 1.6);
+      const sp = cam.worldToScreen(e.x, e.y - rise);
+      const L = clamp(cam.zoom * 0.9, 20, 42);
+      const W = L * 0.24;
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.fillStyle = '#f2f2ee';
+      ctx.strokeStyle = 'rgba(30,30,34,0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -L);
+      ctx.quadraticCurveTo(W, -L * 0.6, W, 0);
+      ctx.lineTo(-W, 0);
+      ctx.quadraticCurveTo(-W, -L * 0.6, 0, -L);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Fins and a band.
+      ctx.fillStyle = '#c0392b';
+      ctx.beginPath();
+      ctx.moveTo(W, -L * 0.25);
+      ctx.lineTo(W * 2, 0);
+      ctx.lineTo(W, 0);
+      ctx.moveTo(-W, -L * 0.25);
+      ctx.lineTo(-W * 2, 0);
+      ctx.lineTo(-W, 0);
+      ctx.fill();
+      ctx.fillRect(-W, -L * 0.62, W * 2, L * 0.08);
+      // Flame.
+      ctx.fillStyle = `rgba(255,${170 + Math.floor(Math.random() * 60)},60,0.95)`;
+      ctx.beginPath();
+      ctx.moveTo(-W * 0.7, 0);
+      ctx.lineTo(0, L * (0.45 + Math.random() * 0.2));
+      ctx.lineTo(W * 0.7, 0);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Satellites in orbit, seen from high above.
+    if (cam.zoom < 6) {
+      const n = Math.min(60, satellitesInOrbit(this.sim));
+      const tsec = now / 1000;
+      ctx.save();
+      for (let k = 0; k < n; k++) {
+        const speed = 18 + (k * 37) % 30;
+        const span = cam.viewW + 60;
+        const x = ((tsec * speed + k * 211) % span) - 30;
+        const y = cam.viewH * (0.12 + 0.76 * (0.5 + 0.5 * Math.sin((x / cam.viewW) * Math.PI * (1 + (k % 3) * 0.5) + k)));
+        const blink = 0.55 + 0.45 * Math.sin(tsec * 3 + k);
+        ctx.fillStyle = `rgba(255,255,255,${0.35 + 0.45 * blink})`;
+        ctx.fillRect(x, y, 2, 2);
       }
       ctx.restore();
     }
