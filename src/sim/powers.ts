@@ -166,6 +166,8 @@ export function afterTerrainChange(sim: Simulation, x0: number, y0: number, x1: 
       k++;
     }
   }
+  // The player's choice about glaciers holds for remade land too.
+  if (sim.config.weather.glaciers === 1 || sim.config.weather.glaciers === 2) meltIce(sim, sim.config.weather.glaciers, x0, y0, x1, y1);
   for (const layer of ['elevation', 'climate', 'cover', 'landuse', 'owner', 'river'] as const) world.markDirty(layer, x0, y0, x1, y1);
   // Anyone whose ground is now under water.
   for (const s of sim.settlements) {
@@ -467,4 +469,225 @@ export function spawnAnimals(sim: Simulation, species: number, x: number, y: num
     made++;
   }
   return made;
+}
+
+// ───────────────────────────── shaping land (god powers) ─────────────────────────────
+
+export type StampKind = 'continent' | 'island' | 'mountain' | 'plain' | 'beach' | 'lake' | 'peninsula';
+
+/** Smooth value noise in 0 … 1 (cheap, deterministic, for the shapes of coasts). */
+function shapeNoise(x: number, y: number, seed: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const h = (a: number, b: number): number => {
+    const v = Math.sin(a * 127.1 + b * 311.7 + seed * 74.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = h(x0, y0) + (h(x0 + 1, y0) - h(x0, y0)) * sx;
+  const b = h(x0, y0 + 1) + (h(x0 + 1, y0 + 1) - h(x0, y0 + 1)) * sx;
+  return a + (b - a) * sy;
+}
+
+function fbm(x: number, y: number, seed: number): number {
+  return shapeNoise(x, y, seed) * 0.55 + shapeNoise(x * 2.1, y * 2.1, seed + 3) * 0.3 + shapeNoise(x * 4.3, y * 4.3, seed + 7) * 0.15;
+}
+
+/**
+ * Shapes the land at a point: a continent or an island with a ragged coast, a mountain range, a
+ * flat plain, a beach along the shore, a lake fed by a spring, or a peninsula pulled out from the
+ * nearest coast to the point. Climate, biomes, rivers and lakes are recomputed as for the brushes.
+ * Returns false when nothing could be made there.
+ */
+export function stampTerrain(sim: Simulation, kind: StampKind, x: number, y: number, radius: number, strength: number): boolean {
+  const world = sim.world;
+  const { w, h } = world;
+  const seed = (Math.round(x) * 73 + Math.round(y) * 37 + sim.day) % 1000;
+  let R = radius;
+  if (kind === 'continent') R = clamp(radius * 4, 30, 160);
+  else if (kind === 'island') R = clamp(radius * 1.4, 4, 40);
+  else if (kind === 'mountain') R = clamp(radius * 1.2, 4, 40);
+  // Peninsula: from the nearest land toward the point.
+  let ax = x;
+  let ay = y;
+  if (kind === 'peninsula') {
+    let best = -1;
+    let bd = Infinity;
+    const r = Math.ceil(clamp(radius * 5, 10, 90));
+    for (let dy = -r; dy <= r; dy++) {
+      const yy = Math.round(y) + dy;
+      if (yy < 1 || yy >= h - 1) continue;
+      for (let dx = -r; dx <= r; dx++) {
+        const i = yy * w + mod(Math.round(x) + dx, w);
+        if (world.elevation[i] < 0) continue;
+        const d = dx * dx + dy * dy;
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+    }
+    if (best < 0) return false;
+    ax = best % w;
+    ay = Math.floor(best / w);
+  }
+  const reach = Math.ceil(kind === 'peninsula' ? world.dist(ax, ay, x, y) + radius + 4 : R * 1.35 + 2);
+  const ox = kind === 'peninsula' ? (ax + x) / 2 : x;
+  const oy = kind === 'peninsula' ? (ay + y) / 2 : y;
+  const cx = mod(Math.round(ox), w);
+  const cy = clamp(Math.round(oy), 0, h - 1);
+  let touched = 0;
+  // Segment of the peninsula, in the wrapped frame.
+  let pdx = x - ax;
+  if (pdx > w / 2) pdx -= w;
+  if (pdx < -w / 2) pdx += w;
+  const pdy = y - ay;
+  const plen = Math.max(1, Math.hypot(pdx, pdy));
+  for (let dy = -reach; dy <= reach; dy++) {
+    const yy = cy + dy;
+    if (yy < 1 || yy >= h - 1) continue;
+    for (let dx = -reach; dx <= reach; dx++) {
+      const i = yy * w + mod(cx + dx, w);
+      const px = ox + dx;
+      const py = oy + dy;
+      const n = fbm(px / 14, py / 14, seed);
+      const e = world.elevation[i];
+      switch (kind) {
+        case 'continent':
+        case 'island': {
+          const d = Math.hypot(dx, dy) / R;
+          // A ragged coast: noise eats into the disc.
+          const mask = 1 - d + (n - 0.5) * 0.7;
+          if (mask <= 0) continue;
+          const peak = (kind === 'continent' ? 900 : 350) * (0.5 + strength);
+          const target = 6 + mask * peak * (0.6 + 0.8 * fbm(px / 30, py / 30, seed + 11));
+          if (e < target) {
+            world.elevation[i] = e < 0 ? Math.max(target * Math.min(1, mask * 3), 2) : e + (target - e) * Math.min(1, mask * 2);
+            touched++;
+          }
+          break;
+        }
+        case 'mountain': {
+          const d = Math.hypot(dx, dy) / R;
+          if (d >= 1) continue;
+          // Ridges along a direction given by the noise.
+          const ridge = 1 - Math.abs(fbm(px / 9, py / 9, seed + 5) * 2 - 1);
+          const lift = Math.pow(1 - d * d, 2) * (900 + 2600 * strength) * (0.45 + 0.75 * ridge);
+          world.elevation[i] = Math.max(e, 0) + lift * (e < 0 ? 0.6 : 1);
+          touched++;
+          break;
+        }
+        case 'plain': {
+          const d = Math.hypot(dx, dy) / R;
+          if (d >= 1 || e < 0) continue;
+          const target = 60 + 90 * n;
+          world.elevation[i] = e + (target - e) * falloff(d * R, R) * Math.min(1, 0.4 + strength);
+          touched++;
+          break;
+        }
+        case 'beach': {
+          const d = Math.hypot(dx, dy) / R;
+          if (d >= 1) continue;
+          if (e >= 0 && e < 120 && world.coastal(i)) {
+            world.elevation[i] = 1 + 4 * n;
+            touched++;
+          } else if (e < 0 && e > -60) {
+            world.elevation[i] = -2 - 8 * n;
+            touched++;
+          }
+          break;
+        }
+        case 'lake': {
+          const d = Math.hypot(dx, dy) / R;
+          if (d >= 1 || e < 0) continue;
+          // A basin below the rim (the spring fills it).
+          world.elevation[i] = Math.max(1, e - falloff(d * R, R) * (40 + 120 * strength));
+          touched++;
+          break;
+        }
+        case 'peninsula': {
+          // Distance to the segment from the coast to the point.
+          let qx = px - ax;
+          if (qx > w / 2) qx -= w;
+          if (qx < -w / 2) qx += w;
+          const qy = py - ay;
+          const t = clamp((qx * pdx + qy * pdy) / (plen * plen), 0, 1);
+          const dist = Math.hypot(qx - pdx * t, qy - pdy * t);
+          const width = Math.max(2, radius * (1 - 0.5 * t)) * (0.8 + 0.5 * n);
+          if (dist >= width) continue;
+          const target = 8 + (1 - dist / width) * (120 + 260 * strength) * (1 - 0.4 * t);
+          if (e < target) {
+            world.elevation[i] = target;
+            touched++;
+          }
+          break;
+        }
+      }
+    }
+  }
+  if (touched === 0) return false;
+  if (kind === 'lake') addSpring(sim, x, y);
+  world.hydrologyStale = true;
+  afterTerrainChange(sim, cx - reach, cy - reach, cx + reach, cy + reach);
+  return true;
+}
+
+/**
+ * A planet of water only: every land sinks into the ocean (for the player to raise new ones).
+ * Called on a fresh world, before any people exist.
+ */
+export function drownWorld(world: { w: number; h: number; elevation: Float32Array; cover: Uint8Array; river: Uint8Array; landuse: Uint8Array; owner: Uint16Array | Uint8Array | Int32Array; fertility: Uint8Array; deposit: Uint8Array }, seed: number): void {
+  const n = world.w * world.h;
+  for (let i = 0; i < n; i++) {
+    const x = i % world.w;
+    const y = (i / world.w) | 0;
+    const depth = 900 + 2600 * fbm(x / 60, y / 60, seed);
+    world.elevation[i] = -depth;
+    world.cover[i * 4] = 0;
+    world.cover[i * 4 + 1] = depth < 1200 ? Biome.SHELF : Biome.OCEAN;
+    world.cover[i * 4 + 2] = 0;
+    world.cover[i * 4 + 3] = 0;
+    world.river[i * 2] = 0;
+    world.river[i * 2 + 1] = 0;
+    world.landuse[i * 4] = 0;
+    world.landuse[i * 4 + 1] = 0;
+    world.landuse[i * 4 + 2] = 0;
+    world.landuse[i * 4 + 3] = 0;
+    world.owner[i] = 0;
+    world.fertility[i] = 0;
+    world.deposit[i * 2] = 0;
+    world.deposit[i * 2 + 1] = 0;
+  }
+}
+
+/**
+ * Glaciers and ice caps: reduced (only the coldest ice stays) or removed (ice gives way to
+ * tundra, which people can settle). `mode` 1 reduce, 2 remove. Returns the tiles that melted.
+ */
+export function meltIce(sim: Simulation, mode: number, x0 = 0, y0 = 0, x1 = sim.world.w - 1, y1 = sim.world.h - 1): number {
+  const world = sim.world;
+  let n = 0;
+  for (let y = Math.max(0, y0); y <= Math.min(world.h - 1, y1); y++) {
+    for (let xx = x0; xx <= x1; xx++) {
+      const i = y * world.w + mod(xx, world.w);
+      if (world.cover[i * 4 + 1] !== Biome.ICE) continue;
+      if (mode === 1 && world.tempMean(i) < -14) continue;
+      world.cover[i * 4 + 1] = Biome.TUNDRA;
+      if (world.fertility[i] < 25) world.fertility[i] = 25;
+      n++;
+    }
+  }
+  if (n > 0) world.markDirty('cover', x0, Math.max(0, y0), x1, Math.min(world.h - 1, y1));
+  return n;
+}
+
+/** Glaciers come back where the climate makes them (the "keep" option after a melt). */
+export function restoreIce(sim: Simulation): void {
+  const world = sim.world;
+  const b = world.buffers();
+  assignCover(b, sim.coverNoise, 0, 0, world.w - 1, world.h - 1, { resetForest: false, resetFertility: false });
+  world.markAllDirty('cover');
 }

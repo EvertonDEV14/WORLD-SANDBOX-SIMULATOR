@@ -1,4 +1,4 @@
-import { DAYS_PER_YEAR, formatDate, yearOf } from '../sim/Clock';
+import { DAYS_PER_YEAR, formatDate, yearLabel, yearShown, yearText } from '../sim/Clock';
 import { polityDisplayName } from '../sim/country';
 import { DIVISION_NAMES, groupTable, squadOf, standings, type Club, type FootballState, type WorldCup } from '../sim/football';
 import { POS_NAMES, POS_SHORT } from '../sim/footballPlayers';
@@ -70,7 +70,7 @@ export function clubHtml(sim: Simulation, id: number): string {
   let html = `<div class="club-head">${crest(c)}<div><b>${esc(c.name)}</b><br><span class="note">${c.alive ? `${DIVISION_NAMES[c.division]} de ${esc(sim.polities[c.country]?.name ?? '')}${pos > 0 && c.st.p > 0 ? ` · ${pos}º lugar` : ''}` : `fechado em ${formatDate(c.closed)}`}</span></div></div>`;
   html += `<dl class="kv">
 <dt>Cidade</dt><dd><a class="link" data-settlement="${c.city}">${esc(sim.settlements[c.city]?.name ?? sim.placeNames[c.city] ?? '—')}</a> · ${countryLink(sim, c.country)}</dd>
-<dt>Fundação</dt><dd>${yearOf(Math.max(0, c.founded)) > 1 ? `ano ${yearOf(c.founded)}` : 'antes do início da história'}</dd>
+<dt>Fundação</dt><dd>${c.founded > 0 ? `ano ${yearShown(c.founded)}` : 'antes do início da história'}</dd>
 <dt>Estádio</dt><dd>${esc(c.stadium.name)} — ${num(c.stadium.capacity)} lugares</dd>
 <dt>Torcida</dt><dd>${num(c.fans)} torcedores</dd>
 <dt>Técnico</dt><dd>${esc(c.coach.name)} <span class="note">desde ${formatDate(c.coach.since)}</span></dd>
@@ -86,7 +86,7 @@ export function clubHtml(sim: Simulation, id: number): string {
     html += `<div class="sec">Elenco (${squad.length})</div><table class="tbl"><tr><th>Pos.</th><th>Jogador</th><th class="r">Idade</th><th class="r">Nota</th><th class="r">Gols</th><th class="r">Valor</th><th class="r">Salário/ano</th><th>Contrato</th></tr>`;
     for (const i of squad) {
       const age = Math.floor((sim.day - pl.born[i]) / DAYS_PER_YEAR);
-      html += `<tr><td>${POS_SHORT[pl.pos[i]]}</td><td>${playerLink(sim, pl.uid[i], pl.name(i))}${pl.nat[i] !== c.country ? ` <span class="note">${esc(sim.polities[pl.nat[i]]?.name ?? '')}</span>` : ''}</td><td class="r">${age}</td><td class="r"><b>${Math.round(pl.skill[i])}</b></td><td class="r">${pl.goals[i]}</td><td class="r">${money(pl.value[i])}</td><td class="r">${money(pl.wage[i])}</td><td>${yearOf(pl.contract[i])}</td></tr>`;
+      html += `<tr><td>${POS_SHORT[pl.pos[i]]}</td><td>${playerLink(sim, pl.uid[i], pl.name(i))}${pl.nat[i] !== c.country ? ` <span class="note">${esc(sim.polities[pl.nat[i]]?.name ?? '')}</span>` : ''}</td><td class="r">${age}</td><td class="r"><b>${Math.round(pl.skill[i])}</b></td><td class="r">${pl.goals[i]}</td><td class="r">${money(pl.value[i])}</td><td class="r">${money(pl.wage[i])}</td><td>${yearShown(pl.contract[i])}</td></tr>`;
     }
     html += '</table>';
   }
@@ -117,7 +117,7 @@ function playerHtml(sim: Simulation, uid: number): string {
 <dt>Nota</dt><dd><b>${Math.round(pl.skill[i])}</b> <span class="note">(potencial ${pl.pot[i]})</span></dd>
 <dt>Valor de mercado</dt><dd>${money(pl.value[i])}</dd>
 <dt>Salário anual</dt><dd>${money(pl.wage[i])}</dd>
-<dt>Contrato até</dt><dd>ano ${yearOf(pl.contract[i])}</dd>
+<dt>Contrato até</dt><dd>ano ${yearShown(pl.contract[i])}</dd>
 <dt>Gols na temporada</dt><dd>${pl.goals[i]}</dd>
 <dt>Gols na carreira</dt><dd>${pl.career[i]}</dd>
 </dl>`;
@@ -157,7 +157,7 @@ function leagueHtml(sim: Simulation, country: number, div: number): string {
   if (sc.length > 0) html += `<div class="sec">Artilharia</div><ul class="rows">${sc.slice(0, 10).map((i) => `<li><span>${playerLink(sim, pl.uid[i], pl.name(i))} <span class="note">${esc(fs.clubs[pl.club[i]]?.name ?? '')}</span></span><span><b>${pl.goals[i]}</b> gols</span></li>`).join('')}</ul>`;
   if (n.history.length > 0) {
     html += `<div class="sec">Campeões</div><table class="tbl"><tr><th>Ano</th><th>Campeão</th><th>Vice</th><th>Artilheiro</th></tr>`;
-    for (const h of n.history.slice().reverse().slice(0, 30)) html += `<tr><td>${h.year}</td><td>${clubLink(fs, h.champion)}</td><td>${clubLink(fs, h.runnerUp)}</td><td>${esc(h.scorer)} <span class="note">(${h.goals})</span></td></tr>`;
+    for (const h of n.history.slice().reverse().slice(0, 30)) html += `<tr><td>${yearText(yearLabel(h.year))}</td><td>${clubLink(fs, h.champion)}</td><td>${clubLink(fs, h.runnerUp)}</td><td>${esc(h.scorer)} <span class="note">(${h.goals})</span></td></tr>`;
     html += '</table>';
   }
   return html;
@@ -165,7 +165,7 @@ function leagueHtml(sim: Simulation, country: number, div: number): string {
 
 function cupHtml(sim: Simulation, cup: WorldCup): string {
   const fs = sim.football;
-  let html = `<div class="sec">Copa do Mundo de ${cup.year} — ${esc(sim.polities[cup.host]?.name ?? '')} <span class="note">(${esc(cup.status)})</span></div>`;
+  let html = `<div class="sec">Copa do Mundo de ${yearText(yearLabel(cup.year))} — ${esc(sim.polities[cup.host]?.name ?? '')} <span class="note">(${esc(cup.status)})</span></div>`;
   html += `<dl class="kv"><dt>Sede</dt><dd>${countryLink(sim, cup.host)} · escolhida em ${formatDate(cup.chosen)}</dd><dt>Cidades-sede</dt><dd>${cup.cities.map((id) => `<a class="link" data-settlement="${id}">${esc(sim.settlements[id]?.name ?? sim.placeNames[id] ?? '')}</a>`).join(', ')}</dd><dt>Investimento do país-sede</dt><dd>${money(cup.cost)}</dd>${cup.income > 0 ? `<dt>Receita com ingressos e turismo</dt><dd>${money(cup.income)}</dd>` : ''}</dl>`;
   if (cup.candidates.length > 1) html += `<p class="note">Candidaturas (economia, infraestrutura, estádios, segurança e turismo): ${cup.candidates.map((c) => `${esc(sim.polities[c.country]?.name ?? '')} ${num(c.score * 100, 0)}`).join(' · ')}</p>`;
   if (cup.champion >= 0) html += `<p><b>Campeão: ${countryLink(sim, cup.champion)}</b> · vice: ${countryLink(sim, cup.runnerUp)}${cup.third >= 0 ? ` · 3º: ${countryLink(sim, cup.third)}` : ''}${cup.scorer ? ` · artilheiro: ${playerLink(sim, cup.scorer.uid, cup.scorer.name)} (${cup.scorer.goals} gols)` : ''}</p>`;
@@ -219,19 +219,19 @@ export function footballWindowHtml(sim: Simulation, st: FootballView): { tabs: s
     html += `<table class="tbl"><tr><th>#</th><th>Seleção</th><th class="r">Força</th><th class="r">Copas</th><th class="r">Popularidade</th><th>Craque</th><th>Futebol desde</th></tr>`;
     rows.forEach(({ id, n }, k) => {
       const b = best.get(id);
-      html += `<tr><td>${k + 1}</td><td>${countryLink(sim, id)}</td><td class="r"><b>${n.rating}</b></td><td class="r">${n.titles}</td><td class="r">${pct(n.popularity)}</td><td>${b !== undefined ? playerLink(sim, pl.uid[b], pl.name(b)) : '—'}</td><td>${n.since > 0 ? `ano ${yearOf(n.since)}` : 'antes da história'}</td></tr>`;
+      html += `<tr><td>${k + 1}</td><td>${countryLink(sim, id)}</td><td class="r"><b>${n.rating}</b></td><td class="r">${n.titles}</td><td class="r">${pct(n.popularity)}</td><td>${b !== undefined ? playerLink(sim, pl.uid[b], pl.name(b)) : '—'}</td><td>${n.since > 0 ? `ano ${yearShown(n.since)}` : 'antes da história'}</td></tr>`;
     });
     html += '</table>';
   } else {
     const cups = fs.cups.slice().sort((a, b) => b.year - a.year);
     const now = cups.find((c) => c.status === 'em andamento') ?? cups.find((c) => c.status === 'encerrada') ?? null;
     const next = cups.filter((c) => c.status === 'escolhida').sort((a, b) => a.year - b.year)[0];
-    if (next) html += `<p>Próxima Copa: <b>ano ${next.year}</b>, em ${countryLink(sim, next.host)}.</p>`;
+    if (next) html += `<p>Próxima Copa: <b>ano ${yearText(yearLabel(next.year))}</b>, em ${countryLink(sim, next.host)}.</p>`;
     if (now) html += cupHtml(sim, now);
     const done = cups.filter((c) => c.status === 'encerrada');
     if (done.length > 0) {
       html += `<div class="sec">Todas as Copas</div><table class="tbl"><tr><th>Ano</th><th>Sede</th><th>Campeão</th><th>Vice</th><th>3º</th><th>Artilheiro</th></tr>`;
-      for (const c of done) html += `<tr><td>${c.year}</td><td>${esc(sim.polities[c.host]?.name ?? '')}</td><td>${countryLink(sim, c.champion)}</td><td>${countryLink(sim, c.runnerUp)}</td><td>${c.third >= 0 ? countryLink(sim, c.third) : '—'}</td><td>${c.scorer ? `${playerLink(sim, c.scorer.uid, c.scorer.name)} (${c.scorer.goals})` : '—'}</td></tr>`;
+      for (const c of done) html += `<tr><td>${yearText(yearLabel(c.year))}</td><td>${esc(sim.polities[c.host]?.name ?? '')}</td><td>${countryLink(sim, c.champion)}</td><td>${countryLink(sim, c.runnerUp)}</td><td>${c.third >= 0 ? countryLink(sim, c.third) : '—'}</td><td>${c.scorer ? `${playerLink(sim, c.scorer.uid, c.scorer.name)} (${c.scorer.goals})` : '—'}</td></tr>`;
       html += '</table>';
     }
     if (!now && !next) html += '<p class="note">Ainda não há Copas: são necessárias pelo menos 4 seleções com campeonato nacional.</p>';

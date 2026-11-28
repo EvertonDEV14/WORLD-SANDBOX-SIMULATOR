@@ -33,6 +33,8 @@ export interface FrameParams {
   cursor: { x: number; y: number; radius: number; alpha: number } | null;
   select: { x: number; y: number; radius: number; alpha: number } | null;
   clouds: number;
+  /** Snow and sea ice: 1 as the climate makes them, 0.5 reduced, 0 not drawn. */
+  snow?: number;
   borders: number;
   cityLight: number;
   /** Light on pixel sprites near the camera (sRGB multiplier) and darkness 0..1. */
@@ -302,6 +304,7 @@ export class Renderer {
     const s = f.select;
     gl.uniform4f(u.uSelect, s ? s.x : 0, s ? s.y : 0, s ? s.radius : 0, s ? s.alpha : 0);
     gl.uniform1f(u.uCloud, f.clouds);
+    if (u.uSnow) gl.uniform1f(u.uSnow, f.snow ?? 1);
     gl.uniform1f(u.uBorders, f.borders);
     gl.uniform1f(u.uCityLight, f.cityLight);
     if (u.uBiomeColors) gl.uniform3fv(u.uBiomeColors, this.biomeColors);

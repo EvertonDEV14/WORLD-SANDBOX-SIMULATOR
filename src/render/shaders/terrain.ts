@@ -43,6 +43,7 @@ uniform float uOverlayAlpha;
 uniform vec4 uCursor;       // x, y, radius (tiles), alpha
 uniform vec4 uSelect;
 uniform float uCloud;
+uniform float uSnow;        // 1 normal snow, 0.5 reduced (colder needed), 0 none
 uniform float uBorders;
 uniform float uCityLight;
 uniform vec3 uBiomeColors[20];
@@ -357,7 +358,8 @@ void main() {
   }
 
   // ── snow on the ground (trees stand above it) ──
-  float snowAmt = 1.0 - smoothstep(-3.6, 0.8, Tnow + (n1.r - 0.5) * 2.6);
+  float snowShift = (1.0 - uSnow) * 9.0;
+  float snowAmt = (1.0 - smoothstep(-3.6 - snowShift, 0.8 - snowShift, Tnow + (n1.r - 0.5) * 2.6)) * step(0.01, uSnow);
   float sthr = 0.5 + (0.5 - snowAmt) * 0.92;
   float sedge = mix(0.22, 0.05, detail);
   float snow = smoothstep(sthr - sedge, sthr + sedge, n2.r * 0.6 + n3.r * 0.4);
@@ -449,7 +451,7 @@ void main() {
     surf = clamp(surf, 0.0, 1.0) * smoothstep(-4.0, 2.0, Tnow) * smoothstep(3.0, 14.0, uZoom);
   }
   // Sea ice.
-  float seaIce = (1.0 - smoothstep(-3.5, -0.8, Tnow + (n1.r - 0.5) * 3.0)) * step(landCov, 0.5);
+  float seaIce = (1.0 - smoothstep(-3.5 - snowShift, -0.8 - snowShift, Tnow + (n1.r - 0.5) * 3.0)) * step(landCov, 0.5) * step(0.01, uSnow);
   float floes = smoothstep(0.34, 0.5, n2.r + seaIce * 0.35) * seaIce;
 
   // ── lighting ──

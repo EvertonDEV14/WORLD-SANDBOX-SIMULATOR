@@ -1,6 +1,6 @@
 import { clamp, clamp01 } from '../core/math';
 import { hashFloat } from '../core/rng';
-import { DAYS_PER_YEAR, yearOf } from './Clock';
+import { DAYS_PER_YEAR, yearLabel, yearOf, yearText } from './Clock';
 import { foundCompanyOf, moneyShort, type Company } from './companies';
 import type { Polity } from './country';
 import { moneyScale } from './living';
@@ -472,7 +472,7 @@ export function mediaYearly(sim: Simulation): void {
   if (game) parts.push(`jogo do ano: “${game.title}” (${sim.companies[game.studio]?.name ?? ''})`);
   const c = sim.companies[(film ?? game)!.studio];
   const hq = c ? sim.settlements[c.hq] : null;
-  sim.events.news(sim.day, 'culture', `Prêmios do ano ${year}: ${parts.join('; ')}.`, hq ? hq.x : 0, hq ? hq.y : 0, 1, { company: c?.id, category: 'sociedade', headline: `Os melhores do ano ${year} no cinema e nos jogos` });
+  sim.events.news(sim.day, 'culture', `Prêmios do ano ${yearText(yearLabel(year))}: ${parts.join('; ')}.`, hq ? hq.x : 0, hq ? hq.y : 0, 1, { company: c?.id, category: 'sociedade', headline: `Os melhores do ano ${yearText(yearLabel(year))} no cinema e nos jogos` });
 }
 
 /** Works of a company (for its panel). */

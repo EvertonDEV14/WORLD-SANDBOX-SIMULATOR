@@ -90,9 +90,16 @@ export interface WeatherConfig {
   frequency: number;
   /** Multiplier of their strength (0.5 … 2). */
   intensity: number;
+  /** Snow and glaciers: 0 as the climate makes them, 1 reduced, 2 removed, 3 not drawn. */
+  glaciers: number;
 }
 
-export const DEFAULT_WEATHER: WeatherConfig = { rain: true, storms: true, tornadoes: true, snow: true, lightning: true, extremes: true, frequency: 1, intensity: 1 };
+export const DEFAULT_WEATHER: WeatherConfig = { rain: true, storms: true, tornadoes: true, snow: true, lightning: true, extremes: true, frequency: 1, intensity: 1, glaciers: 0 };
+
+/** Snow drawn on the map for the glacier option. */
+export function snowVisibility(cfg: WeatherConfig): number {
+  return cfg.glaciers === 0 ? 1 : cfg.glaciers === 1 ? 0.5 : 0;
+}
 
 export function emptyMeteo(): MeteoState {
   return { cells: [], tornadoes: [], nextId: 1, strikes: [], strikeDay: -1 };

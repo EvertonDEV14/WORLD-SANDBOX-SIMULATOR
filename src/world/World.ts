@@ -24,6 +24,8 @@ export interface WorldParams {
   temperatureBias: number;
   /** Global precipitation multiplier (0.5–1.6). */
   humidity: number;
+  /** Volcanic island chains: 0 none, 1 as usual, 2 many, 3 archipelagos (optional: older saves lack it). */
+  islands?: number;
 }
 
 export const DEFAULT_WORLD_PARAMS: WorldParams = {

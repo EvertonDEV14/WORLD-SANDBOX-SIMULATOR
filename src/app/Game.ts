@@ -7,14 +7,14 @@ import { DEPOSITS } from '../world/resources';
 import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
-import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMinerals, protectArea, rehydrate, spawnAnimals, type BrushOp } from '../sim/powers';
+import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMinerals, protectArea, rehydrate, spawnAnimals, stampTerrain, type BrushOp } from '../sim/powers';
 import { erasePerson, eraseSettlement, isNation, relocatePeople, spawnHuman, batchPoints } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
 import { flagImage } from '../ui/flags';
 import { ArmyMode, atWar, warArrows, type WarArrow } from '../sim/armies';
-import { Sky, spawnSystem, spawnTornado, strikeLightning } from '../sim/meteo';
+import { Sky, snowVisibility, spawnSystem, spawnTornado, strikeLightning } from '../sim/meteo';
 import { radiationAt } from '../sim/energy';
 import { satellitesInOrbit } from '../sim/space';
 import { PFlag } from '../sim/People';
@@ -24,7 +24,8 @@ export type ToolId =
   | 'inspect' | 'selectPerson' | 'selectCountry' | 'human' | 'erasePerson' | 'eraseCity' | 'relocate'
   | BrushOp | 'spring' | 'deposit' | 'band' | 'village' | 'protect' | 'unprotect' | 'animal'
   | 'quake' | 'eruption' | 'meteor' | 'fire' | 'flood' | 'storm' | 'epidemic' | 'drought' | 'rains' | 'coldwave' | 'heatwave'
-  | 'tornado' | 'blizzard' | 'lightning';
+  | 'tornado' | 'blizzard' | 'lightning'
+  | 'continent' | 'island' | 'mountain' | 'plain' | 'beach' | 'lake' | 'peninsula';
 
 const BRUSH_TOOLS = new Set<string>(['raise', 'lower', 'smooth', 'forest', 'clear', 'fertile', 'barren', 'warm', 'cool', 'wet', 'dry']);
 const TERRAIN_TOOLS = new Set<string>(['raise', 'lower', 'smooth']);
@@ -332,6 +333,7 @@ export class Game {
         cursor,
         select,
         clouds: this.showClouds && this.layer === 'natural' ? 0.75 : 0,
+        snow: snowVisibility(this.sim.config.weather),
         borders: this.showBorders ? (this.layer === 'political' ? 1 : 0.8) : 0,
         cityLight: this.sim.firstTech[Tech.FIRE] > 0 ? 0.3 + 0.12 * this.sim.worldEra : 0,
         pixLight: pixLight,
@@ -358,6 +360,10 @@ export class Game {
     if (t === 'band') return 7.5;
     if (t === 'village') return 7;
     if (t === 'protect' || t === 'unprotect') return this.brushRadius;
+    // The shaping tools show the size of what they make.
+    if (t === 'continent') return clamp(this.brushRadius * 4, 30, 160);
+    if (t === 'island' || t === 'mountain') return clamp(this.brushRadius * (t === 'island' ? 1.4 : 1.2), 4, 40);
+    if (t === 'plain' || t === 'beach' || t === 'lake' || t === 'peninsula') return this.brushRadius;
     if (t === 'animal') return 1.2;
     return 1;
   }
@@ -1654,6 +1660,22 @@ export class Game {
         // …and the storm system goes on, drifting with the winds.
         spawnSystem(sim, Sky.STORM, x, y, 0.6 + this.brushStrength * 0.4);
         break;
+      case 'continent':
+      case 'island':
+      case 'mountain':
+      case 'plain':
+      case 'beach':
+      case 'lake':
+      case 'peninsula': {
+        const ok = stampTerrain(sim, t, x, y, this.brushRadius, this.brushStrength);
+        if (!ok) {
+          this.onToast(t === 'peninsula' ? 'Clique no mar perto de uma costa para estender a península até ali.' : t === 'plain' || t === 'lake' ? 'Isto precisa de terra firme.' : t === 'beach' ? 'Praias se formam na beira da água.' : 'Nada mudou aqui.');
+          break;
+        }
+        this.minimapDirty = true;
+        this.scheduleRehydrate();
+        break;
+      }
       case 'tornado': {
         if (!land) {
           this.onToast('Tornados tocam o chão em terra firme.');

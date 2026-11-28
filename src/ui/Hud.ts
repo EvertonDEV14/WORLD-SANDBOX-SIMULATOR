@@ -1,7 +1,7 @@
 import { Game, SPEED_LABELS, type LayerId, type Selection, type ToolId } from '../app/Game';
 import { exportSave, writeSave } from '../app/storage';
 import { SPECIES } from '../sim/animals';
-import { seasonName, yearOf } from '../sim/Clock';
+import { seasonName, yearShown } from '../sim/Clock';
 import { FLAG_EMBLEMS, FLAG_PATTERNS, Gov, type Polity } from '../sim/country';
 import { declareWar, endWarsOf, getRelation } from '../sim/diplomacy';
 import { holdElection } from '../sim/elections';
@@ -27,6 +27,9 @@ import { meteoWindowHtml } from './meteoUi';
 import { energyWindowHtml } from './energyUi';
 import { mediaWindowHtml } from './mediaUi';
 import { spaceWindowHtml } from './spaceUi';
+import { timeWindowHtml, type TimeChoice } from './timeUi';
+import { TIME_PRESETS, applyTime } from '../sim/timeline';
+import { shownYear } from '../sim/Clock';
 
 interface ToolDef {
   id: ToolId;
@@ -88,7 +91,14 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
       { id: 'raise', label: 'Elevar terreno', hint: 'Ergue o relevo: cria colinas, montanhas e terra nova sobre o mar. Rios e clima local são recalculados.', radius: true, strength: 'Intensidade' },
       { id: 'lower', label: 'Rebaixar terreno', hint: 'Cava vales e bacias; abaixo do nível do mar, a água entra. Depressões em clima úmido viram lagos.', radius: true, strength: 'Intensidade' },
       { id: 'smooth', label: 'Suavizar relevo', hint: 'Aplaina o terreno sem mover a linha da costa.', radius: true, strength: 'Intensidade' },
-      { id: 'spring', label: 'Criar nascente', hint: 'Faz brotar água: um rio novo correrá morro abaixo até o mar ou um lago.' },
+      { id: 'spring', label: 'Criar nascente (rio)', hint: 'Faz brotar água: um rio novo correrá morro abaixo até o mar ou um lago.' },
+      { id: 'continent', label: 'Criar continente', hint: 'Ergue do mar uma grande massa de terra de costa recortada, com colinas. O raio do pincel define o tamanho (até ~600 km).', radius: true, strength: 'Altitude' },
+      { id: 'island', label: 'Criar ilha', hint: 'Ergue uma ilha no ponto clicado; o raio define o tamanho e a intensidade, a altitude.', radius: true, strength: 'Altitude' },
+      { id: 'mountain', label: 'Criar montanhas', hint: 'Levanta uma cordilheira com cristas e vales; o clima, a neve e os rios se ajustam.', radius: true, strength: 'Altura' },
+      { id: 'plain', label: 'Criar planície', hint: 'Aplaina a terra em uma planície baixa, boa para lavouras e cidades.', radius: true, strength: 'Intensidade' },
+      { id: 'beach', label: 'Criar praia', hint: 'Transforma a beira da água em praia baixa de areia e águas rasas.', radius: true },
+      { id: 'lake', label: 'Criar lago', hint: 'Cava uma bacia e faz brotar uma nascente que a enche: um lago com seus riachos.', radius: true, strength: 'Profundidade' },
+      { id: 'peninsula', label: 'Criar península', hint: 'Clique no mar perto de uma costa: a terra se estende da costa mais próxima até o ponto clicado.', radius: true, strength: 'Altitude' },
     ],
   },
   {
@@ -147,8 +157,8 @@ const T = (id: ToolId): ToolDef => {
 /** The bottom dock: every category of power and information, as in a god game's toolbar. */
 const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Observar', icon: 'eye', items: [{ tool: T('inspect') }, { tool: T('selectPerson') }, { tool: T('selectCountry') }] },
-  { name: 'Terreno', icon: 'mountain', items: [{ tool: T('raise') }, { tool: T('lower') }, { tool: T('smooth') }, { layer: 'altitude' }] },
-  { name: 'Água', icon: 'water', items: [{ tool: T('spring') }, { tool: T('flood') }, { tool: T('rains') }, { layer: 'precipitation' }] },
+  { name: 'Terreno', icon: 'mountain', items: [{ tool: T('raise') }, { tool: T('lower') }, { tool: T('smooth') }, { tool: T('continent') }, { tool: T('island') }, { tool: T('mountain') }, { tool: T('plain') }, { tool: T('beach') }, { tool: T('lake') }, { tool: T('peninsula') }, { layer: 'altitude' }] },
+  { name: 'Água', icon: 'water', items: [{ tool: T('spring') }, { tool: T('lake') }, { tool: T('beach') }, { tool: T('flood') }, { tool: T('rains') }, { layer: 'precipitation' }] },
   { name: 'Vegetação', icon: 'tree', items: [{ tool: T('forest') }, { tool: T('clear') }, { tool: T('protect') }, { tool: T('unprotect') }, { tool: T('fertile') }, { tool: T('barren') }, { layer: 'biomes' }, { layer: 'fertility' }] },
   { name: 'Animais', icon: 'paw', items: [{ tool: T('animal') }, { win: 'favorites' }] },
   { name: 'Humanos', icon: 'people', items: [{ tool: T('human') }, { tool: T('selectPerson') }, { tool: T('erasePerson') }, { win: 'living' }, { win: 'rankings' }, { win: 'favorites' }, { layer: 'population' }] },
@@ -166,7 +176,7 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Espaço', icon: 'rocket', items: [{ win: 'space' }, { win: 'news' }] },
   { name: 'Eventos', icon: 'bolt', items: [{ win: 'news' }, { tool: T('quake') }, { tool: T('eruption') }, { tool: T('meteor') }, { tool: T('fire') }, { tool: T('storm') }, { tool: T('tornado') }, { tool: T('epidemic') }] },
   { name: 'Personalizar', icon: 'brush', items: [{ label: 'Renomear seleção' }, { label: 'Bandeira do país' }, { win: 'favorites' }] },
-  { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }, { win: 'settings' }] },
+  { name: 'Regras', icon: 'rules', items: [{ win: 'rules' }, { win: 'settings' }, { win: 'time' }] },
 ];
 
 const LAYERS: { id: LayerId; label: string }[] = [
@@ -213,6 +223,8 @@ export class Hud {
   private modalKind: 'world' | 'window' | 'dialog' = 'world';
   private winId = '';
   private winState: WindowState = { sub: 0, filter: '' };
+  /** What the player is choosing in the time window. */
+  private timeChoice: TimeChoice = { year: 1, preset: -1, mode: 'calendar' };
 
   private panelTab = 0;
   private panelKey = '';
@@ -267,7 +279,7 @@ export class Hud {
     const top = h(
       'div',
       { class: 'topbar' },
-      h('div', { class: 'tb-group glass' }, h('span', { class: 'tb-title' }, 'WORLD SIMULATOR'), h('div', { class: 'tb-date' }, this.dateEl, this.subEl)),
+      h('div', { class: 'tb-group glass' }, h('span', { class: 'tb-title' }, 'WORLD SIMULATOR'), h('div', { class: 'tb-date', title: 'História e calendário: escolher o ano e a era', style: 'cursor:pointer', onclick: () => this.openWindow('time') }, this.dateEl, this.subEl)),
       h('div', { class: 'tb-group glass' }, speed, this.speedInfo, h('button', { class: 'tb-btn tb-step', title: 'Avançar um dia (em pausa)', onclick: () => { g.setSpeed(0); g.stepDays(1); } }, '+1 dia')),
       h(
         'div',
@@ -337,6 +349,7 @@ export class Hud {
       h('hr'),
       h('button', { class: 'opt', onclick: () => this.openWindow('rules') }, 'Regras do mundo'),
       h('button', { class: 'opt', onclick: () => this.openWindow('settings') }, 'Configurações da simulação'),
+      h('button', { class: 'opt', onclick: () => this.openWindow('time') }, 'História e calendário'),
       h('button', { class: 'opt', onclick: () => this.openWorld(5) }, 'Ajuda e controles'),
       exitBtn,
     );
@@ -990,6 +1003,7 @@ export class Hud {
     if (!def) return;
     this.winId = id;
     this.winState = { sub: 0, filter: '' };
+    if (id === 'time') this.timeChoice = { year: shownYear(this.game.sim.day), preset: -1, mode: 'calendar' };
     const body = h('div', { class: 'panel-body' });
     const tabs = h('div', { class: 'tabs' });
     const modal = h(
@@ -1000,6 +1014,11 @@ export class Hud {
       body,
     );
     body.addEventListener('click', (e) => {
+      const tb = (e.target as HTMLElement).closest<HTMLElement>('[data-time-preset],[data-time-apply],[data-time-mode]');
+      if (tb) {
+        this.onTimeAction(tb, body);
+        return;
+      }
       const target = (e.target as HTMLElement).closest<HTMLElement>('[data-person],[data-settlement],[data-polity],[data-company],[data-animal],[data-goto],[data-preset],[data-win-filter],[data-win-sub],[data-win-period],[data-open-window]');
       if (!target) return;
       if (target.dataset.openWindow !== undefined || target.dataset.winFilter !== undefined || target.dataset.winSub !== undefined || target.dataset.winPeriod !== undefined) {
@@ -1035,6 +1054,15 @@ export class Hud {
       const val = body.querySelector<HTMLElement>(`[data-setting-val="${t.dataset.setting}"]`);
       if (val && label !== null) val.textContent = label;
     };
+    body.addEventListener('change', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.dataset && t.dataset.timeYear !== undefined) {
+        this.timeChoice.year = Math.round(Number(t.value) || 0);
+        this.timeChoice.preset = -1;
+        this.worldHtml = '';
+        this.refreshWindow(true);
+      }
+    });
     body.addEventListener('change', onConv);
     body.addEventListener('change', onSetting);
     body.addEventListener('input', (e) => {
@@ -1062,8 +1090,8 @@ export class Hud {
     const body = this.modalBack.querySelector<HTMLElement>('.panel-body');
     const tabsEl = this.modalBack.querySelector<HTMLElement>('.tabs');
     if (!body || !tabsEl) return;
-    // Controls of the rules and settings windows are live: rebuild only on demand.
-    if ((this.winId === 'rules' || this.winId === 'settings') && !force) return;
+    // Controls of the rules, settings and time windows are live: rebuild only on demand.
+    if ((this.winId === 'rules' || this.winId === 'settings' || this.winId === 'time') && !force) return;
     // Never rebuild under the player's fingers (the currency converter's fields).
     const active = document.activeElement;
     if (!force && active && body.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) return;
@@ -1075,6 +1103,7 @@ export class Hud {
       : this.winId === 'energy' ? energyWindowHtml(this.game.sim, this.winState.sub, this.winState.filter)
       : this.winId === 'media' ? mediaWindowHtml(this.game.sim, this.winState.sub)
       : this.winId === 'space' ? spaceWindowHtml(this.game.sim, this.winState.sub)
+      : this.winId === 'time' ? { tabs: [], html: timeWindowHtml(this.game.sim, this.timeChoice) }
       : windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
     if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;
@@ -1090,6 +1119,28 @@ export class Hud {
     const scroll = body.scrollTop;
     body.innerHTML = full;
     body.scrollTop = scroll;
+  }
+
+  /** The time window: presets, mode and the button that applies them. */
+  private onTimeAction(el: HTMLElement, body: HTMLElement): void {
+    const c = this.timeChoice;
+    if (el.dataset.timePreset !== undefined) {
+      c.preset = Number(el.dataset.timePreset);
+      c.year = TIME_PRESETS[c.preset].year;
+      if (c.mode === 'calendar') c.mode = 'transition';
+    } else if (el.dataset.timeMode !== undefined) {
+      c.mode = el.dataset.timeMode as TimeChoice['mode'];
+    } else if (el.dataset.timeApply !== undefined) {
+      const input = body.querySelector<HTMLInputElement>('[data-time-year]');
+      if (input) c.year = Math.round(Number(input.value) || c.year);
+      const preset = c.preset >= 0 ? TIME_PRESETS[c.preset] : null;
+      const mode = preset ? c.mode : 'calendar';
+      const msg = applyTime(this.game.sim, mode, c.year, preset ? preset.era : 0, preset?.extra);
+      this.game.minimapDirty = true;
+      this.toast(msg);
+    }
+    this.worldHtml = '';
+    this.refreshWindow(true);
   }
 
   /** Navigation inside a window (and between windows): filters, tabs, chart periods. */
@@ -1275,7 +1326,7 @@ export class Hud {
       const evs = sim.events.recent(4, 1).reverse();
       this.feedEl.textContent = '';
       for (const e of evs) {
-        const row = h('div', { class: `ev glass i${e.importance}`, html: `<small>Ano ${num(yearOf(e.day))}</small>${esc(e.headline || e.text)}` });
+        const row = h('div', { class: `ev glass i${e.importance}`, html: `<small>Ano ${yearShown(e.day)}</small>${esc(e.headline || e.text)}` });
         row.addEventListener('click', () => {
           g.goTo(e.x, e.y, Math.max(g.camera.zoom, 14));
           const s = e.settlement ? sim.settlements[e.settlement] : null;

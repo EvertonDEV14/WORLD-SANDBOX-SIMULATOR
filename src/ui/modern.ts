@@ -1,5 +1,5 @@
 import { SPECIES } from '../sim/animals';
-import { DAYS_PER_YEAR, formatDate, yearOf } from '../sim/Clock';
+import { DAYS_PER_YEAR, formatDate, yearShown } from '../sim/Clock';
 import { SECTORS, moneyShort } from '../sim/companies';
 import { GOV_NAMES, SPENDING, headTitle, ideologyName, isDemocracy, polityDisplayName, relKey, type Polity } from '../sim/country';
 import { NEWS_CATEGORIES, formatMinute, type NewsCategory, type SimEvent } from '../sim/events';
@@ -89,7 +89,7 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
     const nation = isNation(sim, p);
     const leader = cap ? sim.people.slotOf(cap.leaderUid) : -1;
     let html = '';
-    if (nation) html += `<div class="country-head">${flagSvg(p.flag, 66, 44)}<div><b>${esc(name)}</b><br><span class="note">${esc(['Bando', 'Tribo', 'Chefatura'][p.stage])} · nação desde ${yearOf(p.nationDay)}</span></div></div>`;
+    if (nation) html += `<div class="country-head">${flagSvg(p.flag, 66, 44)}<div><b>${esc(name)}</b><br><span class="note">${esc(['Bando', 'Tribo', 'Chefatura'][p.stage])} · nação desde ${yearShown(p.nationDay)}</span></div></div>`;
     html += kv([
       ['Forma política', esc(['Bando', 'Tribo', 'Chefatura', 'Estado'][p.stage]) + (nation ? '' : ' <span class="note">(ainda não é uma nação)</span>')],
       ['Capital', cap ? sLink(sim, cap.id) : '—'],
@@ -113,10 +113,10 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
   const party = sim.parties[p.ruling];
   let html = '';
   if (tab === 0) {
-    html += `<div class="country-head">${flagSvg(p.flag, 66, 44)}<div><b>${esc(name)}</b><br><span class="note">${esc(GOV_NAMES[p.gov])}${p.independence !== p.founded && p.parentCountry >= 0 ? ` · independente desde ${yearOf(p.independence)}` : ''}</span></div></div>`;
+    html += `<div class="country-head">${flagSvg(p.flag, 66, 44)}<div><b>${esc(name)}</b><br><span class="note">${esc(GOV_NAMES[p.gov])}${p.independence !== p.founded && p.parentCountry >= 0 ? ` · independente desde ${yearShown(p.independence)}` : ''}</span></div></div>`;
     html += kv([
       ['Capital', cap ? sLink(sim, cap.id) : '—'],
-      [headTitle(p, female), ruler >= 0 ? `${pLink(sim, p.ruler)}<br><span class="note">no cargo desde ${yearOf(p.rulerSince)}${party ? ` · ${esc(party.name)}` : ''}</span>` : '—'],
+      [headTitle(p, female), ruler >= 0 ? `${pLink(sim, p.ruler)}<br><span class="note">no cargo desde ${yearShown(p.rulerSince)}${party ? ` · ${esc(party.name)}` : ''}</span>` : '—'],
       ['População', `<b>${num(Math.round(pop))}</b>`],
       ['Território', `${num(Math.round(territory(sim, p)))} km²`],
       ['Cidades', num(p.settlements.length)],
@@ -194,7 +194,7 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
     html += sec('Ideologia');
     const idef = p.ideology >= 0 ? IDEOLOGIES[p.ideology] : null;
     html += kv([
-      ['No poder', `${ideologyBadge(p.ideology)}${p.ideoSince ? ` <span class="note">desde ${yearOf(p.ideoSince)}</span>` : ''}`],
+      ['No poder', `${ideologyBadge(p.ideology)}${p.ideoSince ? ` <span class="note">desde ${yearShown(p.ideoSince)}</span>` : ''}`],
       ['O que defende', idef ? esc(idef.desc) : 'Costumes e tradição dos antepassados.'],
       ['Efeitos', idef ? esc(idef.effects) : '—'],
       ['Direitos civis', `${pct(civilRights(p))}${meter(civilRights(p))}`],
@@ -251,7 +251,7 @@ export function countryPanel(sim: Simulation, id: number, tab: number): PanelVie
     const wars = sim.wars.filter((w) => w.attackers.includes(p.id) || w.defenders.includes(p.id)).slice(-8).reverse();
     html += sec('Guerras');
     html += wars.length > 0
-      ? `<ul class="chron">${wars.map((w) => `<li><small>${yearOf(w.start)}${w.end ? `–${yearOf(w.end)}` : ''}</small><b>${esc(w.name)}</b> — ${esc(w.status === 'ativa' ? 'em andamento' : w.result)}</li>`).join('')}</ul>`
+      ? `<ul class="chron">${wars.map((w) => `<li><small>${yearShown(w.start)}${w.end ? `–${yearShown(w.end)}` : ''}</small><b>${esc(w.name)}</b> — ${esc(w.status === 'ativa' ? 'em andamento' : w.result)}</li>`).join('')}</ul>`
       : note('Nenhuma guerra.');
   } else if (tab === 6) {
     const list = p.settlements.map((sid) => sim.settlements[sid]).filter((s): s is Settlement => !!s && s.alive).sort((a, b) => b.population() - a.population());
@@ -341,7 +341,7 @@ export function companyPanel(sim: Simulation, id: number): PanelView | null {
   ]);
   if (c.branches.length > 0) html += sec('Filiais no exterior') + c.branches.map((b) => cLink(sim, b)).join(' · ');
   const plants = (c.plants ?? []).filter((pl) => sim.settlements[pl.city]?.alive);
-  if (plants.length > 0) html += sec('Unidades (visíveis no mapa)') + `<ul class="rows">${plants.map((pl) => `<li><span>${esc(PLANT_NAMES[pl.kind] ?? 'Unidade')} em ${sLink(sim, pl.city)}</span><span class="note">${cLink(sim, pl.country)} · desde ${yearOf(pl.opened)}</span></li>`).join('')}</ul>`;
+  if (plants.length > 0) html += sec('Unidades (visíveis no mapa)') + `<ul class="rows">${plants.map((pl) => `<li><span>${esc(PLANT_NAMES[pl.kind] ?? 'Unidade')} em ${sLink(sim, pl.city)}</span><span class="note">${cLink(sim, pl.country)} · desde ${yearShown(pl.opened)}</span></li>`).join('')}</ul>`;
   const studio = studioWorksHtml(sim, c.id);
   if (studio) html += studio;
   else if (c.products && c.products.length > 0) html += sec('Produtos lançados') + `<div class="chips">${c.products.slice().reverse().map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
@@ -412,6 +412,7 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'rankings', label: 'Rankings', subtitle: 'Os humanos mais ricos, fortes, influentes, poderosos, sábios e lendários' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
+  { id: 'time', label: 'História e calendário', subtitle: 'Escolha o ano e a era do mundo' },
   { id: 'space', label: 'Centro espacial', subtitle: 'Corrida espacial: missões, agências, conquistas e astronautas' },
   { id: 'media', label: 'Cinema e jogos', subtitle: 'Filmes, jogos eletrônicos, estúdios, bilheterias, vendas e prêmios' },
   { id: 'energy', label: 'Energia', subtitle: 'Usinas hidrelétricas, nucleares e térmicas, matriz de cada país e acidentes' },
@@ -543,7 +544,7 @@ export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs
       let html = sec('Guerras em andamento');
       const active = sim.wars.filter((w) => w.status === 'ativa');
       html += active.length > 0
-        ? active.map((w) => `<div class="card-row"><b>${esc(w.name)}</b> <span class="note">desde ${yearOf(w.start)} · ${esc(w.cause)}</span><br>${w.attackers.map((x) => cLink(sim, x)).join(', ')} <b>⚔</b> ${w.defenders.map((x) => cLink(sim, x)).join(', ')}<br><span class="note">${w.battles} batalhas · ${num(Math.round(Object.values(w.casualties).reduce((a, b) => a + b, 0)))} mortos · ${Object.keys(w.occupied).length} cidades ocupadas · ${w.score > 0.2 ? 'atacantes vencendo' : w.score < -0.2 ? 'defensores vencendo' : 'equilibrada'}</span>${armiesHtml(sim, w.id)}</div>`).join('')
+        ? active.map((w) => `<div class="card-row"><b>${esc(w.name)}</b> <span class="note">desde ${yearShown(w.start)} · ${esc(w.cause)}</span><br>${w.attackers.map((x) => cLink(sim, x)).join(', ')} <b>⚔</b> ${w.defenders.map((x) => cLink(sim, x)).join(', ')}<br><span class="note">${w.battles} batalhas · ${num(Math.round(Object.values(w.casualties).reduce((a, b) => a + b, 0)))} mortos · ${Object.keys(w.occupied).length} cidades ocupadas · ${w.score > 0.2 ? 'atacantes vencendo' : w.score < -0.2 ? 'defensores vencendo' : 'equilibrada'}</span>${armiesHtml(sim, w.id)}</div>`).join('')
         : note('O mundo está em paz.');
       html += sec('Alianças e acordos comerciais');
       const rows: string[] = [];
@@ -556,9 +557,9 @@ export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs
       }
       html += rows.length > 0 ? `<ul class="rows">${rows.slice(0, 60).join('')}</ul>` : note('Nenhum acordo.');
       const blocs = sim.blocs.filter((b) => b.alive);
-      html += sec('Blocos') + (blocs.length > 0 ? `<ul class="rows">${blocs.map((b) => `<li><span>${esc(b.name)} <span class="note">${b.kind === 'militar' ? 'militar' : 'econômico'} · desde ${yearOf(b.founded)}</span></span><span>${b.members.map((m) => cLink(sim, m)).join(' ')}</span></li>`).join('')}</ul>` : note('Nenhum bloco.'));
+      html += sec('Blocos') + (blocs.length > 0 ? `<ul class="rows">${blocs.map((b) => `<li><span>${esc(b.name)} <span class="note">${b.kind === 'militar' ? 'militar' : 'econômico'} · desde ${yearShown(b.founded)}</span></span><span>${b.members.map((m) => cLink(sim, m)).join(' ')}</span></li>`).join('')}</ul>` : note('Nenhum bloco.'));
       const ended = sim.wars.filter((w) => w.status !== 'ativa').slice(-12).reverse();
-      if (ended.length > 0) html += sec('Guerras encerradas') + `<ul class="chron">${ended.map((w) => `<li><small>${yearOf(w.start)}–${yearOf(w.end)}</small><b>${esc(w.name)}</b> — ${esc(w.result)}</li>`).join('')}</ul>`;
+      if (ended.length > 0) html += sec('Guerras encerradas') + `<ul class="chron">${ended.map((w) => `<li><small>${yearShown(w.start)}–${yearShown(w.end)}</small><b>${esc(w.name)}</b> — ${esc(w.result)}</li>`).join('')}</ul>`;
       return { tabs: [], html };
     }
     case 'favorites': {
@@ -572,7 +573,7 @@ export function windowHtml(sim: Simulation, id: string, st: WindowState): { tabs
         const era = s ? eraOf(s.tech) : 0;
         people.push(`<li><span>${pLink(sim, p.uid[i])} <span class="note">${age} anos · ${esc(jobName(p.job[i], p.sex[i] === Sex.FEMALE, era))}</span></span><span>${s ? sLink(sim, s.id) : ''}</span></li>`);
       }
-      for (const [uid, d] of p.dead) if ((d.flags & PFlag.FAVORITE) !== 0) people.push(`<li><span>${pLink(sim, uid)}</span><span class="note">† ${yearOf(d.deathDay)}</span></li>`);
+      for (const [uid, d] of p.dead) if ((d.flags & PFlag.FAVORITE) !== 0) people.push(`<li><span>${pLink(sim, uid)}</span><span class="note">† ${yearShown(d.deathDay)}</span></li>`);
       html += people.length > 0 ? `<ul class="rows">${people.join('')}</ul>` : note('Clique em uma pessoa e use “Favoritar” para acompanhá-la aqui.');
       html += sec('Animais');
       const a = sim.animals;

@@ -1,4 +1,4 @@
-import { formatDate, yearOf } from '../sim/Clock';
+import { formatDate, yearShown } from '../sim/Clock';
 import { moneyShort } from '../sim/companies';
 import type { Simulation } from '../sim/Simulation';
 import { MISSIONS, MISSION_STATUS_NAMES, MissionStatus, satellitesInOrbit } from '../sim/space';
@@ -32,7 +32,7 @@ export function spaceWindowHtml(sim: Simulation, sub: number): { tabs: string[];
     const progs = Object.values(space.programs).sort((a, b) => b.prestige - a.prestige);
     html += `<table class="tbl small"><tr><th>Agência</th><th class="r">Orçamento/ano</th><th class="r">Prestígio</th><th class="r">Ciência</th><th class="r">Lançamentos</th><th class="r">Falhas</th><th>Conquistas</th></tr>`;
     for (const g of progs) {
-      html += `<tr><td>${cLink(sim, g.country)}<br><span class="note">${esc(g.agency)} · programa ${esc(g.family)} · desde ${yearOf(g.founded)}</span></td><td class="r">${moneyShort(g.budget)}</td><td class="r">${num(g.prestige)}</td><td class="r">${num(g.science)}</td><td class="r">${g.launches}</td><td class="r">${g.failures}${g.deaths > 0 ? `<br><span class="note">${g.deaths} mortos</span>` : ''}</td><td>${g.achieved.map((t) => `<span class="chip">${esc(MISSIONS[t].name)}</span>`).join(' ') || '—'}</td></tr>`;
+      html += `<tr><td>${cLink(sim, g.country)}<br><span class="note">${esc(g.agency)} · programa ${esc(g.family)} · desde ${yearShown(g.founded)}</span></td><td class="r">${moneyShort(g.budget)}</td><td class="r">${num(g.prestige)}</td><td class="r">${num(g.science)}</td><td class="r">${g.launches}</td><td class="r">${g.failures}${g.deaths > 0 ? `<br><span class="note">${g.deaths} mortos</span>` : ''}</td><td>${g.achieved.map((t) => `<span class="chip">${esc(MISSIONS[t].name)}</span>`).join(' ') || '—'}</td></tr>`;
     }
     html += '</table>';
     html += note('Quando um rival faz história, os outros países aumentam o orçamento espacial; crises e guerras o cortam.');

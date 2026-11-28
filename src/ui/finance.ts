@@ -1,4 +1,4 @@
-import { DAYS_PER_YEAR, formatDate, yearOf } from '../sim/Clock';
+import { DAYS_PER_YEAR, formatDate, yearShown } from '../sim/Clock';
 import { polityDisplayName, type Bloc, type Currency } from '../sim/country';
 import { currencyOf, dayChange, formatValue, liveCurrencies, yearChange } from '../sim/currency';
 import { orgDo } from '../sim/orgNames';
@@ -188,10 +188,10 @@ export function currencyWindowHtml(sim: Simulation, st: FinanceState): { tabs: s
     html += `<div class="quote"><div><small>${esc(sel.cur.name)} · ${esc(sel.issuer)}</small><b>${formatValue(now)} Int$</b> ${pctSigned(open > 0 ? now / open : 1)} <span class="note">no período</span></div></div>`;
     html += `<div class="chips">${PERIODS.map(([k, label]) => `<button class="chip${k === period ? ' on' : ''}" data-win-period="${k}">${label}</button>`).join('')}</div>`;
     const span = (values.length - 1) * step;
-    const fmtDay = (d: number): string => (span > DAYS_PER_YEAR * 3 ? `ano ${yearOf(Math.max(0, d))}` : formatDate(Math.max(0, d)));
+    const fmtDay = (d: number): string => (span > DAYS_PER_YEAR * 3 ? `ano ${yearShown(Math.max(0, d))}` : formatDate(Math.max(0, d)));
     const labels = [fmtDay(first), fmtDay(first + span / 2), fmtDay(sim.day)];
     html += lineChart(values, labels, formatValue);
-    html += `<dl class="kv"><dt>Abertura do período</dt><dd>${formatValue(open)}</dd><dt>Máxima</dt><dd>${formatValue(hi)}</dd><dt>Mínima</dt><dd>${formatValue(lo)}</dd><dt>Variação no dia</dt><dd>${pctSigned(dayChange(sel.cur, 1))}</dd><dt>Variação no mês</dt><dd>${pctSigned(dayChange(sel.cur, 30))}</dd><dt>Variação no ano</dt><dd>${pctSigned(yearChange(sel.cur))}</dd><dt>Recorde histórico</dt><dd>${formatValue(sel.cur.peak ?? sel.cur.value)}</dd><dt>Em circulação desde</dt><dd>${yearOf(sel.cur.founded)}</dd></dl>`;
+    html += `<dl class="kv"><dt>Abertura do período</dt><dd>${formatValue(open)}</dd><dt>Máxima</dt><dd>${formatValue(hi)}</dd><dt>Mínima</dt><dd>${formatValue(lo)}</dd><dt>Variação no dia</dt><dd>${pctSigned(dayChange(sel.cur, 1))}</dd><dt>Variação no mês</dt><dd>${pctSigned(dayChange(sel.cur, 30))}</dd><dt>Variação no ano</dt><dd>${pctSigned(yearChange(sel.cur))}</dd><dt>Recorde histórico</dt><dd>${formatValue(sel.cur.peak ?? sel.cur.value)}</dd><dt>Em circulação desde</dt><dd>${yearShown(sel.cur.founded)}</dd></dl>`;
     html += '<div class="sec">Cotação cruzada</div><ul class="rows">';
     for (const o of list.slice(0, 10)) {
       if (o === sel) continue;
@@ -248,7 +248,7 @@ const TREATY_NAMES: [keyof Bloc['treaties'], string][] = [
 function orgCard(sim: Simulation, b: Bloc, full: boolean): string {
   const hq = sim.settlements[b.hq];
   const members = b.members.filter((id) => sim.polities[id]?.alive);
-  let html = `<div class="card-row org"><b>${esc(b.name)} (${esc(b.acronym)})</b> <span class="note">${b.kind === 'militar' ? 'aliança militar' : 'organização econômica'} · fundada em ${yearOf(b.founded)}${hq ? ` · sede em <a class="link" data-settlement="${hq.id}">${esc(hq.name)}</a>` : ''}${b.alive ? '' : ' · encerrada'}</span>`;
+  let html = `<div class="card-row org"><b>${esc(b.name)} (${esc(b.acronym)})</b> <span class="note">${b.kind === 'militar' ? 'aliança militar' : 'organização econômica'} · fundada em ${yearShown(b.founded)}${hq ? ` · sede em <a class="link" data-settlement="${hq.id}">${esc(hq.name)}</a>` : ''}${b.alive ? '' : ' · encerrada'}</span>`;
   html += `<div class="org-members">${members.length > 0 ? members.map((id) => `<a class="link" data-polity="${id}">${flagSvg(sim.polities[id].flag, 18, 12)} ${esc(sim.polities[id].name)}</a>`).join(' ') : '<span class="note">sem membros</span>'}</div>`;
   html += `<div class="chips">${TREATY_NAMES.map(([k, label]) => `<span class="chip${b.treaties?.[k] ? ' on' : ' off'}">${label}</span>`).join('')}</div>`;
   if (b.goals?.length) html += `<div class="note">Objetivos: ${b.goals.map(esc).join(' · ')}</div>`;

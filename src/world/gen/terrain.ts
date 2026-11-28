@@ -211,7 +211,8 @@ export function buildTerrain(p: WorldParams, progress: (f: number) => void): Ter
   }
 
   // ── hotspots: mid-plate volcanic island chains ──
-  const hotspots = 3 + rng.int(3) + Math.round(u * 2);
+  // (The same draws whatever the setting, so a seed keeps its continents.)
+  const hotspots = Math.round((3 + rng.int(3) + Math.round(u * 2)) * (p.islands ?? 1));
   for (let hs = 0; hs < hotspots; hs++) {
     let hx = rng.float() * w;
     let hy = rng.range(0.12, 0.88) * h;

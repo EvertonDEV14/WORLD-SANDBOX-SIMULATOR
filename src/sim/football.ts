@@ -1,6 +1,6 @@
 import { clamp, clamp01 } from '../core/math';
 import { hash32 } from '../core/rng';
-import { DAYS_PER_YEAR } from './Clock';
+import { DAYS_PER_YEAR, yearLabel, yearText } from './Clock';
 import { polityDisplayName, relKey, type Polity } from './country';
 import { Players, Pos } from './footballPlayers';
 import { NAME_STYLES, composeName } from './names';
@@ -1163,7 +1163,7 @@ function planCups(sim: Simulation, year: number): void {
   fs.cups.push(cup);
   const cap = sim.settlements[host.capital];
   const rivals = bids.slice(1, 3).map((b) => sim.polities[b.country]?.name).filter(Boolean);
-  if (cap) sim.events.news(sim.day, 'sport', `${polityDisplayName(host)} vence a disputa e vai sediar a Copa do Mundo do ano ${next}${rivals.length ? `, superando ${rivals.join(' e ')}` : ''}. O país investirá Int$ ${money(cost)} em estádios e infraestrutura em ${hostCities.length} cidades.`, cap.x, cap.y, 2, { country: host.id, headline: `${host.name} sediará a Copa de ${next}`, category: 'esportes' });
+  if (cap) sim.events.news(sim.day, 'sport', `${polityDisplayName(host)} vence a disputa e vai sediar a Copa do Mundo do ano ${yearText(yearLabel(next))}${rivals.length ? `, superando ${rivals.join(' e ')}` : ''}. O país investirá Int$ ${money(cost)} em estádios e infraestrutura em ${hostCities.length} cidades.`, cap.x, cap.y, 2, { country: host.id, headline: `${host.name} sediará a Copa de ${yearText(yearLabel(next))}`, category: 'esportes' });
 }
 
 function worldCupDay(sim: Simulation, year: number, doy: number): void {
@@ -1237,7 +1237,7 @@ function qualify(sim: Simulation, cup: WorldCup): void {
   if (eligible.length < 4 || !host || !host.alive) {
     cup.status = 'cancelada';
     const cap = host ? sim.settlements[host.capital] : null;
-    sim.events.news(sim.day, 'sport', `A Copa do Mundo do ano ${cup.year} é cancelada${host && !host.alive ? `: ${host.name} deixou de existir` : ': não há seleções suficientes'}.`, cap ? cap.x : 0, cap ? cap.y : 0, 1, { headline: `Copa de ${cup.year} cancelada`, category: 'esportes' });
+    sim.events.news(sim.day, 'sport', `A Copa do Mundo do ano ${yearText(yearLabel(cup.year))} é cancelada${host && !host.alive ? `: ${host.name} deixou de existir` : ': não há seleções suficientes'}.`, cap ? cap.x : 0, cap ? cap.y : 0, 1, { headline: `Copa de ${yearText(yearLabel(cup.year))} cancelada`, category: 'esportes' });
     return;
   }
   // 32 teams in 8 groups of four … down to 4 teams in one group (groups of three for 12 and 6).
@@ -1288,7 +1288,7 @@ function qualify(sim: Simulation, cup: WorldCup): void {
     teams = [cup.host, ...ranked.slice(0, size - 1).map((r) => r.id)];
     const out = ranked.slice(size - 1).filter((r) => fs.nations[String(r.id)].titles > 0);
     const cap = sim.settlements[host.capital];
-    if (out.length > 0 && cap) sim.events.news(sim.day, 'sport', `Eliminatórias: ${out.map((r) => sim.polities[r.id]?.name).join(', ')}, já campe${out.length > 1 ? 'ões' : 'ão'} do mundo, fica${out.length > 1 ? 'm' : ''} fora da Copa de ${cup.year}.`, cap.x, cap.y, 1, { headline: 'Zebra nas eliminatórias', category: 'esportes' });
+    if (out.length > 0 && cap) sim.events.news(sim.day, 'sport', `Eliminatórias: ${out.map((r) => sim.polities[r.id]?.name).join(', ')}, já campe${out.length > 1 ? 'ões' : 'ão'} do mundo, fica${out.length > 1 ? 'm' : ''} fora da Copa de ${yearText(yearLabel(cup.year))}.`, cap.x, cap.y, 1, { headline: 'Zebra nas eliminatórias', category: 'esportes' });
   }
   // The draw: seeds (host and best rated) spread over the groups.
   const ng = size / (size === 12 || size === 6 ? 3 : 4);
@@ -1300,7 +1300,7 @@ function qualify(sim: Simulation, cup: WorldCup): void {
   cup.groups = groups;
   cup.status = 'em andamento';
   const cap = sim.settlements[host.capital];
-  if (cap) sim.events.news(sim.day, 'sport', `Definidas as ${size} seleções da Copa do Mundo de ${cup.year}, em ${host.name}. Favoritas: ${pots.slice(0, 3).map((id) => sim.polities[id]?.name).join(', ')}.`, cap.x, cap.y, 1, { country: host.id, headline: `Sorteados os grupos da Copa de ${cup.year}`, category: 'esportes' });
+  if (cap) sim.events.news(sim.day, 'sport', `Definidas as ${size} seleções da Copa do Mundo de ${yearText(yearLabel(cup.year))}, em ${host.name}. Favoritas: ${pots.slice(0, 3).map((id) => sim.polities[id]?.name).join(', ')}.`, cap.x, cap.y, 1, { country: host.id, headline: `Sorteados os grupos da Copa de ${yearText(yearLabel(cup.year))}`, category: 'esportes' });
 }
 
 /** Points table of a World Cup group. */
@@ -1427,7 +1427,7 @@ function finishCup(sim: Simulation, cup: WorldCup, f: CupMatch): void {
   const c = sim.polities[champ];
   const r = sim.polities[runner];
   const score = `${Math.max(f.ga, f.gb)} a ${Math.min(f.ga, f.gb)}${f.pens ? ` (${Math.max(...f.pens)} a ${Math.min(...f.pens)} nos pênaltis)` : ''}`;
-  sim.events.news(sim.day, 'sport', `${c?.name ?? '?'} vence ${r?.name ?? '?'} por ${f.pens ? `${f.ga} a ${f.gb} e ${score.split(' (')[1].replace(')', '')}` : score} na final em ${cap ? cap.name : host?.name ?? ''} e conquista a Copa do Mundo do ano ${cup.year}${n && n.titles > 1 ? ` — seu ${n.titles}º título` : ' — seu primeiro título'}.${cup.scorer ? ` Artilheiro: ${cup.scorer.name} (${sim.polities[cup.scorer.country]?.name ?? ''}), com ${cup.scorer.goals} gols.` : ''}`, cap ? cap.x : 0, cap ? cap.y : 0, 2, { country: champ, headline: `${c?.name ?? '?'} é campeão da Copa do Mundo`, category: 'esportes' });
+  sim.events.news(sim.day, 'sport', `${c?.name ?? '?'} vence ${r?.name ?? '?'} por ${f.pens ? `${f.ga} a ${f.gb} e ${score.split(' (')[1].replace(')', '')}` : score} na final em ${cap ? cap.name : host?.name ?? ''} e conquista a Copa do Mundo do ano ${yearText(yearLabel(cup.year))}${n && n.titles > 1 ? ` — seu ${n.titles}º título` : ' — seu primeiro título'}.${cup.scorer ? ` Artilheiro: ${cup.scorer.name} (${sim.polities[cup.scorer.country]?.name ?? ''}), com ${cup.scorer.goals} gols.` : ''}`, cap ? cap.x : 0, cap ? cap.y : 0, 2, { country: champ, headline: `${c?.name ?? '?'} é campeão da Copa do Mundo`, category: 'esportes' });
   // Kept for the world statistics of earlier versions.
   sim.sports.push({ year: cup.year, kind: 'Copa do Mundo', host: cup.host, winner: champ, second: runner });
   cupSides.delete(fs);

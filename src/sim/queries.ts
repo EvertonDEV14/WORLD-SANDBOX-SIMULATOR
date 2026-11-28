@@ -2,7 +2,7 @@ import { mod } from '../core/math';
 import { BIOMES } from '../world/biomes';
 import { ANIMALS, CROPS, DEPOSITS, FOOD_GROUP_NAMES } from '../world/resources';
 import { riverDischarge } from '../world/gen/hydrology';
-import { DAYS_PER_YEAR, formatDate, yearOf } from './Clock';
+import { DAYS_PER_YEAR, formatDate, shownYear, yearOf, yearShown } from './Clock';
 import { aggGroups } from './economy';
 import { PFlag } from './People';
 import { polityDisplayName } from './politics';
@@ -277,14 +277,14 @@ export function personInfo(sim: Simulation, uid: number): PersonInfo | null {
     }
   }
   for (const [duid, d] of p.dead) {
-    if (d.father === uid || d.mother === uid) children.push({ uid: duid, name: sim.nameOfUid(duid), alive: false, note: `† ${yearOf(d.deathDay)}` });
+    if (d.father === uid || d.mother === uid) children.push({ uid: duid, name: sim.nameOfUid(duid), alive: false, note: `† ${yearShown(d.deathDay)}` });
   }
   const friends: Ref[] = [];
   for (let k = 0; k < 3; k++) {
     const r = ref(sim, p.friends[i * 3 + k]);
     if (r) friends.push(r);
   }
-  const memories = p.memories(i).map(([type, day, r]) => ({ date: `Ano ${yearOf(day).toLocaleString('pt-BR')}`, text: memoryText(sim, type, r) }));
+  const memories = p.memories(i).map(([type, day, r]) => ({ date: `Ano ${yearShown(day)}`, text: memoryText(sim, type, r) }));
   let title = '';
   if (s && s.leaderUid === uid) title = LEADER_TITLES[polity ? (polity.capital === s.id ? polity.stage : Math.min(polity.stage, 1)) : 0][g];
   const pos = s ? s.position(sim.day) : { x: 0, y: 0 };
@@ -426,7 +426,7 @@ export function settlementInfo(sim: Simulation, id: number): SettlementInfo | nu
     research: research.slice(0, 4),
     territory: s.catchment ? s.catchment.tiles : 0, farmArea: s.farmArea,
     epidemic: s.epidemic ? s.epidemic.name : '',
-    chronicle: s.chronicle.slice(-14).reverse().map((c) => ({ date: `Ano ${yearOf(c.day).toLocaleString('pt-BR')}`, text: c.text })),
+    chronicle: s.chronicle.slice(-14).reverse().map((c) => ({ date: `Ano ${yearShown(c.day)}`, text: c.text })),
     biome: BIOMES[sim.world.biome(ci)].name,
   };
 }
@@ -474,7 +474,7 @@ export function polityInfo(sim: Simulation, id: number): PolityInfo | null {
     id, name: polityDisplayName(pol), stage: POLITY_STAGES[pol.stage], color: pol.color, capitalId: cap ? cap.id : 0, capitalName: cap ? cap.name : '',
     leader: cap ? ref(sim, cap.leaderUid) : null, leaderTitle: LEADER_TITLES[pol.stage][leaderSlot >= 0 && sim.people.sex[leaderSlot] === Sex.FEMALE ? 1 : 0],
     population, culture: sim.cultures[pol.culture]?.name ?? '', founded: formatDate(pol.founded), era: ERA_NAMES[era], settlements: list, territory,
-    chronicle: pol.chronicle.slice(-12).reverse().map((c) => ({ date: `Ano ${yearOf(c.day).toLocaleString('pt-BR')}`, text: c.text })),
+    chronicle: pol.chronicle.slice(-12).reverse().map((c) => ({ date: `Ano ${yearShown(c.day)}`, text: c.text })),
   };
 }
 
@@ -517,7 +517,7 @@ export function worldSummary(sim: Simulation): WorldSummary {
   let polities = 0;
   for (const p of sim.polities) if (p.alive) polities++;
   return {
-    day: sim.day, date: formatDate(sim.day), year: yearOf(sim.day), population, individuals: sim.people.count, settlements, camps, polities,
+    day: sim.day, date: formatDate(sim.day), year: shownYear(sim.day), population, individuals: sim.people.count, settlements, camps, polities,
     era: ERA_NAMES[sim.worldEra], biggestName: biggest ? biggest.name : '', biggestPop: bigPop, biggestId: biggest ? biggest.id : 0,
     births: sim.stats.births, deaths: sim.stats.deaths,
   };
@@ -557,7 +557,7 @@ export function topPolities(sim: Simulation, limit: number): { id: number; name:
 
 /** Technologies with the year they first appeared anywhere. */
 export function techTimeline(sim: Simulation): { name: string; area: string; year: number; effect: string; era: string }[] {
-  return TECHS.map((t) => ({ name: t.name, area: t.area, year: sim.firstTech[t.id] > 0 ? yearOf(sim.firstTech[t.id] - 1) : 0, effect: t.effect, era: ERA_NAMES[t.era] }));
+  return TECHS.map((t) => ({ name: t.name, area: t.area, year: sim.firstTech[t.id] > 0 ? shownYear(sim.firstTech[t.id] - 1) : 0, effect: t.effect, era: ERA_NAMES[t.era] }));
 }
 
 export { MEM_SLOTS, Job };

@@ -5,8 +5,36 @@ export const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 export const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 export const MONTH_NAMES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
+/** Year of the simulation's own count (day 0 = year 1); the systems use it for their schedules. */
 export function yearOf(day: number): number {
   return Math.floor(day / DAYS_PER_YEAR) + 1;
+}
+
+/**
+ * The calendar shown to the player: the year count can be moved (the time controls let the player
+ * say "this is the year 1500"). Only what is displayed changes; schedules keep their own count.
+ * One world runs at a time, so the offset lives here (set when a world is created or loaded).
+ */
+export const CALENDAR = { offset: 0 };
+
+/** Year shown for a day (with the player's calendar). */
+export function shownYear(day: number): number {
+  return yearOf(day) + CALENDAR.offset;
+}
+
+/** Shown number of a year of the simulation's own count (cups, awards…). */
+export function yearLabel(simYear: number): number {
+  return simYear + CALENDAR.offset;
+}
+
+/** Shown year of a day, as text. */
+export function yearShown(day: number): string {
+  return yearText(shownYear(day));
+}
+
+/** "1.500", "476 a.C." */
+export function yearText(y: number): string {
+  return y <= 0 ? `${(1 - y).toLocaleString('pt-BR')} a.C.` : y.toLocaleString('pt-BR');
 }
 
 export function monthOf(day: number): number {
@@ -26,11 +54,11 @@ export function yearFrac(day: number): number {
 }
 
 export function formatDate(day: number): string {
-  return `${dayOfMonth(day)} de ${MONTH_NAMES[monthOf(day)]} do ano ${yearOf(day).toLocaleString('pt-BR')}`;
+  return `${dayOfMonth(day)} de ${MONTH_NAMES[monthOf(day)]} do ano ${yearText(shownYear(day))}`;
 }
 
 export function formatYear(day: number): string {
-  return `ano ${yearOf(day).toLocaleString('pt-BR')}`;
+  return `ano ${yearText(shownYear(day))}`;
 }
 
 /** Season name for a hemisphere at a given day. */

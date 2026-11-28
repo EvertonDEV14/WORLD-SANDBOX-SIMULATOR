@@ -7,7 +7,7 @@ import { Species } from '../world/species';
 import { COVER_NOISE_SEED } from '../world/gen/generate';
 import type { World } from '../world/World';
 import { Animals, animalsDaily, seedWildlife, syncDomestic } from './animals';
-import { DAYS_PER_YEAR, yearOf } from './Clock';
+import { CALENDAR, DAYS_PER_YEAR, yearOf } from './Clock';
 import { companiesMonthly, companiesYearly, type Company, type CompanyTotals } from './companies';
 import { type Bloc, type Party, type Polity, type Province, type Relation, type War } from './country';
 import { crisesMonthly, obituary, worldEventsYearly } from './crises';
@@ -182,6 +182,8 @@ export class Simulation {
   hazards: Hazards = NO_HAZARDS;
   /** Weather systems, tornadoes and lightning (meteo.ts). */
   meteo: MeteoState = emptyMeteo();
+  /** Years added to the simulation's own count to make the calendar the player chose (timeline.ts). */
+  yearOffset = 0;
   /** Space agencies, their missions and the world firsts (space.ts). */
   space: SpaceState = emptySpace();
   /** Film and game studios, their works and the awards (media.ts). */
@@ -286,6 +288,8 @@ export class Simulation {
     // Each world owns its settings (never the shared defaults).
     (this.config as { living: LivingConfig }).living = { ...DEFAULT_LIVING, ...(this.config.living ?? {}) };
     (this.config as { weather: WeatherConfig }).weather = { ...DEFAULT_WEATHER, ...(this.config.weather ?? {}) };
+    // A new world starts with the plain calendar (loading a save restores its own).
+    CALENDAR.offset = 0;
     // What people feel around them: storms to shelter from, tornadoes to flee.
     this.hazards = { at: (x, y) => Math.max(tornadoDanger(this, x, y), radiationAt(this, x, y)), storm: (x, y) => stormAtPoint(this, x, y) };
   }

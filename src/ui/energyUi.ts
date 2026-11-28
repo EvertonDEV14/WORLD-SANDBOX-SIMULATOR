@@ -1,4 +1,4 @@
-import { formatDate, yearOf } from '../sim/Clock';
+import { formatDate, yearShown } from '../sim/Clock';
 import { PK, PK_NAMES, PLANT_STATUS, PS, countryEnergy, outputOf, radiationAt } from '../sim/energy';
 import { nationalPower } from '../sim/power';
 import type { Simulation } from '../sim/Simulation';
@@ -27,8 +27,8 @@ export function energyWindowHtml(sim: Simulation, sub: number, filter: string): 
     else {
       html += `<table class="tbl small"><tr><th>Usina</th><th>País</th><th class="r">Capacidade</th><th class="r">Gerando</th><th class="r">Conservação</th><th class="r">Segurança</th><th>Situação</th><th class="r">Equipe</th><th class="r">Manutenção/ano</th></tr>`;
       for (const p of list.slice(0, 250)) {
-        const extra = p.kind === PK.HYDRO ? `<br><span class="note">reservatório ${pct(p.reservoir)}</span>` : p.kind === PK.NUCLEAR ? `<br><span class="note">${num(Math.round(p.fuel))} t de urânio desde ${yearOf(p.built)}</span>` : '';
-        html += `<tr><td><a class="link" data-goto="${p.x.toFixed(1)},${p.y.toFixed(1)}">${esc(p.name)}</a><br><span class="note">${esc(PK_NAMES[p.kind])} · ${sLink(sim, p.town)} · desde ${yearOf(p.built)}</span>${extra}</td><td>${cLink(sim, p.country)}</td><td class="r">${mw(p.capacity)}</td><td class="r">${mw(outputOf(p))}</td><td class="r">${pct(p.condition)}</td><td class="r">${p.kind === PK.NUCLEAR ? pct(p.safety) : '—'}</td><td>${esc(PLANT_STATUS[p.status])}</td><td class="r">${num(p.staff)}</td><td class="r">Int$ ${num(p.upkeep / 1e6, 1)} mi</td></tr>`;
+        const extra = p.kind === PK.HYDRO ? `<br><span class="note">reservatório ${pct(p.reservoir)}</span>` : p.kind === PK.NUCLEAR ? `<br><span class="note">${num(Math.round(p.fuel))} t de urânio desde ${yearShown(p.built)}</span>` : '';
+        html += `<tr><td><a class="link" data-goto="${p.x.toFixed(1)},${p.y.toFixed(1)}">${esc(p.name)}</a><br><span class="note">${esc(PK_NAMES[p.kind])} · ${sLink(sim, p.town)} · desde ${yearShown(p.built)}</span>${extra}</td><td>${cLink(sim, p.country)}</td><td class="r">${mw(p.capacity)}</td><td class="r">${mw(outputOf(p))}</td><td class="r">${pct(p.condition)}</td><td class="r">${p.kind === PK.NUCLEAR ? pct(p.safety) : '—'}</td><td>${esc(PLANT_STATUS[p.status])}</td><td class="r">${num(p.staff)}</td><td class="r">Int$ ${num(p.upkeep / 1e6, 1)} mi</td></tr>`;
       }
       html += '</table>';
     }

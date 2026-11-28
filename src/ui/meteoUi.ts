@@ -4,6 +4,7 @@ import type { Simulation } from '../sim/Simulation';
 import { esc, num, pct } from './dom';
 import { cLink, sLink } from './modern';
 import { registerSettings } from './settings';
+import { meltIce, restoreIce } from '../sim/powers';
 
 /**
  * The weather service: forecasts for every country from the systems on the map, severe weather
@@ -128,6 +129,20 @@ registerSettings([
     key: 'weather.intensity', group: 'Clima e tempo', label: 'Intensidade', kind: 'range', min: 0.5, max: 2, step: 0.1,
     hint: 'Força das chuvas, ventos e tornados.', format: (v) => `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}×`,
     get: (g) => g.sim.config.weather.intensity, set: (g, v) => (g.sim.config.weather.intensity = Number(v)),
+  },
+  {
+    key: 'weather.glaciers', group: 'Clima e tempo', label: 'Neve e geleiras', kind: 'select',
+    options: [[0, 'Manter (como o clima faz)'], [1, 'Reduzir (só o gelo mais frio fica)'], [2, 'Remover (o gelo vira tundra)'], [3, 'Desativar a neve no mapa']],
+    hint: 'Reduzir ou remover derrete de fato as geleiras e calotas (a terra pode ser habitada); desativar só deixa de desenhar a neve e o gelo marinho.',
+    get: (g) => g.sim.config.weather.glaciers,
+    set: (g, v) => {
+      const mode = Number(v);
+      const before = g.sim.config.weather.glaciers;
+      g.sim.config.weather.glaciers = mode;
+      if (mode === 1 || mode === 2) meltIce(g.sim, mode);
+      else if (mode === 0 && (before === 1 || before === 2)) restoreIce(g.sim);
+      g.minimapDirty = true;
+    },
   },
   {
     key: 'map.weather', group: 'Clima e tempo', label: 'Mostrar o tempo no mapa', kind: 'bool',

@@ -1,7 +1,9 @@
 import { hashString } from '../core/rng';
+import { CALENDAR } from '../sim/Clock';
 import { seedWildlife } from '../sim/animals';
 import { bootstrapEraAsync } from '../sim/bootstrap';
 import { seedSandbox } from '../sim/sandbox';
+import { drownWorld } from '../sim/powers';
 import { loadGame } from '../sim/save';
 import { DEFAULT_LIVING, DEFAULT_SIM_CONFIG, Simulation, type SimConfig } from '../sim/Simulation';
 import { compact, confirmClick, h, num } from '../ui/dom';
@@ -25,6 +27,8 @@ interface NewWorldOptions {
   startEra: number;
   /** Countries to create when starting in a later era (0 = automatic). */
   countries: number;
+  /** Start with a planet of water only (the player raises the land). */
+  oceanWorld?: boolean;
 }
 
 /** Application shell: start menu → world generation → running game. */
@@ -46,7 +50,8 @@ export class App {
       void this.createWorld(
         {
           name: 'Mundo de teste',
-          params: { ...DEFAULT_WORLD_PARAMS, seed: n('seed', 777), width: n('w', 1024) },
+          params: { ...DEFAULT_WORLD_PARAMS, seed: n('seed', 777), width: n('w', 1024), islands: n('islands', 1) },
+          oceanWorld: q.has('ocean'),
           config: {
             ...DEFAULT_SIM_CONFIG,
             rules: { ...DEFAULT_SIM_CONFIG.rules },
@@ -82,6 +87,9 @@ export class App {
       temp: 0,
       humidity: 100,
       groups: 0,
+      islands: 1,
+      /** 0: generated land; 1: an ocean world where the player raises the land. */
+      ocean0: 0,
       pace: 12,
       detail: 16000,
       /** −1: an empty world; otherwise the era the world begins in, with countries. */
@@ -169,9 +177,19 @@ export class App {
       ]),
       range('Continentes', 'continents', 2, 12, 1, (v) => String(v)),
       range('Oceanos', 'ocean', 45, 85, 1, (v) => `${v}%`),
-      range('Relevo', 'relief', 60, 150, 5, (v) => (v < 85 ? 'suave' : v > 120 ? 'acidentado' : 'equilibrado')),
+      range('Montanhas (relevo)', 'relief', 60, 150, 5, (v) => (v < 85 ? 'suave' : v > 120 ? 'acidentado' : 'equilibrado')),
+      select('Ilhas', 'islands', [
+        [0, 'Nenhuma ilha vulcânica'],
+        [1, 'Algumas cadeias de ilhas'],
+        [2, 'Muitas ilhas'],
+        [3, 'Arquipélagos por toda parte'],
+      ]),
       range('Temperatura global', 'temp', -8, 8, 1, (v) => (v === 0 ? 'como a Terra' : `${v > 0 ? '+' : ''}${v} °C`)),
-      range('Umidade global', 'humidity', 60, 150, 5, (v) => `${v}%`),
+      range('Umidade global (chuvas, rios e biomas)', 'humidity', 60, 150, 5, (v) => `${v}%`),
+      select('Terreno inicial', 'ocean0', [
+        [0, 'Gerado: continentes, ilhas, rios e biomas'],
+        [1, 'Só oceano — você ergue as terras com as ferramentas'],
+      ]),
       groupsField,
       select('Ritmo da história', 'pace', [
         [12, 'Sandbox — a civilização evolui depressa'],
@@ -259,6 +277,7 @@ export class App {
           relief: state.relief / 100,
           temperatureBias: state.temp,
           humidity: state.humidity / 100,
+          islands: state.islands,
         },
         config: {
           ...DEFAULT_SIM_CONFIG,
@@ -267,8 +286,9 @@ export class App {
           maxIndividuals: state.detail,
           living: { enabled: state.living === 1, perCountry: state.perCountry, quality: state.quality, maxTotal: state.maxTotal },
         },
+        oceanWorld: state.ocean0 === 1,
         bands: 0,
-        groups: state.start < 0 ? state.groups : 0,
+        groups: state.start < 0 && state.ocean0 === 0 ? state.groups : 0,
         startEra: state.start,
         countries: state.start < 0 ? 0 : state.countries,
       };
@@ -324,8 +344,9 @@ export class App {
     onProgress('Despertando o mundo…', 1);
     await new Promise((r) => setTimeout(r, 20));
     const world = new World(buffers);
+    if (opts.oceanWorld) drownWorld(world, opts.params.seed);
     const sim = new Simulation(world, opts.config);
-    if (opts.startEra >= 0) {
+    if (opts.startEra >= 0 && !opts.oceanWorld) {
       onProgress('Povoando o mundo…', 0);
       await new Promise((r) => setTimeout(r, 20));
       await bootstrapEraAsync(sim, opts.startEra, opts.countries, onProgress);
@@ -345,6 +366,8 @@ export class App {
   }
 
   private enterGame(sim: Simulation, name: string): void {
+    // The calendar of this world (other worlds may have been created meanwhile).
+    CALENDAR.offset = sim.yearOffset;
     this.teardownGame();
     this.root.textContent = '';
     this.menuEl = null;

@@ -12,6 +12,7 @@ import { emptyMeteo, type MeteoState } from './meteo';
 import { ensurePlants } from './energy';
 import { emptyMedia, type MediaState } from './media';
 import { emptySpace, type SpaceState } from './space';
+import { CALENDAR } from './Clock';
 import { plantKind } from './power';
 
 /**
@@ -130,7 +131,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
   const meta: SaveMeta = {
     name,
     savedAt: Date.now(),
-    year: sim.year,
+    year: sim.year + sim.yearOffset,
     population: Math.round(sim.totalPopulation()),
     width: world.w,
     seed: world.params.seed,
@@ -203,6 +204,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       radiation: sim.radiation,
       media: sim.media,
       space: sim.space,
+      yearOffset: sim.yearOffset,
     },
   };
   return pack(state);
@@ -296,6 +298,9 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   if (d.media) sim.media = { ...emptyMedia(), ...(d.media as Partial<MediaState>) };
   // The space race (version 1.3).
   if (d.space) sim.space = { ...emptySpace(), ...(d.space as Partial<SpaceState>) };
+  // The calendar the player chose.
+  sim.yearOffset = (d.yearOffset as number) ?? 0;
+  CALENDAR.offset = sim.yearOffset;
   ensurePlants(sim, (s) => plantKind(sim, s));
   if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);
   if (d.commodityPrice) sim.commodityPrice = d.commodityPrice as Simulation['commodityPrice'];

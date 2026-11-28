@@ -1,4 +1,4 @@
-import { formatDate, yearOf } from '../sim/Clock';
+import { formatDate, yearLabel, yearShown, yearText } from '../sim/Clock';
 import { moneyShort } from '../sim/companies';
 import { MediaKind, worksOf, type Work } from '../sim/media';
 import type { Simulation } from '../sim/Simulation';
@@ -44,7 +44,7 @@ export function mediaWindowHtml(sim: Simulation, sub: number): { tabs: string[];
       for (const st of studios) {
         const works = worksOf(sim, st.company).filter((w) => w.released);
         const total = works.reduce((a, w) => a + w.gross, 0);
-        html += `<tr><td>${coLink(sim, st.company)}<br><span class="note">${cLink(sim, sim.companies[st.company].country)} · desde ${yearOf(st.since)}</span></td><td>${st.kind === MediaKind.FILM ? 'Cinema' : 'Jogos'}${st.kind === MediaKind.GAME ? `<br><span class="note">tecnologia ${Math.round(st.tech * 100)}%</span>` : ''}</td><td class="r">${Math.round(st.reputation)}</td><td class="r">${num(st.staff)}</td><td class="r">${works.length}</td><td class="r">${st.hits}</td><td class="r">${st.flops}</td><td class="r">${st.awards}</td><td class="r">${moneyShort(total)}</td></tr>`;
+        html += `<tr><td>${coLink(sim, st.company)}<br><span class="note">${cLink(sim, sim.companies[st.company].country)} · desde ${yearShown(st.since)}</span></td><td>${st.kind === MediaKind.FILM ? 'Cinema' : 'Jogos'}${st.kind === MediaKind.GAME ? `<br><span class="note">tecnologia ${Math.round(st.tech * 100)}%</span>` : ''}</td><td class="r">${Math.round(st.reputation)}</td><td class="r">${num(st.staff)}</td><td class="r">${works.length}</td><td class="r">${st.hits}</td><td class="r">${st.flops}</td><td class="r">${st.awards}</td><td class="r">${moneyShort(total)}</td></tr>`;
       }
       html += '</table>';
     }
@@ -54,7 +54,7 @@ export function mediaWindowHtml(sim: Simulation, sub: number): { tabs: string[];
     html += awards.length === 0 ? note('Os prêmios são entregues no fim de cada ano, ao melhor filme e ao melhor jogo lançados nele.') : `<ul class="chron">${awards.map((a) => {
       const f = byId.get(a.film);
       const g = byId.get(a.game);
-      return `<li><small>Ano ${a.year}</small>${f ? `Melhor filme: <b>${esc(f.title)}</b> (${coLink(sim, f.studio)})` : ''}${f && g ? '<br>' : ''}${g ? `Jogo do ano: <b>${esc(g.title)}</b> (${coLink(sim, g.studio)})` : ''}</li>`;
+      return `<li><small>Ano ${yearText(yearLabel(a.year))}</small>${f ? `Melhor filme: <b>${esc(f.title)}</b> (${coLink(sim, f.studio)})` : ''}${f && g ? '<br>' : ''}${g ? `Jogo do ano: <b>${esc(g.title)}</b> (${coLink(sim, g.studio)})` : ''}</li>`;
     }).join('')}</ul>`;
   } else {
     const list = sim.media.works.filter((w) => !w.released).sort((a, b) => a.release - b.release);
@@ -70,6 +70,6 @@ export function studioWorksHtml(sim: Simulation, company: number): string {
   if (!st && works.length === 0) return '';
   let html = sec(st && st.kind === MediaKind.GAME ? 'Estúdio de jogos' : 'Estúdio de cinema');
   if (st) html += `<p class="note">Reputação ${Math.round(st.reputation)} · equipe de ${num(st.staff)} · ${st.hits} sucessos, ${st.flops} fracassos, ${st.awards} prêmios${st.kind === MediaKind.GAME ? ` · tecnologia do motor ${Math.round(st.tech * 100)}%` : ''}</p>`;
-  if (works.length > 0) html += `<ul class="rows">${works.slice(0, 20).map((w) => `<li><span>${w.released ? '' : '⏳ '}<b>${esc(w.title)}</b> <span class="note">${esc(w.genre)} · ${w.released ? yearOf(w.release) : 'em produção'}</span></span><span>${w.released ? `${moneyShort(w.gross)} · ${money(w.profit)}` : moneyShort(w.budget)}</span></li>`).join('')}</ul>`;
+  if (works.length > 0) html += `<ul class="rows">${works.slice(0, 20).map((w) => `<li><span>${w.released ? '' : '⏳ '}<b>${esc(w.title)}</b> <span class="note">${esc(w.genre)} · ${w.released ? yearShown(w.release) : 'em produção'}</span></span><span>${w.released ? `${moneyShort(w.gross)} · ${money(w.profit)}` : moneyShort(w.budget)}</span></li>`).join('')}</ul>`;
   return html;
 }
