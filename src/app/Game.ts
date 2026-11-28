@@ -8,7 +8,7 @@ import type { World } from '../world/World';
 import { yearFrac } from '../sim/Clock';
 import { climateSpell, earthquake, eruption, flood, ignite, meteor, storm } from '../sim/disasters';
 import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMinerals, protectArea, rehydrate, spawnAnimals, stampTerrain, type BrushOp } from '../sim/powers';
-import { erasePerson, eraseSettlement, isNation, relocatePeople, spawnHuman, batchPoints } from '../sim/sandbox';
+import { erasePerson, eraseSettlement, isNation, orderMove, relocatePeople, spawnHuman, batchPoints } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
 import { Tech } from '../sim/tech';
@@ -18,6 +18,7 @@ import { Sky, snowVisibility, spawnSystem, spawnTornado, strikeLightning } from 
 import { radiationAt } from '../sim/energy';
 import { satellitesInOrbit } from '../sim/space';
 import { PFlag } from '../sim/People';
+import { Trip, agentAt } from '../sim/living';
 import { Scene, type Label } from './Scene';
 
 export type ToolId =
@@ -347,6 +348,25 @@ export class Game {
 
   // ───────────────────────────── view helpers ─────────────────────────────
 
+  /** Sends the picked people to a point (walking in a living world). Returns true if anyone went. */
+  orderPicked(x: number, y: number): boolean {
+    const slots = this.pickedSlots();
+    const r = orderMove(this.sim, slots, x, y);
+    if (r.moved === 0) {
+      this.onToast(slots.length === 0 ? 'Ninguém selecionado.' : r.reason === 'water' && r.blocked === 0 ? 'Ninguém pôde ir para lá: escolha terra firme.' : 'Ninguém pôde ir: sem barcos para atravessar a água (ou estão em campanha militar).');
+      return false;
+    }
+    const who = `${r.moved} ${r.moved === 1 ? 'pessoa' : 'pessoas'}`;
+    const extra = r.blocked > 0 ? ` (${r.blocked} não puderam ir)` : '';
+    const days = Math.max(1, r.days);
+    this.orderMark = { x, y, start: performance.now() };
+    this.onToast(r.walking ? `${who} a caminho ${r.to ? `de ${r.to.name}` : 'do lugar escolhido, onde fundarão uma comunidade'}: chegam em até ${days} ${days === 1 ? 'dia' : 'dias'}${extra}.` : `${who} ${r.moved === 1 ? 'mudou-se' : 'mudaram-se'} para ${r.to ? r.to.name : 'o lugar escolhido'}${extra}.`);
+    return true;
+  }
+
+  /** Where the last move order was given (a marker blinks there for a moment). */
+  orderMark: { x: number; y: number; start: number } | null = null;
+
   /** Radius (tiles) of the area the current tool acts on. */
   toolRadius(): number {
     const t = this.tool;
@@ -582,6 +602,7 @@ export class Game {
     if (this.showWeather) this.drawWeather(ctx);
     if (this.showRadiation && this.sim.radiation.length > 0) this.drawRadiation(ctx);
     this.drawSpace(ctx);
+    this.drawOrders(ctx);
     this.drawWarOverlay(ctx);
     if (!this.showLabels) return;
     const labels = this.scene.labels;
@@ -1007,6 +1028,57 @@ export class Game {
         ctx.fillRect(x, y, 2, 2);
       }
       ctx.restore();
+    }
+  }
+
+  /** The way of the selected people sent somewhere (dashed line to a flag), as in strategy games. */
+  private drawOrders(ctx: CanvasRenderingContext2D): void {
+    const cam = this.camera;
+    const sim = this.sim;
+    const p = sim.people;
+    if (sim.config.living.enabled && this.picked.size > 0) {
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(244,197,66,0.85)';
+      let n = 0;
+      const flags = new Map<string, [number, number]>();
+      for (const uid of this.picked) {
+        if (n++ > 300) break;
+        const i = p.slotOf(uid);
+        if (i < 0 || p.travelTo[i] === 0) continue;
+        const a = agentAt(sim, i, this.dayFraction);
+        const tx = p.travelKind[i] === Trip.ORDER ? p.workXY[i * 2] : sim.settlements[p.travelTo[i] - 1]?.x ?? a.x;
+        const ty = p.travelKind[i] === Trip.ORDER ? p.workXY[i * 2 + 1] : sim.settlements[p.travelTo[i] - 1]?.y ?? a.y;
+        const s0 = cam.worldToScreen(a.x, a.y);
+        let dx = tx - a.x;
+        if (dx > this.world.w / 2) dx -= this.world.w;
+        if (dx < -this.world.w / 2) dx += this.world.w;
+        const s1 = { x: s0.x + dx * cam.zoom, y: s0.y + (ty - a.y) * cam.zoom };
+        ctx.beginPath();
+        ctx.moveTo(s0.x, s0.y);
+        ctx.lineTo(s1.x, s1.y);
+        ctx.stroke();
+        flags.set(`${Math.round(s1.x / 8)},${Math.round(s1.y / 8)}`, [s1.x, s1.y]);
+      }
+      ctx.setLineDash([]);
+      for (const [fx, fy] of flags.values()) drawFlagMark(ctx, fx, fy);
+      ctx.restore();
+    }
+    const m = this.orderMark;
+    if (m) {
+      const age = (performance.now() - m.start) / 1000;
+      if (age > 1.2) this.orderMark = null;
+      else {
+        const sp = cam.worldToScreen(m.x, m.y);
+        ctx.save();
+        ctx.strokeStyle = `rgba(244,197,66,${1 - age / 1.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, 6 + age * 18, (6 + age * 18) * 0.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 
@@ -1731,6 +1803,13 @@ export class Game {
         this.dragStart = null;
         return;
       }
+      // Right click with people selected: send them there (as in strategy games).
+      if (e.button === 2 && this.picked.size > 0 && (this.tool === 'selectPerson' || this.tool === 'inspect' || this.tool === 'relocate')) {
+        const rect = c.getBoundingClientRect();
+        const w = this.camera.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+        this.orderPicked(w.x, w.y);
+        return;
+      }
       // Right click: put the power away (back to observing), as in most god games.
       if (e.button === 2 && this.tool !== 'inspect') {
         this.setTool('inspect');
@@ -1830,10 +1909,7 @@ export class Game {
         }
       } else if (this.tool === 'relocate') {
         const w = this.camera.screenToWorld(sx, sy);
-        const slots = this.pickedSlots();
-        const r = relocatePeople(this.sim, slots, w.x, w.y);
-        this.onToast(r.moved > 0 && r.to ? `${r.moved} ${r.moved === 1 ? 'pessoa mudou-se' : 'pessoas mudaram-se'} para ${r.to.name}.` : slots.length === 0 ? 'Ninguém selecionado.' : 'Ninguém pôde ir para lá (escolha terra firme).');
-        if (r.moved > 0) {
+        if (this.orderPicked(w.x, w.y)) {
           this.setTool('inspect');
           this.onToolUsed();
         }
@@ -1975,6 +2051,24 @@ export function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, c
   ctx.fillStyle = '#f4c542';
   ctx.lineWidth = 1.2;
   ctx.strokeStyle = '#5a3c08';
+  ctx.fill();
+  ctx.stroke();
+}
+
+/** A small flag planted at the destination of a move order. */
+export function drawFlagMark(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.strokeStyle = 'rgba(20,16,10,0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y - 16);
+  ctx.stroke();
+  ctx.fillStyle = '#f4c542';
+  ctx.beginPath();
+  ctx.moveTo(x, y - 16);
+  ctx.lineTo(x + 10, y - 12.5);
+  ctx.lineTo(x, y - 9);
+  ctx.closePath();
   ctx.fill();
   ctx.stroke();
 }

@@ -15,6 +15,7 @@ import { JOB_COUNT, Job, Sex } from '../sim/types';
 import { hasMiningCenter } from '../sim/mining';
 import { MATERIAL_COLORS, Weapon, weaponOf } from '../sim/equipment';
 import { ArmyMode, armyMembers } from '../sim/armies';
+import { shipPosition } from '../sim/expeditions';
 import { PK, PS } from '../sim/energy';
 import type { Company, Plant } from '../sim/companies';
 import { PlantKind } from '../sim/business';
@@ -207,6 +208,8 @@ export class Movers {
   private ports: Port[] = [];
   private seaPaths = new Map<string, number[] | null>();
   private seaGrid: Uint8Array | null = null;
+  /** Terrain version the sea grid was built for: new land redraws the routes. */
+  private seaVersion = -1;
   private seaW = 0;
   private seaH = 0;
   private uprightList: { y: number; draw: () => void }[] = [];
@@ -493,6 +496,12 @@ export class Movers {
 
   /** Coarse sea route between two ports (breadth-first search on a 4-tile grid). */
   private seaPath(a: Port, b: Port): number[] | null {
+    // The coasts moved (new islands, continents, lowered land): routes are planned again.
+    if (this.seaVersion !== this.sim.world.terrainVersion) {
+      this.seaVersion = this.sim.world.terrainVersion;
+      this.seaPaths.clear();
+      this.seaGrid = null;
+    }
     const key = `${a.s.id}-${b.s.id}`;
     if (this.seaPaths.has(key)) return this.seaPaths.get(key) ?? null;
     if (!this.seaGrid) this.buildSeaGrid();
@@ -893,8 +902,9 @@ export class Movers {
       // ── Living Population: everybody where their plan for the day puts them ──
       if (sim.config.living.enabled) {
         for (const i of s.members) {
-          // Soldiers of an army group are drawn with their unit.
+          // Soldiers of an army group are drawn with their unit, travellers on their way (scene).
           if (sim.people.squad[i] > 0 && sim.armyPos(sim.people.squad[i] - 1)) continue;
+          if (sim.people.travelTo[i] > 0) continue;
           const a = agentAt(sim, i, this.dayFraction);
           if (INDOORS.has(a.act)) continue;
           let x = a.x;
@@ -1123,6 +1133,14 @@ export class Movers {
     });
   }
 
+  /** A small boat carrying travellers across the water (Living Population journeys, move orders). */
+  pushBoat(x: number, y: number, fig: number, ang: number, era: number): void {
+    const size = Math.max(fig * 3.2, 0.12);
+    const kind = era >= 9 ? 'ferry' : era >= 5 ? 'sailboat' : 'canoe';
+    const paint = rgb(150, 110, 72);
+    this.ground.push(x, y, size, ang, this.rect(kind), null, 0, 1, paint, paint, paint, paint);
+  }
+
   /** Village people (positions and activities computed by the scene). */
   pushVillager(x: number, y: number, fig: number, t: number, i: number, era: number, d?: Doing): void {
     const p = this.sim.people;
@@ -1328,12 +1346,12 @@ export class Movers {
     const world = sim.world;
     const size = clamp(26 / zoom, 0.1, 2);
     for (const e of sim.expeditions) {
-      const f = clamp((sim.day - e.start) / Math.max(1, e.arrive - e.start), 0, 1);
       let dx = e.x1 - e.x0;
       if (dx > world.w / 2) dx -= world.w;
       else if (dx < -world.w / 2) dx += world.w;
-      const x = e.x0 + dx * f;
-      const y = e.y0 + (e.y1 - e.y0) * f + Math.sin(t * 1.3 + e.id) * size * 0.04;
+      const [px, py] = shipPosition(sim, e);
+      const x = px;
+      const y = py + Math.sin(t * 1.3 + e.id) * size * 0.04;
       if (!cam.isVisible(x, y, 1)) continue;
       const kind = e.ship === 0 ? 'canoe' : e.ship === 3 ? 'ferry' : 'sailboat';
       const ang = Math.atan2(e.y1 - e.y0, dx);

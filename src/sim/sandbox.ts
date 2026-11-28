@@ -242,6 +242,87 @@ export function relocatePeople(sim: Simulation, slots: number[], x: number, y: n
   return { moved, to: dest };
 }
 
+/** The community at a point: the one within reach, or a new camp founded there. */
+export function settleAt(sim: Simulation, x: number, y: number, from: Settlement | null): Settlement {
+  return nearest(sim, x, y, JOIN_RANGE) ?? foundCommunity(sim, x, y, from);
+}
+
+/** Whether the straight way between two points crosses open water (needs boats). */
+function crossesWater(sim: Simulation, x0: number, y0: number, x1: number, y1: number): boolean {
+  const world = sim.world;
+  let dx = x1 - x0;
+  if (dx > world.w / 2) dx -= world.w;
+  if (dx < -world.w / 2) dx += world.w;
+  const steps = Math.max(4, Math.ceil(Math.hypot(dx, y1 - y0)));
+  let wet = 0;
+  for (let k = 1; k < steps; k++) {
+    const f = k / steps;
+    const i = world.idx(Math.floor(mod(x0 + dx * f, world.w)), clamp(Math.floor(y0 + (y1 - y0) * f), 0, world.h - 1));
+    if (world.isWater(i) && ++wet > 2) return true;
+  }
+  return false;
+}
+
+export interface MoveOrder {
+  moved: number;
+  to: Settlement | null;
+  /** True when they walk there (Living Population); false when they move at once. */
+  walking: boolean;
+  /** Days until the last one arrives. */
+  days: number;
+  /** Left behind: soldiers on campaign, or no boats to cross the water. */
+  blocked: number;
+  reason: '' | 'none' | 'water';
+}
+
+/**
+ * An order from the player to the selected people: go to that point and live there. In the Living
+ * Population mode they walk (and sail, if their people has boats) and settle where they were sent
+ * — joining the community there or founding one; otherwise they move at once.
+ */
+export function orderMove(sim: Simulation, slots: number[], x: number, y: number): MoveOrder {
+  const p = sim.people;
+  if (!sim.config.living.enabled) {
+    const r = relocatePeople(sim, slots, x, y);
+    return { moved: r.moved, to: r.to, walking: false, days: 0, blocked: 0, reason: r.moved > 0 ? '' : slots.length === 0 ? 'none' : 'water' };
+  }
+  const live = slots.filter((i) => p.alive[i]);
+  if (live.length === 0) return { moved: 0, to: null, walking: true, days: 0, blocked: 0, reason: 'none' };
+  const at = landNear(sim.world, x, y);
+  if (!at) return { moved: 0, to: null, walking: true, days: 0, blocked: 0, reason: 'water' };
+  // They head for the community there — or, if there is none, for the nearest town on the way,
+  // and found the new one when they arrive (living.ts).
+  const target = nearest(sim, at.x, at.y, JOIN_RANGE);
+  let moved = 0;
+  let blocked = 0;
+  let days = 0;
+  for (const i of live) {
+    const home = sim.settlements[p.settlement[i]];
+    if (p.squad[i] > 0) {
+      blocked++;
+      continue;
+    }
+    if (home && crossesWater(sim, p.homeXY[i * 2] || home.x, p.homeXY[i * 2 + 1] || home.y, at.x, at.y) && !home.tech[Tech.RAFTS]) {
+      blocked++;
+      continue;
+    }
+    const dest = target ?? home ?? null;
+    if (!dest) continue;
+    const jx = at.x + (((p.uid[i] * 37) % 9) - 4) * 0.05;
+    const jy = at.y + (((p.uid[i] * 53) % 9) - 4) * 0.05;
+    orderJourneyHook(sim, i, dest, jx, jy);
+    moved++;
+    days = Math.max(days, p.travelEnd[i] - sim.day);
+  }
+  return { moved, to: target, walking: true, days, blocked, reason: moved > 0 ? '' : 'water' };
+}
+
+/** Set by living.ts (it owns journeys); avoids a cycle between the two modules. */
+let orderJourneyHook: (sim: Simulation, i: number, dest: Settlement, x: number, y: number) => void = () => {};
+export function setOrderJourney(fn: typeof orderJourneyHook): void {
+  orderJourneyHook = fn;
+}
+
 /** Removes a person from the world (the eraser). Family and community react as to a death. */
 export function erasePerson(sim: Simulation, uid: number): boolean {
   const i = sim.people.slotOf(uid);

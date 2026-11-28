@@ -82,7 +82,7 @@ const TOOL_GROUPS: { name: string; icon: string; tools: ToolDef[] }[] = [
     name: 'Observar', icon: 'eye', tools: [
       { id: 'inspect', label: 'Observar e selecionar', hint: 'Clique em uma pessoa, um povoado ou no terreno para ver suas informações. Arraste para mover o mapa.' },
       { id: 'selectPerson', label: 'Selecionar pessoas', hint: 'Somente pessoas e animais — nunca cidades ou países por engano. Clique para abrir a ficha; SHIFT + clique soma (ou tira) da seleção; arraste para selecionar uma área (de longe, os habitantes das cidades da área); duplo clique seleciona a família. A barra de seleção mostra quantos são e o que fazer com todos.' },
-      { id: 'relocate', label: 'Mudar seleção para…', hint: 'Clique no mapa: as pessoas selecionadas se mudam para a comunidade mais próxima do ponto, ou fundam ali uma colônia do seu povo.' },
+      { id: 'relocate', label: 'Mudar seleção para…', hint: 'Clique no mapa (ou use o botão direito com pessoas selecionadas): elas vão para a comunidade do ponto, ou fundam ali uma nova. Na População Viva caminham até lá — e atravessam a água de barco, se o seu povo souber construí-los.' },
       { id: 'selectCountry', label: 'Selecionar países', hint: 'Clique em qualquer ponto do território para ver o país: população, capital, estados, cidades e governante.' },
     ],
   },
@@ -1265,6 +1265,7 @@ export class Hud {
     });
     bar.append(
       h('b', null, `${n.toLocaleString('pt-BR')} ${n === 1 ? 'humano selecionado' : 'humanos selecionados'}`),
+      h('span', { class: 'note', title: 'Clique com o botão direito em terra firme para mandá-los até lá' }, 'botão direito no mapa: mover'),
       h('button', { class: 'btn small', onclick: () => this.openWindow('selection') }, 'Lista'),
       traitSel,
       h('button', { class: 'btn small', title: 'Adicionar o traço a todos', onclick: () => apply(true) }, '+ Traço'),

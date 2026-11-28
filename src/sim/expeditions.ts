@@ -46,6 +46,10 @@ export interface Expedition {
   land: number;
   /** uid of the captain who leads it (0: unknown, older saves). */
   captain?: number;
+  /** After a detour: the landing point it still has to reach (the current leg ends at a waypoint). */
+  goal?: [number, number];
+  /** Sailing back home, the course blocked by new land. */
+  back?: boolean;
 }
 
 /** The captain of a voyage: a bold, curious adult of the port (seafarers and traders first). */
@@ -240,14 +244,130 @@ export function expeditionsYearly(sim: Simulation): void {
   }
 }
 
-/** Daily: ships that reach their destination land (or are lost at sea). */
+/** Where a ship is now on its current leg. */
+export function shipPosition(sim: Simulation, e: Expedition, day = sim.day): [number, number] {
+  const world = sim.world;
+  const f = clamp((day - e.start) / Math.max(1, e.arrive - e.start), 0, 1);
+  let dx = e.x1 - e.x0;
+  if (dx > world.w / 2) dx -= world.w;
+  else if (dx < -world.w / 2) dx += world.w;
+  return [mod(e.x0 + dx * f, world.w), e.y0 + (e.y1 - e.y0) * f];
+}
+
+/** Sailing days for a distance on this ship. */
+function sailDays(e: Expedition, dist: number): number {
+  return Math.max(2, Math.round((dist / RANGE[e.ship]) * 40));
+}
+
+/**
+ * The land changed (a god raised an island, a continent, a peninsula): every ship at sea checks
+ * its course. A blocked course is sailed around through a waypoint of open water; if there is no
+ * way, the ship turns back to its port. Ships are never left stuck in the land.
+ */
+export function rerouteShips(sim: Simulation): void {
+  const world = sim.world;
+  for (const e of sim.expeditions) {
+    if (sim.day >= e.arrive) continue;
+    const [px, py] = shipPosition(sim, e);
+    const here = world.idx(Math.floor(px), clamp(Math.floor(py), 0, world.h - 1));
+    let sx = px;
+    let sy = py;
+    const onLand = world.elevation[here] >= 0;
+    // Swallowed by the new land: back to the nearest open water first.
+    if (onLand) {
+      const w = waterBeside(sim, px, py, 12);
+      if (!w) {
+        e.arrive = sim.day;
+        e.back = true;
+        continue;
+      }
+      [sx, sy] = w;
+    }
+    const target: [number, number] = e.goal ?? [e.x1, e.y1];
+    if (!onLand && openCourse(sim, sx, sy, target[0], target[1])) continue;
+    // Look for a waypoint of open water from which both legs are clear.
+    let best: [number, number] | null = null;
+    let bestLen = Infinity;
+    let dx = target[0] - sx;
+    if (dx > world.w / 2) dx -= world.w;
+    else if (dx < -world.w / 2) dx += world.w;
+    const dy = target[1] - sy;
+    const len = Math.max(4, Math.hypot(dx, dy));
+    for (let k = 0; k < 48; k++) {
+      const side = (k % 2 === 0 ? 1 : -1) * (0.3 + 0.12 * Math.floor(k / 2));
+      const along = 0.35 + (0.3 * ((k * 7) % 5)) / 4;
+      const wx = mod(sx + dx * along - (dy / len) * side * len, world.w);
+      const wy = clamp(sy + dy * along + (dx / len) * side * len, 2, world.h - 3);
+      const wi = world.idx(Math.floor(wx), Math.floor(wy));
+      if (world.elevation[wi] >= -2) continue;
+      if (!openCourse(sim, sx, sy, wx, wy) || !openCourse(sim, wx, wy, target[0], target[1])) continue;
+      const total = world.dist(sx, sy, wx, wy) + world.dist(wx, wy, target[0], target[1]);
+      if (total < bestLen) {
+        bestLen = total;
+        best = [wx, wy];
+      }
+    }
+    if (best) {
+      e.goal = target;
+      e.x0 = sx;
+      e.y0 = sy;
+      e.x1 = best[0];
+      e.y1 = best[1];
+      e.start = sim.day;
+      e.arrive = sim.day + sailDays(e, world.dist(sx, sy, best[0], best[1]));
+    } else {
+      // No passage: home again.
+      const port = sim.settlements[e.from];
+      const home = port ? waterBeside(sim, port.x, port.y, 6) : null;
+      e.goal = undefined;
+      e.back = true;
+      e.x0 = sx;
+      e.y0 = sy;
+      if (home && openCourse(sim, sx, sy, home[0], home[1])) {
+        e.x1 = home[0];
+        e.y1 = home[1];
+        e.start = sim.day;
+        e.arrive = sim.day + sailDays(e, world.dist(sx, sy, home[0], home[1]));
+      } else e.arrive = sim.day;
+    }
+  }
+}
+
+/** Daily: ships reach waypoints, landings or home (or are lost at sea). */
 export function expeditionsDaily(sim: Simulation): void {
   if (sim.expeditions.length === 0) return;
+  if (sim.shipTerrain !== sim.world.terrainVersion) {
+    sim.shipTerrain = sim.world.terrainVersion;
+    rerouteShips(sim);
+  }
   const done: Expedition[] = [];
-  for (const e of sim.expeditions) if (sim.day >= e.arrive) done.push(e);
+  for (const e of sim.expeditions) {
+    if (sim.day < e.arrive) continue;
+    // A waypoint: on to the landing point.
+    if (e.goal && !e.back) {
+      const [gx, gy] = e.goal;
+      e.goal = undefined;
+      e.x0 = e.x1;
+      e.y0 = e.y1;
+      e.x1 = gx;
+      e.y1 = gy;
+      e.start = sim.day;
+      e.arrive = sim.day + sailDays(e, sim.world.dist(e.x0, e.y0, gx, gy));
+      continue;
+    }
+    done.push(e);
+  }
   if (done.length === 0) return;
-  sim.expeditions = sim.expeditions.filter((e) => sim.day < e.arrive);
-  for (const e of done) land(sim, e);
+  sim.expeditions = sim.expeditions.filter((e) => !done.includes(e));
+  for (const e of done) {
+    if (e.back) {
+      const pol = sim.polities[e.polity];
+      const port = sim.settlements[e.from];
+      sim.events.add(sim.day, 'move', `${e.kind === 'colonia' ? 'O navio de colonos' : 'A expedição'}${pol ? ` de ${polityDisplayName(pol)}` : ''} encontrou terra nova no caminho, não achou passagem e voltou ao porto.`, port ? port.x : e.x1, port ? port.y : e.y1, 0, port?.id ?? 0);
+      continue;
+    }
+    land(sim, e);
+  }
 }
 
 function land(sim: Simulation, e: Expedition): void {

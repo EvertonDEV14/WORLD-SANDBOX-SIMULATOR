@@ -178,6 +178,8 @@ export class Simulation {
   milestones = new Set<string>();
   /** Ships at sea: explorers and settlers (see expeditions.ts). */
   expeditions: Expedition[] = [];
+  /** Terrain version the ships last checked their courses against. */
+  shipTerrain = 0;
   /** Dangers other systems report to people deciding their day (weather, radiation…). */
   hazards: Hazards = NO_HAZARDS;
   /** Weather systems, tornadoes and lightning (meteo.ts). */

@@ -7,6 +7,7 @@ import { PFlag } from './People';
 import { Landmark, type Settlement } from './Settlement';
 import type { Simulation } from './Simulation';
 import { marry } from './social';
+import { setOrderJourney, settleAt } from './sandbox';
 import { Tech, eraOf } from './tech';
 import { T, hasTrait } from './traits';
 import { Death, Job, Mem, Sex, TRAIT_COUNT, Trait } from './types';
@@ -499,15 +500,18 @@ function arrive(sim: Simulation, i: number): void {
   const wasOrdered = kind === Trip.ORDER;
   const standX = p.workXY[i * 2];
   const standY = p.workXY[i * 2 + 1];
-  sim.movePerson(i, dest, true);
+  // Sent by the player to a place with no community yet: the first to arrive founds it.
+  let home = dest;
+  if (wasOrdered && (standX !== 0 || standY !== 0) && sim.world.dist(standX, standY, dest.x, dest.y) > 5) home = settleAt(sim, standX, standY, from && from.alive ? from : dest);
+  sim.movePerson(i, home, true);
   countsChanged(sim);
-  settleIn(sim, dest, i);
-  if (p.fledFrom[i] === dest.id + 1) p.fledFrom[i] = 0;
+  settleIn(sim, home, i);
+  if (p.fledFrom[i] === home.id + 1) p.fledFrom[i] = 0;
   if (wasOrdered && (standX !== 0 || standY !== 0)) {
     p.homeXY[i * 2] = standX;
     p.homeXY[i * 2 + 1] = standY;
   }
-  if (kind === Trip.FLEE) p.remember(i, Mem.REFUGEE, sim.day, dest.placeId);
+  if (kind === Trip.FLEE) p.remember(i, Mem.REFUGEE, sim.day, home.placeId);
 }
 
 /** The plan of a day on the road: walking from the start to the destination. */
@@ -616,11 +620,39 @@ function townsOf(sim: Simulation, polity: number): Settlement[] {
 }
 
 /** The safest town within reach: own country first, then a neighbour at peace. */
+/**
+ * Whether people of a town can get to another: over land, or across water if their people builds
+ * boats (cached per pair of towns for the terrain version).
+ */
+const reachCache = new WeakMap<Simulation, { v: number; map: Map<number, boolean> }>();
+function reachable(sim: Simulation, s: Settlement, o: Settlement): boolean {
+  if (s.tech[Tech.RAFTS]) return true;
+  let c = reachCache.get(sim);
+  if (!c || c.v !== sim.world.terrainVersion) reachCache.set(sim, (c = { v: sim.world.terrainVersion, map: new Map() }));
+  const key = s.id * 65536 + o.id;
+  const hit = c.map.get(key);
+  if (hit !== undefined) return hit;
+  const world = sim.world;
+  let dx = o.x - s.x;
+  if (dx > world.w / 2) dx -= world.w;
+  if (dx < -world.w / 2) dx += world.w;
+  const steps = Math.max(4, Math.ceil(Math.hypot(dx, o.y - s.y)));
+  let wet = 0;
+  for (let k = 1; k < steps; k++) {
+    const f = k / steps;
+    const i = world.idx(Math.floor(mod(s.x + dx * f, world.w)), clamp(Math.floor(s.y + (o.y - s.y) * f), 0, world.h - 1));
+    if (world.isWater(i)) wet++;
+  }
+  const ok = wet <= 2;
+  c.map.set(key, ok);
+  return ok;
+}
+
 function safestTown(sim: Simulation, s: Settlement): Settlement | null {
   let best: Settlement | null = null;
   let bestScore = -Infinity;
   const consider = (o: Settlement, abroad: boolean): void => {
-    if (o === s || o.occupiedBy >= 0) return;
+    if (o === s || o.occupiedBy >= 0 || !reachable(sim, s, o)) return;
     const d = sim.world.dist(o.x, o.y, s.x, s.y);
     if (d > 70) return;
     const score = -dangerAt(sim, o) * 100 - d * 0.6 - (abroad ? 25 : 0) + Math.sqrt(o.population()) * 0.3;
@@ -641,7 +673,7 @@ function betterTown(sim: Simulation, s: Settlement, i: number): Settlement | nul
   let bestScore = 0;
   const cap = sim.polities[s.polity]?.capital;
   for (const o of townsOf(sim, s.polity)) {
-    if (o === s || o.occupiedBy >= 0) continue;
+    if (o === s || o.occupiedBy >= 0 || !reachable(sim, s, o)) continue;
     let openings = 0;
     for (let j = 1; j < o.gap.length; j++) if (j !== Job.UNEMPLOYED && o.gap[j] > 0) openings += o.gap[j];
     const d = sim.world.dist(o.x, o.y, s.x, s.y);
@@ -663,7 +695,7 @@ function tradeTown(sim: Simulation, s: Settlement): Settlement | null {
   for (const e of sim.roadEdges) {
     if (e.a !== s.id && e.b !== s.id) continue;
     const o = sim.settlements[e.a === s.id ? e.b : e.a];
-    if (!o || !o.alive || o.travel || o.occupiedBy >= 0) continue;
+    if (!o || !o.alive || o.travel || o.occupiedBy >= 0 || !reachable(sim, s, o)) continue;
     if (o.polity !== s.polity && sim.relations.get(o.polity < s.polity ? o.polity * 65536 + s.polity : s.polity * 65536 + o.polity)?.war) continue;
     const score = Math.sqrt(o.population()) + sim.rng.float() * 10;
     if (score > bestScore) {
@@ -1154,3 +1186,6 @@ export interface Hazards {
 export const NO_HAZARDS: Hazards = { at: () => 0, storm: () => 0 };
 
 export { Sex, Tech };
+
+// The player's move orders (sandbox.ts) start journeys here.
+setOrderJourney(orderJourney);

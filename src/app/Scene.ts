@@ -485,6 +485,15 @@ export class Scene {
         break;
     }
     const water = this.movers.waterAt(x, y);
+    // Travellers cross the water by boat (those who have them: the journey was allowed).
+    if (water > 0 && (a.act === Act.TRAVEL || a.act === Act.FLEE)) {
+      const p2 = this.sim.people;
+      const dest = this.sim.settlements[p2.travelTo[i] - 1];
+      const ang = dest ? Math.atan2(dest.y - y, dest.x - x) : 0;
+      this.movers.pushBoat(x, y, fig, ang, era);
+      this.people.push({ uid, x, y });
+      return;
+    }
     if (water === 2) return;
     d.swim = water === 1;
     if (d.swim) {
@@ -622,8 +631,9 @@ export class Scene {
         let y = hy;
         // Living Population: the person is where their plan for the day puts them.
         if (living && !pos.moving) {
-          // Soldiers of an army group are drawn with their unit.
+          // Soldiers of an army group are drawn with their unit, travellers on their way.
           if (p.squad[i] > 0 && sim.armyPos(p.squad[i] - 1)) continue;
+          if (p.travelTo[i] > 0) continue;
           const a = agentAt(sim, i, this.dayFraction);
           if (INDOORS.has(a.act)) continue;
           if (a.act !== Act.WORK) {
@@ -873,6 +883,18 @@ export class Scene {
       this.drawnPeople += members.length;
     }
 
+    // ── travellers of the living population, wherever they are on their way (even far from home) ──
+    if (sim.config.living.enabled && zoom >= 45) {
+      const p = sim.people;
+      const fig = Math.max(0.028, Math.min(0.075, 26 / zoom));
+      for (let i = 0; i < p.hi; i++) {
+        if (!p.alive[i] || p.travelTo[i] === 0) continue;
+        const a = agentAt(sim, i, this.dayFraction);
+        if (!cam.isVisible(a.x, a.y, 0.3)) continue;
+        const home = sim.settlements[p.settlement[i]];
+        this.drawAgent(i, a, fig, animTime, home ? eraOf(home.tech) : 0, p.uid[i]);
+      }
+    }
     // City people drawn by the movers are clickable too.
     for (const q of this.movers.people) this.people.push(q);
     // People picked by the player stand on a golden ring.
