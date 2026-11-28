@@ -290,6 +290,11 @@ function foundCompany(sim: Simulation, p: Polity, sector: number, demand: number
   return c;
 }
 
+/** A new company of a sector in a country (the film and game studios of media.ts use it). */
+export function foundCompanyOf(sim: Simulation, p: Polity, sector: number, demand: number): Company | null {
+  return foundCompany(sim, p, sector, demand);
+}
+
 /** Closes a company: its workers lose their jobs. */
 function closeCompany(sim: Simulation, c: Company, reason: string, buyer: Company | null): void {
   c.alive = false;

@@ -24,6 +24,7 @@ import { PLANT_NAMES } from '../sim/business';
 import { footballWindowHtml } from './football';
 import { rankingsWindowHtml } from './rankings';
 import { ARMY_MODE_NAMES, ArmyMode } from '../sim/armies';
+import { studioWorksHtml } from './mediaUi';
 
 /**
  * The modern side of the interface: countries, cities, companies, animals, the news center,
@@ -341,7 +342,9 @@ export function companyPanel(sim: Simulation, id: number): PanelView | null {
   if (c.branches.length > 0) html += sec('Filiais no exterior') + c.branches.map((b) => cLink(sim, b)).join(' · ');
   const plants = (c.plants ?? []).filter((pl) => sim.settlements[pl.city]?.alive);
   if (plants.length > 0) html += sec('Unidades (visíveis no mapa)') + `<ul class="rows">${plants.map((pl) => `<li><span>${esc(PLANT_NAMES[pl.kind] ?? 'Unidade')} em ${sLink(sim, pl.city)}</span><span class="note">${cLink(sim, pl.country)} · desde ${yearOf(pl.opened)}</span></li>`).join('')}</ul>`;
-  if (c.products && c.products.length > 0) html += sec('Produtos lançados') + `<div class="chips">${c.products.slice().reverse().map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
+  const studio = studioWorksHtml(sim, c.id);
+  if (studio) html += studio;
+  else if (c.products && c.products.length > 0) html += sec('Produtos lançados') + `<div class="chips">${c.products.slice().reverse().map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
   const rivals = sim.companies.filter((o) => o.alive && o !== c && o.sector === c.sector).sort((a, b) => b.marketValue - a.marketValue).slice(0, 6);
   if (rivals.length > 0) html += sec('Concorrentes') + `<ul class="rows">${rivals.map((o) => `<li><span>${coLink(sim, o.id)} <span class="note">${esc(sim.polities[o.country]?.name ?? '')}</span></span><span>${money(o.marketValue)}</span></li>`).join('')}</ul>`;
   html += sec('História') + (c.history.length > 0 ? `<ul class="chron">${c.history.slice().reverse().map((h) => `<li><small>${esc(formatDate(h.day))}</small>${esc(h.text)}</li>`).join('')}</ul>` : note('—'));
@@ -409,6 +412,7 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'rankings', label: 'Rankings', subtitle: 'Os humanos mais ricos, fortes, influentes, poderosos, sábios e lendários' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
+  { id: 'media', label: 'Cinema e jogos', subtitle: 'Filmes, jogos eletrônicos, estúdios, bilheterias, vendas e prêmios' },
   { id: 'energy', label: 'Energia', subtitle: 'Usinas hidrelétricas, nucleares e térmicas, matriz de cada país e acidentes' },
   { id: 'meteo', label: 'Central meteorológica', subtitle: 'Previsão do tempo por país, alertas, sistemas ativos e tornados' },
   { id: 'living', label: 'População individual', subtitle: 'O que cada habitante está fazendo, necessidades, viagens e limites por país' },
