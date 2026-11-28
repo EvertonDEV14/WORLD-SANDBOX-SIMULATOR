@@ -23,7 +23,8 @@ import { ERA_NAMES, Era, TECHS, TECH_COUNT, Tech, eraOf } from './tech';
 import { computeCatchment, reachOf, recomputeAllTerritory, routeOpen, territoryRadius } from './territory';
 import { BUILDINGS, Building, COHORTS, COHORT_YEARS, Good, Sex } from './types';
 import { layoutCity, updateLandmarks, urbanMode } from './urban';
-import { nationalPower } from './power';
+import { nationalPower, plantKind } from './power';
+import { ensurePlants } from './energy';
 import { equipAll } from './equipment';
 
 /**
@@ -509,6 +510,8 @@ function* bootstrapSteps(sim: Simulation, era: number, countries: number): Gener
   equipAll(sim);
   // In an industrial or later start football already exists: clubs, leagues, the first World Cup bid.
   bootstrapFootball(sim, era);
+  // The plants the towns already have become real plants (energy.ts).
+  ensurePlants(sim, (s) => plantKind(sim, s));
   // Milestones the world reached before the story starts are not news.
   if (sim.settlements.some((s) => s && s.alive && s.landmarks[Landmark.POWER_PLANT] > 0)) sim.milestones.add('firstPowerPlant');
   for (const p of out) if (nationalPower(sim, p.id) >= 0.85) sim.milestones.add(`electrified:${p.id}`);

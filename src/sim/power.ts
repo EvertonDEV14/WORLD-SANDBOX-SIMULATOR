@@ -4,6 +4,7 @@ import { polityDisplayName } from './country';
 import { Landmark, type Settlement } from './Settlement';
 import type { Simulation } from './Simulation';
 import { Tech } from './tech';
+import { buildPlant, kindFromLabel, nuclearPaused, supplyOf } from './energy';
 
 /**
  * Electricity.
@@ -30,12 +31,6 @@ export function plantKind(sim: Simulation, s: Settlement): 'carvão' | 'petróle
   return 'carvão';
 }
 
-/** People one plant can supply: small coal stations at first, huge plants in modern times. */
-function plantCapacity(s: Settlement): number {
-  if (s.tech[Tech.NUCLEAR]) return 1500000;
-  if (s.tech[Tech.COMBUSTION]) return 600000;
-  return 220000;
-}
 
 /** Monthly: plants are built, lines are strung, the share of the place on the grid moves on. */
 export function powerMonthly(sim: Simulation, s: Settlement): void {
@@ -49,13 +44,15 @@ export function powerMonthly(sim: Simulation, s: Settlement): void {
   const pol = sim.polities[s.polity];
   const infra = pol ? pol.eco.infrastructure : 0.1;
   const wealth = clamp01(s.econ.wealth);
-  const cap = plantCapacity(s);
   // A city builds a plant when the grid it has cannot carry it (one every few years at most).
   let plants = s.landmarks[Landmark.POWER_PLANT];
-  if (pop >= 6000 && plants * cap < pop * 1.1 && s.damage < 0.3 && sim.rng.chance(0.012 + 0.03 * infra + 0.02 * wealth)) {
+  if (pop >= 6000 && supplyOf(sim, s) < pop * 1.1 && plants < 12 && s.damage < 0.3 && sim.rng.chance(0.012 + 0.03 * infra + 0.02 * wealth)) {
     plants = Math.min(12, plants + 1);
     s.landmarks[Landmark.POWER_PLANT] = plants;
-    const kind = plantKind(sim, s);
+    let kind = plantKind(sim, s);
+    // After an accident the country builds no reactors for a generation.
+    if (kind === 'nuclear' && nuclearPaused(sim, s.polity)) kind = s.catchment && s.catchment.river > 180 ? 'hidrelétrica' : 'gás';
+    buildPlant(sim, s, kindFromLabel(kind));
     const first = !sim.milestones.has('firstPowerPlant');
     if (first) sim.milestones.add('firstPowerPlant');
     s.note(sim.day, `Inaugurou ${plants === 1 ? 'sua primeira usina' : 'mais uma usina'} (${kind}).`);
@@ -69,14 +66,14 @@ export function powerMonthly(sim: Simulation, s: Settlement): void {
     }
   }
   // Power available here: own plants, then spare power of nearby cities of the same country.
-  let supply = plants * cap;
+  let supply = supplyOf(sim, s);
   if (supply < pop) {
     for (const nid of sim.neighbors(s)) {
       const o = sim.settlements[nid];
       if (!o || !o.alive || o.polity !== s.polity) continue;
       const oPlants = o.landmarks[Landmark.POWER_PLANT];
       if (oPlants === 0) continue;
-      const spare = oPlants * plantCapacity(o) - o.urbanPop();
+      const spare = supplyOf(sim, o) - o.urbanPop();
       if (spare > 0) supply += spare * 0.5;
       if (supply >= pop) break;
     }

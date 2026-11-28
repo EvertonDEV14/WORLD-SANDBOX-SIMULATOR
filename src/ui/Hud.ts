@@ -24,6 +24,7 @@ import { personGodHtml } from './traitsUi';
 import { livingWindowHtml, personLivingHtml, townLivingHtml } from './livingUi';
 import { applySetting, settingsHtml } from './settings';
 import { meteoWindowHtml } from './meteoUi';
+import { energyWindowHtml } from './energyUi';
 
 interface ToolDef {
   id: ToolId;
@@ -153,7 +154,8 @@ const DOCK: { name: string; icon: string; items: TrayItem[] }[] = [
   { name: 'Cidades', icon: 'city', items: [{ tool: T('eraseCity') }, { win: 'cities' }] },
   { name: 'Recursos', icon: 'gem', items: [{ tool: T('deposit') }, { layer: 'resources' }] },
   { name: 'Clima', icon: 'cloud', items: [{ win: 'meteo' }, { tool: T('storm') }, { tool: T('tornado') }, { tool: T('blizzard') }, { tool: T('lightning') }, { tool: T('warm') }, { tool: T('cool') }, { tool: T('wet') }, { tool: T('dry') }, { tool: T('drought') }, { tool: T('coldwave') }, { tool: T('heatwave') }, { layer: 'temperature' }] },
-  { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'currencies' }, { win: 'companies' }, { win: 'orgs' }] },
+  { name: 'Economia', icon: 'coin', items: [{ win: 'economy' }, { win: 'currencies' }, { win: 'companies' }, { win: 'energy' }, { win: 'orgs' }] },
+  { name: 'Energia', icon: 'bolt', items: [{ win: 'energy' }] },
   { name: 'Política', icon: 'vote', items: [{ win: 'elections' }, { win: 'ideologies' }, { win: 'countries' }, { win: 'orgs' }] },
   { name: 'Guerras', icon: 'swords', items: [{ win: 'relations' }] },
   { name: 'Futebol', icon: 'ball', items: [{ win: 'football' }, { win: 'news' }] },
@@ -286,6 +288,12 @@ export class Hud {
     DOCK.forEach((cat, ci) => {
       this.dockEl.appendChild(h('button', { class: 'dock-btn', 'data-cat': ci, title: cat.name, html: `${icon(cat.icon)}<span>${esc(cat.name)}</span>`, onclick: () => this.openCategory(ci) }));
     });
+    // On narrow screens the dock scrolls sideways with the mouse wheel.
+    this.dockEl.addEventListener('wheel', (e) => {
+      if (this.dockEl.scrollWidth <= this.dockEl.clientWidth) return;
+      this.dockEl.scrollLeft += e.deltaY + e.deltaX;
+      e.preventDefault();
+    }, { passive: false });
     this.trayEl = h('div', { class: 'tray glass hidden' });
     this.optsEl = h('div', { class: 'toolopts glass hidden' });
     // The active power is always visible, with a way out.
@@ -393,6 +401,7 @@ export class Hud {
       chk('Nomes', () => g.showLabels, (v) => (g.showLabels = v)),
       chk('Nuvens', () => g.showClouds, (v) => (g.showClouds = v)),
       chk('Tempo: chuva, raios e tornados', () => g.showWeather, (v) => (g.showWeather = v)),
+      chk('Zonas de radiação', () => g.showRadiation, (v) => (g.showRadiation = v)),
       chk('Dia e noite (em 1 hora/s)', () => g.dayNight, (v) => (g.dayNight = v)),
     );
     m.appendChild(h('hr'));
@@ -1058,6 +1067,7 @@ export class Hud {
       this.winId === 'settings' ? { tabs: [], html: settingsHtml(this.game) }
       : this.winId === 'living' ? livingWindowHtml(this.game.sim, this.winState.sub, this.game.dayFraction)
       : this.winId === 'meteo' ? meteoWindowHtml(this.game.sim, this.winState.sub, this.game.dayFraction)
+      : this.winId === 'energy' ? energyWindowHtml(this.game.sim, this.winState.sub, this.winState.filter)
       : windowHtml(this.game.sim, this.winId, this.winState);
     let full = html;
     if (this.winId === 'rules') full = `<div class="chips">${RULE_PRESETS.map((pr, k) => `<button class="btn small" data-preset="${k}" title="${esc(pr.hint)}">${esc(pr.name)}</button>`).join('')}</div>` + html;

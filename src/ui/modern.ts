@@ -409,6 +409,7 @@ export const WINDOWS: { id: string; label: string; subtitle: string }[] = [
   { id: 'rankings', label: 'Rankings', subtitle: 'Os humanos mais ricos, fortes, influentes, poderosos, sábios e lendários' },
   { id: 'favorites', label: 'Favoritos', subtitle: 'Pessoas e animais que você acompanha' },
   { id: 'rules', label: 'Regras do mundo', subtitle: 'O que o mundo pode fazer' },
+  { id: 'energy', label: 'Energia', subtitle: 'Usinas hidrelétricas, nucleares e térmicas, matriz de cada país e acidentes' },
   { id: 'meteo', label: 'Central meteorológica', subtitle: 'Previsão do tempo por país, alertas, sistemas ativos e tornados' },
   { id: 'living', label: 'População individual', subtitle: 'O que cada habitante está fazendo, necessidades, viagens e limites por país' },
   { id: 'settings', label: 'Configurações da simulação', subtitle: 'População, símbolos do mapa, clima e som' },

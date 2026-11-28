@@ -13,6 +13,7 @@ import { type Bloc, type Party, type Polity, type Province, type Relation, type 
 import { crisesMonthly, obituary, worldEventsYearly } from './crises';
 import { computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMonthly } from './diplomacy';
 import { armiesDaily, armyPosition, type ArmyGroup } from './armies';
+import { plantsMonthly, radiationAt, radiationYearly, type PowerPlant, type RadiationZone } from './energy';
 import { DEFAULT_WEATHER, emptyMeteo, meteoDaily, meteoNews, stormAtPoint, tornadoDanger, type MeteoState, type WeatherConfig } from './meteo';
 import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
 import { runSettlementMonth } from './economy';
@@ -179,6 +180,10 @@ export class Simulation {
   hazards: Hazards = NO_HAZARDS;
   /** Weather systems, tornadoes and lightning (meteo.ts). */
   meteo: MeteoState = emptyMeteo();
+  /** Power plants of every town (energy.ts) and the zones poisoned by nuclear accidents. */
+  plants: PowerPlant[] = [];
+  nextPlantId = 1;
+  radiation: RadiationZone[] = [];
   /** Army groups of the countries at war (armies.ts). */
   armies: ArmyGroup[] = [];
   nextArmyId = 1;
@@ -276,7 +281,7 @@ export class Simulation {
     (this.config as { living: LivingConfig }).living = { ...DEFAULT_LIVING, ...(this.config.living ?? {}) };
     (this.config as { weather: WeatherConfig }).weather = { ...DEFAULT_WEATHER, ...(this.config.weather ?? {}) };
     // What people feel around them: storms to shelter from, tornadoes to flee.
-    this.hazards = { at: (x, y) => tornadoDanger(this, x, y), storm: (x, y) => stormAtPoint(this, x, y) };
+    this.hazards = { at: (x, y) => Math.max(tornadoDanger(this, x, y), radiationAt(this, x, y)), storm: (x, y) => stormAtPoint(this, x, y) };
   }
 
   // ───────────────────────────── time ─────────────────────────────
@@ -336,6 +341,7 @@ export class Simulation {
 
     // Nations: the economy, then politics, once a month; diplomacy and wars a few days later.
     if (d % 30 === 15) this.nationalMonth();
+    if (d % 30 === 3) plantsMonthly(this);
     if (d % 30 === 22) {
       diplomacyMonthly(this);
       warsMonthly(this);
@@ -456,6 +462,7 @@ export class Simulation {
   }
 
   private endOfYear(): void {
+    radiationYearly(this);
     let settlements = 0;
     for (const s of this.settlements) if (s && s.alive) settlements++;
     let polities = 0;

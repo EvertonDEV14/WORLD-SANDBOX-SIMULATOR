@@ -591,6 +591,24 @@ function considerLeaving(sim: Simulation, s: Settlement, i: number, age: number,
   return false;
 }
 
+/**
+ * Everyone leaves a town at once (a nuclear accident, a dam about to break): households walk to the
+ * safest town of their country. Returns how many set out.
+ */
+export function evacuate(sim: Simulation, s: Settlement): number {
+  if (!sim.config.living.enabled) return 0;
+  const refuge = safestTown(sim, s);
+  if (!refuge) return 0;
+  const p = sim.people;
+  let n = 0;
+  for (const i of s.members.slice()) {
+    if (!p.alive[i] || p.travelTo[i] > 0 || p.squad[i] > 0) continue;
+    n += moveHousehold(sim, s, i, refuge, Trip.FLEE);
+  }
+  if (n > 0) countsChanged(sim);
+  return n;
+}
+
 function townsOf(sim: Simulation, polity: number): Settlement[] {
   const pol = sim.polities[polity];
   if (!pol) return [];

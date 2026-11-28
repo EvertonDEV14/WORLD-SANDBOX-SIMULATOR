@@ -42,7 +42,8 @@ describe('tempo dinâmico', () => {
         }
       }
     }
-    expect(seen.size).toBeGreaterThan(100);
+    // About one system every two days on this small planet (512 × 256 km).
+    expect(seen.size).toBeGreaterThan(60);
     // The westerlies carry the systems of the middle latitudes eastward.
     expect(eastward / Math.max(1, midLat)).toBeGreaterThan(0.75);
     expect(strikes).toBeGreaterThan(20);

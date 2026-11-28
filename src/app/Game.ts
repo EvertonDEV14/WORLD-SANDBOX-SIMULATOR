@@ -15,6 +15,7 @@ import { Tech } from '../sim/tech';
 import { flagImage } from '../ui/flags';
 import { ArmyMode, atWar, warArrows, type WarArrow } from '../sim/armies';
 import { Sky, spawnSystem, spawnTornado, strikeLightning } from '../sim/meteo';
+import { radiationAt } from '../sim/energy';
 import { PFlag } from '../sim/People';
 import { Scene, type Label } from './Scene';
 
@@ -71,6 +72,8 @@ export class Game {
   showWarArrows = true;
   /** Weather systems, rain, snow, lightning and tornadoes drawn over the map. */
   showWeather = true;
+  /** Exclusion zones of nuclear accidents. */
+  showRadiation = true;
   showCrowns = true;
   showWarSwords = true;
   selection: Selection | null = null;
@@ -558,6 +561,7 @@ export class Game {
       ctx.setLineDash([]);
     }
     if (this.showWeather) this.drawWeather(ctx);
+    if (this.showRadiation && this.sim.radiation.length > 0) this.drawRadiation(ctx);
     this.drawWarOverlay(ctx);
     if (!this.showLabels) return;
     const labels = this.scene.labels;
@@ -858,6 +862,59 @@ export class Game {
         const a = tsec * 6 + k * 0.8;
         const r = W1 * (0.3 + 0.5 * ((k * 0.37) % 1));
         ctx.fillRect(sp.x + Math.cos(a) * r, sp.y - 4 - ((k * 7) % 20) * 0.6 + Math.sin(a) * r * 0.25, 2, 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Exclusion zones: a hatched yellow ring with the radiation sign. */
+  private drawRadiation(ctx: CanvasRenderingContext2D): void {
+    const cam = this.camera;
+    const sim = this.sim;
+    for (const z of sim.radiation) {
+      const left = radiationAt(sim, z.x, z.y);
+      if (left < 0.03 || !cam.isVisible(z.x, z.y, z.radius + 2)) continue;
+      const sp = cam.worldToScreen(z.x, z.y);
+      const R = z.radius * cam.zoom;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, R, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(230,200,40,${0.08 + 0.12 * left})`;
+      ctx.fill();
+      ctx.setLineDash([10, 7]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = `rgba(250,215,40,${0.5 + 0.4 * left})`;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // The trefoil.
+      const r = clamp(R * 0.18, 9, 26);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, r * 1.25, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250,215,40,0.92)';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20,20,20,0.95)';
+      for (let k = 0; k < 3; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.moveTo(sp.x + Math.cos(a - 0.5) * r * 0.25, sp.y + Math.sin(a - 0.5) * r * 0.25);
+        ctx.arc(sp.x, sp.y, r, a - 0.5, a + 0.5);
+        ctx.arc(sp.x, sp.y, r * 0.3, a + 0.5, a - 0.5, true);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, r * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      if (R > 40) {
+        ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.fillStyle = '#ffe680';
+        const text = `Zona de exclusão — ${z.plant}`;
+        // Above the sign: the town's own name sits below it.
+        ctx.strokeText(text, sp.x, sp.y - r * 1.25 - 9);
+        ctx.fillText(text, sp.x, sp.y - r * 1.25 - 9);
       }
       ctx.restore();
     }

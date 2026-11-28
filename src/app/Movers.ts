@@ -15,7 +15,7 @@ import { JOB_COUNT, Job, Sex } from '../sim/types';
 import { hasMiningCenter } from '../sim/mining';
 import { MATERIAL_COLORS, Weapon, weaponOf } from '../sim/equipment';
 import { ArmyMode, armyMembers } from '../sim/armies';
-import { plantKind } from '../sim/power';
+import { PK, PS } from '../sim/energy';
 import type { Company, Plant } from '../sim/companies';
 import { PlantKind } from '../sim/business';
 import { stadiumsIn } from '../sim/football';
@@ -992,20 +992,19 @@ export class Movers {
           }
         }
       }
-      const plants = s.landmarks[Landmark.POWER_PLANT];
-      if (plants > 0) {
-        const kind = plantKind(sim, s);
-        const sites = plan.work.length > 0 ? plan.work : plan.tiles;
-        for (let k = 0; k < Math.min(3, plants); k++) {
-          const tile = sites[Math.floor(hashFloat(s.id, k, 84) * sites.length) % sites.length];
-          const px = (tile % world.w) + 0.3 + 0.4 * hashFloat(tile, k, 85);
-          const py = Math.floor(tile / world.w) + 0.4 + 0.4 * hashFloat(tile, k, 86);
-          if (!cam.isVisible(px, py, 0.4) || !this.onLand(px, py)) continue;
-          const name = kind === 'nuclear' ? 'plant:nuclear' : kind === 'hidrelétrica' ? 'plant:hydro' : kind === 'renovável' ? `plant:wind:${Math.floor(t * 3 + k) % 2}` : 'plant:thermal';
-          const r = this.rect(name);
-          const sz = clamp(52 / zoom, 0.09, 0.3) * (name === 'plant:hydro' ? 0.6 : 1);
-          this.uprightList.push({ y: py, draw: () => this.upright.push(px, py, sz, 0, r, null, PixFlag.UPRIGHT, 1, WHITE3, WHITE3, WHITE3, WHITE3) });
-        }
+      // ── its power plants, each where it was built (dams on the river) ──
+      let drawnPlants = 0;
+      for (const pl of sim.plants) {
+        if (pl.town !== s.id || pl.status === PS.RETIRED || drawnPlants >= 6) continue;
+        drawnPlants++;
+        if (!cam.isVisible(pl.x, pl.y, 0.4)) continue;
+        const k = pl.id;
+        const name = pl.status === PS.DESTROYED ? 'plant:thermal' : pl.kind === PK.NUCLEAR ? 'plant:nuclear' : pl.kind === PK.HYDRO ? 'plant:hydro' : pl.kind === PK.RENEWABLE ? `plant:wind:${Math.floor(t * 3 + k) % 2}` : 'plant:thermal';
+        const r = this.rect(name);
+        const sz = clamp(52 / zoom, 0.09, 0.3) * (name === 'plant:hydro' ? 0.6 : 1);
+        // A wrecked reactor stands blackened.
+        const tint = pl.status === PS.DESTROYED ? rgb(70, 64, 58) : pl.status === PS.DAMAGED ? rgb(170, 150, 130) : WHITE3;
+        this.uprightList.push({ y: pl.y, draw: () => this.upright.push(pl.x, pl.y, sz, 0, r, null, PixFlag.UPRIGHT, 1, tint, tint, tint, tint) });
       }
       // ── the town's notable buildings: markets, factories, schools, hospitals, temples… ──
       const lmSize = clamp(56 / zoom, 0.1, 0.32);

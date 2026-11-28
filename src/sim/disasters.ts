@@ -9,6 +9,7 @@ import type { Settlement } from './Settlement';
 import { animalsDisaster } from './animals';
 import { abandon } from './migration';
 import { breakBridges, cutRoads } from './roads';
+import { plantsQuake } from './energy';
 import { recomputeTerritory, releaseTerritory } from './territory';
 import { District } from '../world/World';
 import { BUILDING_COUNT, Building, COHORTS, Death, Mem } from './types';
@@ -87,6 +88,8 @@ export function earthquake(sim: Simulation, x: number, y: number, magnitude: num
   sim.addEffect('quake', x, y, radius);
   // Strong quakes bring bridges down near the epicentre.
   if (magnitude >= 6) breakBridges(sim, x, y, radius * 0.6, Math.min(0.8, (magnitude - 5.5) * 0.25));
+  // Dams and reactors shake too.
+  if (magnitude >= 5.5) plantsQuake(sim, x, y, magnitude, radius);
   animalsDisaster(sim, x, y, radius * 0.5, 0.1, 'terremoto');
   let dead = 0;
   let wrecked = 0;

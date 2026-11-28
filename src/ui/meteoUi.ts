@@ -77,8 +77,8 @@ export function meteoWindowHtml(sim: Simulation, sub: number, dayFraction: numbe
     else {
       html += `<table class="tbl small"><tr><th>Sistema</th><th>Onde</th><th class="r">Força</th><th>Rumo</th><th class="r">Velocidade</th><th class="r">Dura até</th></tr>`;
       for (const c of cells.slice(0, 120)) {
-        const kmh = Math.round((Math.hypot(c.vx, c.vy) * 20) / 24);
-        html += `<tr><td>${esc(SKY_NAMES[c.kind])}${c.name ? ` <b>${esc(c.name)}</b>` : ''}</td><td><a class="link" data-goto="${c.x.toFixed(1)},${c.y.toFixed(1)}">${nearestName(sim, c.x, c.y)}</a></td><td class="r">${pct(c.intensity)}</td><td>para o ${compass(c.vx, c.vy)}</td><td class="r">${kmh} km/h</td><td class="r">${esc(formatDate(c.dies))}</td></tr>`;
+        const kmd = Math.round(Math.hypot(c.vx, c.vy));
+        html += `<tr><td>${esc(SKY_NAMES[c.kind])}${c.name ? ` <b>${esc(c.name)}</b>` : ''}</td><td><a class="link" data-goto="${c.x.toFixed(1)},${c.y.toFixed(1)}">${nearestName(sim, c.x, c.y)}</a></td><td class="r">${pct(c.intensity)}</td><td>para o ${compass(c.vx, c.vy)}</td><td class="r">${kmd} km/dia</td><td class="r">${esc(formatDate(c.dies))}</td></tr>`;
       }
       html += '</table>';
     }
@@ -90,7 +90,7 @@ export function meteoWindowHtml(sim: Simulation, sub: number, dayFraction: numbe
     else {
       html += `<table class="tbl small"><tr><th>Data</th><th>Escala</th><th>Cidades atingidas</th><th class="r">Mortos</th><th class="r">Feridos</th><th class="r">Desabrigados</th><th class="r">Trilha</th></tr>`;
       for (const t of list) {
-        const km = Math.round((t.track.length / 2) * 0.5 * 20);
+        const km = Math.max(1, Math.round((t.track.length / 2) * 1));
         html += `<tr><td><a class="link" data-goto="${t.x.toFixed(1)},${t.y.toFixed(1)}">${esc(formatDate(t.born))}</a>${t.alive ? ' <b>(em curso)</b>' : ''}</td><td>F${Math.round(t.ef)}</td><td>${t.towns.length > 0 ? t.towns.map((id) => sLink(sim, id)).join(', ') : '<span class="note">área desabitada</span>'}</td><td class="r">${num(Math.round(t.dead))}</td><td class="r">${num(t.injured)}</td><td class="r">${num(t.homeless)}</td><td class="r">${num(km)} km</td></tr>`;
       }
       html += '</table>';

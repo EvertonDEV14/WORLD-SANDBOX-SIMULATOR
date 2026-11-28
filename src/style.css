@@ -214,8 +214,9 @@ kbd { border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 5px; 
 /* ───────── bottom dock (categories of powers and information) ───────── */
 .dock { position: absolute; left: 252px; right: 8px; bottom: 8px; margin: 0 auto; width: max-content; display: flex; gap: 1px; padding: 4px; z-index: 3; max-width: calc(100% - 260px); overflow-x: auto; scrollbar-width: none; }
 .dock::-webkit-scrollbar { display: none; }
-.dock-btn { flex: none; width: 54px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 5px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-size: 9.5px; letter-spacing: 0.02em; }
+.dock-btn { flex: none; width: 52px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 5px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-size: 9.5px; letter-spacing: 0.02em; }
 .dock-btn svg { width: 20px; height: 20px; }
+@media (max-width: 1320px) { .dock-btn { width: 49px; } }
 .dock-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 56px; }
 .dock-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .dock-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }

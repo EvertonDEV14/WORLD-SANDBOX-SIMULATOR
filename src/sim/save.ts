@@ -9,6 +9,8 @@ import { migratePolity } from './politics';
 import { Simulation, normalizeConfig, type SimConfig } from './Simulation';
 import { Settlement, migrateSettlement } from './Settlement';
 import { emptyMeteo, type MeteoState } from './meteo';
+import { ensurePlants } from './energy';
+import { plantKind } from './power';
 
 /**
  * Saving and loading whole worlds.
@@ -194,6 +196,9 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       armies: sim.armies,
       nextArmyId: sim.nextArmyId,
       meteo: sim.meteo,
+      plants: sim.plants,
+      nextPlantId: sim.nextPlantId,
+      radiation: sim.radiation,
     },
   };
   return pack(state);
@@ -279,6 +284,11 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   sim.nextArmyId = (d.nextArmyId as number) ?? 1;
   // Weather systems (version 1.3): older saves start with a clear sky.
   if (d.meteo) sim.meteo = { ...emptyMeteo(), ...(d.meteo as Partial<MeteoState>) };
+  // Power plants as places (version 1.3): older saves get them from the plants counted in each town.
+  sim.plants = arr('plants');
+  sim.nextPlantId = (d.nextPlantId as number) ?? 1;
+  sim.radiation = arr('radiation');
+  ensurePlants(sim, (s) => plantKind(sim, s));
   if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);
   if (d.commodityPrice) sim.commodityPrice = d.commodityPrice as Simulation['commodityPrice'];
   sim.topCompany = (d.topCompany as number) ?? -1;
