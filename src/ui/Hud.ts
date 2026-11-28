@@ -29,7 +29,7 @@ import { mediaWindowHtml } from './mediaUi';
 import { spaceWindowHtml } from './spaceUi';
 import { timeWindowHtml, type TimeChoice } from './timeUi';
 import { TIME_PRESETS, applyTime } from '../sim/timeline';
-import { shownYear } from '../sim/Clock';
+import { shownYear, yearText } from '../sim/Clock';
 
 interface ToolDef {
   id: ToolId;
@@ -1070,8 +1070,11 @@ export class Hud {
       if (t.dataset && t.dataset.timeYear !== undefined) {
         this.timeChoice.year = Math.round(Number(t.value) || 0);
         this.timeChoice.preset = -1;
-        this.worldHtml = '';
-        this.refreshWindow(true);
+        // Updated in place: redrawing the window here (the field loses focus when “Aplicar” is
+        // pressed) would replace the button under the pointer and swallow that click.
+        for (const b of Array.from(body.querySelectorAll<HTMLElement>('[data-time-preset]'))) b.classList.remove('primary');
+        const apply = body.querySelector<HTMLElement>('[data-time-apply]');
+        if (apply) apply.textContent = `Aplicar — ano ${yearText(this.timeChoice.year)}`;
       }
     });
     body.addEventListener('change', onConv);

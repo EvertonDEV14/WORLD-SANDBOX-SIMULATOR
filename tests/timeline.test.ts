@@ -28,7 +28,7 @@ describe('história e calendário', () => {
     const techs = sim.settlements.find((s) => s && s.alive)!.tech.slice();
     setCalendarYear(sim, 1500);
     expect(shownYear(sim.day)).toBe(1500);
-    expect(formatDate(sim.day)).toContain('1.500');
+    expect(formatDate(sim.day)).toContain('de 1500');
     expect(towns(sim)).toBe(before);
     expect(sim.people.count).toBe(pop);
     expect(Array.from(sim.settlements.find((s) => s && s.alive)!.tech)).toEqual(Array.from(techs));

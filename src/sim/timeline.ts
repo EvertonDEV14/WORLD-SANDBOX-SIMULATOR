@@ -30,15 +30,23 @@ export const TIME_PRESETS: TimePreset[] = [
   { label: 'Idade do Ferro', era: 5, year: -800 },
   { label: 'Antiguidade', era: 6, year: 100 },
   { label: 'Idade Média', era: 7, year: 1000 },
-  { label: 'Renascimento', era: 8, year: 1500 },
+  { label: 'Era dos Descobrimentos', era: 8, year: 1500 },
   { label: 'Era Industrial', era: 9, year: 1850 },
-  { label: 'Era Moderna', era: 10, year: 1950 },
-  { label: 'Era Contemporânea', era: 11, year: 2000 },
+  // The game's own era names: “Contemporânea” (radio, cars, planes) comes before “Moderna”.
+  { label: 'Era Contemporânea', era: 10, year: 1950 },
+  { label: 'Era Moderna', era: 11, year: 2000 },
   { label: 'Era Espacial', era: 11, year: 2026, extra: 'space' },
   { label: 'Futuro tecnológico', era: 11, year: 2150, extra: 'future' },
 ];
 
 export type TimeMode = 'calendar' | 'transition' | 'reset';
+
+/** The calendar year a world that begins in `era` starts at (the latest preset of that era or before). */
+export function startYearOfEra(era: number): number | null {
+  let best: TimePreset | null = null;
+  for (const p of TIME_PRESETS) if (!p.extra && p.era <= era && (!best || p.era >= best.era)) best = p;
+  return best ? best.year : null;
+}
 
 /** The year shown now becomes `year` (only the calendar). */
 export function setCalendarYear(sim: Simulation, year: number): void {

@@ -10,7 +10,7 @@ a história. Você pode interferir em quase tudo: escolher quem governa, editar 
 pessoa, apagar pessoas e cidades, lançar meteoros, provocar guerras. Tudo o que você vê é
 consequência da simulação.
 
-Versão **1.2** — *Expansão: economia mundial, futebol e rankings* (sobre o *Simulador de Deus Sandbox* da 1.1).
+Versão **1.3** — *Atualização Mundo Vivo* (sobre a *Expansão: economia mundial, futebol e rankings* da 1.2).
 
 ---
 
@@ -36,6 +36,66 @@ uma janela de aplicativo do navegador instalado (Edge, Chrome, Brave ou Chromium
 navegador padrão). Quando a janela fecha, o programa termina sozinho.
 
 ---
+
+## Novidades da versão 1.3 — Mundo Vivo
+
+- **População Viva** (escolhida ao criar o mundo, ou `?living=1`): cada habitante é um indivíduo
+  com casa e trabalho no mapa, necessidades (comida, descanso, convívio, segurança, lazer) e um
+  plano para cada dia feito a partir delas — dormir, trabalhar, estudar, ir ao mercado, visitar
+  amigos, rezar, construir, procurar emprego, treinar ou marchar com o exército, abrigar-se de
+  tempestades, fugir de guerras e desastres (e voltar depois), protestar, viajar entre cidades e
+  países. Cada país cresce até o limite escolhido (padrão 2.000 habitantes, de 500 a 5.000), com a
+  capital como maior cidade; um teto mundial (30, 60 ou 100 mil) protege o computador. A
+  *qualidade* define se cada pessoa revê o seu dia a cada 1, 2 ou 3 dias. Janela **População
+  individual** mostra o que todos estão fazendo.
+- **Guerras com exércitos no mapa:** cada lado reúne grupos de soldados (ou de gente comum, nas
+  eras antigas), que marcham até a fronteira, se enfrentam em batalhas com formações, cercam e
+  tomam cidades, recuam quando a moral cai e voltam para casa na paz. **Seta de ataque** na cor do
+  agressor apontando para a frente, **coroa** sobre quem governa e **duas espadas cruzadas** nos
+  países em guerra — cada símbolo liga e desliga nas Configurações e nas camadas do mapa. Países
+  que perdem mais da metade da população para a ocupação capitulam; a paz deixa um Estado menor
+  em vez de apagar o país.
+- **Tempo dinâmico:** sistemas de tempo nascem e cruzam o mapa com os ventos — frentes de chuva,
+  tempestades com raios, nevadas, nevascas, ventanias e ciclones tropicais —, além de **tornados**
+  (F0 a F5) que derrubam árvores e casas no caminho. Chuva, neve, relâmpagos e funis desenhados no
+  mapa. **Central meteorológica** com previsão por país, alertas, sistemas ativos e tornados; tudo
+  vira notícia. Cada fenômeno liga e desliga, com frequência e intensidade ajustáveis.
+- **Usinas como lugares reais:** termelétricas (carvão, óleo, gás), **hidrelétricas** (barragem e
+  lago), **nucleares** e parques eólicos e solares, com capacidade, idade, combustível, manutenção e
+  segurança. **Acidentes nucleares raros** (níveis 5 a 7) abrem zonas de exclusão com radiação que
+  decai em décadas, evacuações e doenças; barragens podem romper; terremotos danificam usinas.
+  Janela **Energia** com a matriz de cada país e o histórico de acidentes.
+- **Cinema e jogos eletrônicos:** estúdios produzem filmes e jogos (gêneros conforme a época,
+  orçamento, diretor e elenco), lançamentos com bilheteria, vendas, críticas e prêmios anuais; o
+  dinheiro entra no balanço das empresas. Janela **Cinema e jogos**.
+- **Corrida espacial:** países com tecnologia e economia fundam agências e disputam primeiro
+  satélite, satélites de comunicações e meteorológicos, sondas à Lua, Vênus, Marte e planetas
+  exteriores, voo tripulado, telescópio espacial, pouso na Lua, estação espacial, base lunar e,
+  no máximo, missão tripulada a Marte. Foguetes sobem no mapa; falhas acontecem. **Centro
+  espacial** lista país, missão, objetivo, data de lançamento, situação e resultado.
+- **História e calendário:** escolha qualquer ano (inclusive antes de Cristo) ou uma era, e como
+  aplicar: *somente calendário*, *transição histórica* (os povos aprendem a era escolhida sem perder
+  nada) ou *reinício controlado* (o conhecimento volta ou avança, cidades e pessoas ficam). Mundos
+  que começam numa era histórica já mostram um ano dela.
+- **Terreno:** mundo só de oceano, quantidade de ilhas na geração e ferramentas para **criar
+  continente, ilha, montanhas, planície, praia, lago e península**; neve e geleiras podem ser
+  mantidas, reduzidas, removidas ou desligadas.
+- **Ordens de movimento estilo estratégia:** selecione vários humanos e clique com o botão direito
+  no destino — eles caminham até lá (de barco, se o seu povo souber construí-los) e fundam uma
+  comunidade se o lugar estiver vazio. Barcos e expedições refazem a rota quando o terreno muda.
+- **Som do mundo** (gerado na hora, sem arquivos): vento, chuva, ondas, rios, floresta e pássaros
+  conforme o lugar e a distância da câmera; multidões, mercados, sinos, obras, trânsito e indústria
+  nas cidades; trovões, batalhas, explosões, terremotos, incêndios, tornados e foguetes; música que
+  muda com a era. Volumes separados para ambiente, cidades, eventos, música e efeitos.
+- **Nomes:** aleatórios no som de cada cultura, **reais** (países e cidades do mundo real da
+  cultura de cada povo) ou de **listas do jogador** para países, cidades, líderes, empresas e
+  clubes; tudo continua podendo ser renomeado à mão.
+- **Notícias** com data, hora, lugar, categoria, manchete, texto e quem está envolvido, nas
+  categorias Política, Guerras, Economia, Empresas, Tecnologia, Ciência, Esportes, Meteorologia,
+  Desastres, Sociedade e Exploração espacial.
+- **Configurações da simulação:** população, símbolos de guerra, nomes, clima e som numa só janela.
+- **Mundos salvos na 1.2 abrem na 1.3:** os sistemas novos começam com valores seguros (as usinas
+  contadas nas cidades viram usinas reais).
 
 ## Novidades da versão 1.2
 
@@ -215,8 +275,9 @@ navegador padrão). Quando a janela fecha, o programa termina sozinho.
   ocupação de cidades, baixas, refugiados, tratados de paz.
 
 ### Notícias
-- Central de notícias com manchetes, datas, nomes e categorias (política, economia, empresas,
-  esportes, guerras e diplomacia, desastres, sociedade, ciência, clima) — tudo gerado pelos
+- Central de notícias com data e hora, lugar, manchete, texto e os países, cidades, pessoas e
+  empresas envolvidos, nas categorias Política, Guerras, Economia, Empresas, Tecnologia, Ciência,
+  Esportes, Meteorologia, Desastres, Sociedade e Exploração espacial — tudo gerado pelos
   acontecimentos reais da simulação.
 
 ### Eras
@@ -225,10 +286,12 @@ Média, Era dos Descobrimentos, Era Industrial, Era Contemporânea e Era Moderna
 Cada país avança no seu ritmo; o conhecimento se espalha pelo país, pelos vizinhos e pelo comércio.
 
 ### Poderes, personalização e regras
-- Barra inferior com 17 categorias: terreno, água, vegetação, animais, humanos, civilizações,
-  países, cidades, recursos, clima, economia, política, guerras, eventos, personalização e regras.
-- Poderes: elevar/rebaixar terreno, nascentes, florestas, reservas naturais, solo, jazidas, clima,
-  criar animais e povos, terremotos, erupções, meteoros, incêndios, enchentes, tempestades,
+- Barra inferior com 21 categorias: observar, terreno, água, vegetação, animais, humanos,
+  civilizações, países, cidades, recursos, clima, economia, energia, política, guerras, futebol,
+  cultura, espaço, eventos, personalização e regras.
+- Poderes: elevar/rebaixar terreno, criar continentes, ilhas, montanhas, planícies, praias, lagos e
+  penínsulas, nascentes, florestas, reservas naturais, solo, jazidas, clima, criar animais e povos,
+  terremotos, erupções, meteoros, incêndios, enchentes, tempestades, tornados, nevascas, raios,
   epidemias, secas, ondas de calor e frio; declarar guerra, impor a paz, forçar alianças, convocar
   eleições, trocar a forma de governo.
 - Renomear pessoas, animais, cidades, estados, países e empresas; editar bandeira e cor dos países;
@@ -237,6 +300,8 @@ Cada país avança no seu ritmo; o conhecimento se espalha pelo país, pelos viz
   natalidade, epidemias, desastres naturais, eventos aleatórios, crises econômicas, revoltas,
   intervalo entre eleições, velocidade da tecnologia, mudança climática — com predefinições
   (pacífico, padrão, caótico, foco na economia).
+- **Configurações da simulação:** limites da População Viva, símbolos de guerra no mapa, modo de
+  nomes e listas do jogador, fenômenos do tempo (frequência, intensidade, geleiras) e volumes do som.
 
 ---
 
@@ -254,8 +319,8 @@ npm run dev
 
 | Comando | O que faz |
 | --- | --- |
-| `npm test` | Testes automatizados: planeta, determinismo, demografia, salvar/carregar (inclusive do mundo moderno), poderes, regras do mundo, economia moderna, arte em pixels, e o modo deus (humanos um a um até nações, meteoros, bairros órfãos, borrachas, governantes, traços). |
-| `npm run e2e` | Teste de ponta a ponta no navegador (com `npm run dev` rodando). |
+| `npm test` | Testes automatizados: planeta, determinismo, demografia, salvar/carregar (inclusive do mundo moderno e de mundos salvos na 1.2), poderes, regras do mundo, economia moderna, arte em pixels, o modo deus (humanos um a um até nações, meteoros, bairros órfãos, borrachas, governantes, traços) e a 1.3: População Viva, guerras com exércitos, tempo e tornados, usinas e acidentes, cinema e jogos, corrida espacial, calendário e eras, ferramentas de terreno, ordens de movimento e nomes. |
+| `npm run e2e` | Teste de ponta a ponta no navegador (com `npm run dev` rodando): modo deus, mundo moderno, todas as janelas, guerra com exércitos e setas, configurações, calendário, tornado, População Viva com ordens de movimento e mundo só de oceano. |
 | `node tools/launcher-test.cjs` | Testa o executável Linux empacotado: abre, joga, fecha a janela e verifica que ele termina sozinho. |
 | `npm run package` | Gera a pasta `Jogar/` (Windows, macOS, Linux e arquivo único). |
 | `npm run sandbox -- 400 8 12 777 1024` | Simulação sem gráficos do modo deus: 8 humanos criados um a um num mundo vazio, ano a ano até as nações. |

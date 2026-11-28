@@ -138,3 +138,45 @@ verdade, tinha testes e não deixava botões sem função.
   demográfico (são um elenco próprio, mais leve).
 - O anarquismo existe como movimento popular (greves, protestos), não como forma de governo.
 - Mundos muito pequenos (poucos países) têm Copas com 4 a 8 seleções.
+
+## Versão 1.3 — Atualização Mundo Vivo (**concluída**)
+
+**População Viva**
+- [x] Modo em que cada habitante é um indivíduo: necessidades, casa e trabalho no mapa, plano diário
+      (sono, trabalho, escola, mercado, amigos, templo, obras, exército, abrigo, fuga, protesto, viagens).
+- [x] Limite por país (500 a 5.000, padrão 2.000), teto mundial (30/60/100 mil) e qualidade (1, 2 ou
+      3 dias por decisão); capital como maior cidade; refugiados que voltam para casa.
+- [x] Otimização: decisões escalonadas, posições derivadas do plano, cache de alcance por terreno.
+
+**Guerras**
+- [x] Grupos de exército que marcham até a frente, batalhas com formações, cercos, recuos e retorno.
+- [x] Seta de ataque, coroa dos governantes e espadas cruzadas, cada uma com liga/desliga.
+- [x] Capitulação por ocupação e paz que preserva um Estado menor (Copas e ligas não somem).
+
+**Natureza e energia**
+- [x] Sistemas de tempo que se movem (chuva, tempestade com raios, nevada, nevasca, ventania, ciclone),
+      tornados F0–F5, central meteorológica com previsões e alertas, opções por fenômeno.
+- [x] Usinas físicas (carvão, óleo, gás, hidrelétrica, nuclear, eólica/solar), manutenção e segurança;
+      acidentes nucleares raros com zona de exclusão e radiação que decai; rompimento de barragens.
+
+**Cultura, espaço e tempo**
+- [x] Estúdios de cinema e de jogos, produções, lançamentos, bilheterias, vendas e prêmios.
+- [x] Agências espaciais e 13 tipos de missão, até a missão tripulada a Marte; centro espacial.
+- [x] Calendário livre (inclusive a.C.), eras predefinidas e três modos de aplicar a mudança.
+
+**Terreno, controle e apresentação**
+- [x] Mundo só de oceano, número de ilhas, ferramentas de continente, ilha, montanhas, planície, praia,
+      lago e península; neve e geleiras ajustáveis.
+- [x] Ordens de movimento com o botão direito; barcos refazem rotas quando o terreno muda.
+- [x] Som procedural com volumes separados; nomes reais, aleatórios ou do jogador.
+- [x] Notícias com hora, lugar, entidades e as 11 categorias pedidas; janela de configurações.
+- [x] Mundos salvos na 1.2 abrem com os sistemas novos inicializados (teste automático).
+
+**Limitações conhecidas (para versões futuras)**
+- O tempo é simulado por dia e por sistema (não há física da atmosfera hora a hora); o acidente
+  nuclear é um modelo de jogo, não uma simulação de reator.
+- Marcas reais de empresas não são usadas por padrão (para não atribuir falências e escândalos
+  fictícios a empresas reais); o jogador pode digitá-las na lista de nomes.
+- A densidade de rios não é uma opção separada: ela segue a umidade escolhida na criação do mundo.
+- A População Viva vale para mundos novos (um mundo clássico não vira individual no meio do jogo).
+- A missão tripulada a Marte é o limite da corrida espacial; não há colonização de outros planetas.

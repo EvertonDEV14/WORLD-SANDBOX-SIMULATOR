@@ -231,8 +231,8 @@ function assert(cond, msg) {
     return { countries: countries.length, companies: g.sim.companies.filter((c) => c.alive).length, roads: g.sim.roadEdges.length };
   });
   assert(modern.countries >= 5 && modern.companies > 0 && modern.roads > 0, `${modern.countries} países, ${modern.companies} empresas, ${modern.roads} ligações rodoviárias`);
-  const labels = ['Notícias', 'Países', 'Cidades', 'Economia mundial', 'Moedas e câmbio', 'Empresas', 'Organizações internacionais', 'Eleições', 'Ideologias', 'Relações internacionais', 'Futebol', 'Rankings', 'Favoritos', 'Regras do mundo'];
-  const cats = { 'Notícias': 'Eventos', 'Países': 'Países', 'Cidades': 'Cidades', 'Economia mundial': 'Economia', 'Moedas e câmbio': 'Economia', 'Empresas': 'Economia', 'Organizações internacionais': 'Economia', 'Eleições': 'Política', 'Ideologias': 'Política', 'Relações internacionais': 'Guerras', 'Futebol': 'Futebol', 'Rankings': 'Humanos', 'Favoritos': 'Animais', 'Regras do mundo': 'Regras' };
+  const labels = ['Notícias', 'Países', 'Cidades', 'Economia mundial', 'Moedas e câmbio', 'Empresas', 'Organizações internacionais', 'Eleições', 'Ideologias', 'Relações internacionais', 'Futebol', 'Rankings', 'Favoritos', 'Regras do mundo', 'Central meteorológica', 'Energia', 'Cinema e jogos', 'Centro espacial', 'História e calendário', 'Configurações da simulação'];
+  const cats = { 'Notícias': 'Eventos', 'Países': 'Países', 'Cidades': 'Cidades', 'Economia mundial': 'Economia', 'Moedas e câmbio': 'Economia', 'Empresas': 'Economia', 'Organizações internacionais': 'Economia', 'Eleições': 'Política', 'Ideologias': 'Política', 'Relações internacionais': 'Guerras', 'Futebol': 'Futebol', 'Rankings': 'Humanos', 'Favoritos': 'Animais', 'Regras do mundo': 'Regras', 'Central meteorológica': 'Clima', 'Energia': 'Energia', 'Cinema e jogos': 'Cultura', 'Centro espacial': 'Espaço', 'História e calendário': 'Regras', 'Configurações da simulação': 'Regras' };
   for (const label of labels) {
     const dockBtn = page.locator('.dock-btn', { hasText: cats[label] });
     if (!(await page.locator('.tray:not(.hidden) .tray-title', { hasText: cats[label] }).count())) await dockBtn.click();
@@ -303,6 +303,85 @@ function assert(cond, msg) {
   await page.waitForTimeout(150);
   await page.evaluate(() => { window.__game.layer = 'natural'; });
 
+  console.log('atualização Mundo Vivo');
+  // A war between the nearest capitals: armies are raised and march; an arrow shows who attacks whom.
+  const war = await page.evaluate(async () => {
+    const g = window.__game;
+    g.sim.config.rules.wars = true;
+    const { declareWar } = await import('/src/sim/diplomacy.ts');
+    const { warArrows } = await import('/src/sim/armies.ts');
+    const states = g.sim.polities.filter((p) => p.alive && p.stage >= 3);
+    let best = null;
+    for (const a of states) for (const b of states) {
+      if (a.id >= b.id) continue;
+      const r = g.sim.relations.get(Math.min(a.id, b.id) * 65536 + Math.max(a.id, b.id));
+      if (r && r.war) continue;
+      const ca = g.sim.settlements[a.capital];
+      const cb = g.sim.settlements[b.capital];
+      const d = g.world.dist(ca.x, ca.y, cb.x, cb.y);
+      if (!best || d < best.d) best = { a, b, d };
+    }
+    const w = declareWar(g.sim, best.a, best.b, 'teste de ponta a ponta');
+    g.stepDays(12);
+    const mine = g.sim.armies.filter((x) => x.war === w.id);
+    const cap = g.sim.settlements[best.a.capital];
+    g.camera.jumpTo(cap.x, cap.y, 6);
+    return { armies: mine.length, men: Math.round(mine.reduce((t, x) => t + x.men, 0)), arrows: warArrows(g.sim).filter((x) => x.war === w.id).length };
+  });
+  assert(war.armies >= 2 && war.men > 0, `a guerra declarada levanta exércitos dos dois lados (${war.armies} grupos, ${war.men} soldados)`);
+  assert(war.arrows >= 1, 'seta de ataque do país agressor para o defensor');
+  await page.waitForTimeout(300);
+  // Settings: the war symbols switch on and off; the sound volume changes.
+  await openWin('Regras', 'Configurações da simulação');
+  for (const [key, prop] of [['map.warArrows', 'showWarArrows'], ['map.swords', 'showWarSwords'], ['map.crowns', 'showCrowns']]) {
+    await page.locator(`input[data-setting="${key}"]`).uncheck();
+    assert((await page.evaluate((p) => window.__game[p], prop)) === false, `“${key}” desligado nas configurações`);
+    await page.locator(`input[data-setting="${key}"]`).check();
+  }
+  await page.evaluate(() => {
+    const el = document.querySelector('input[data-setting="sound.master"]');
+    el.value = '50';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  assert((await page.evaluate(() => window.__game.sound.volumes.master)) === 0.5, 'volume geral ajustado para 50%');
+  await page.locator('.modal.wide .x').click();
+  // History and calendar: any year, only the calendar.
+  await openWin('Regras', 'História e calendário');
+  await page.locator('input[data-time-mode="calendar"]').check();
+  await page.locator('input[data-time-year]').fill('1990');
+  await page.locator('[data-time-apply]').click();
+  await page.waitForTimeout(400);
+  const shown = await page.evaluate(async () => {
+    const { shownYear } = await import('/src/sim/Clock.ts');
+    return { year: shownYear(window.__game.sim.day), date: document.querySelector('.tb-date').innerText };
+  });
+  assert(shown.year === 1990 && shown.date.includes('1990'), `calendário mudou para 1990 sem mexer no mundo (${shown.date.split('\n')[0]})`);
+  await page.locator('.modal.wide .x').click();
+  // Weather: a tornado touches down, lightning strikes, storm systems move.
+  const sky = await page.evaluate(() => {
+    const g = window.__game;
+    const s = g.sim.settlements.find((x) => x && x.alive && x.urbanTiles > 0);
+    let spot = null;
+    for (let r = 2; r < 30 && !spot; r++) for (let a = 0; a < 12 && !spot; a++) {
+      const x = s.x + Math.cos(a) * r;
+      const y = s.y + Math.sin(a) * r;
+      if (g.world.landAt(x, y)) spot = { x, y };
+    }
+    const t0 = g.sim.meteo.tornadoes.length;
+    g.brushStrength = 0.6;
+    g.setTool('tornado'); g.useTool(spot.x, spot.y, false);
+    g.setTool('lightning'); g.useTool(spot.x + 1, spot.y, false);
+    g.setTool('blizzard'); g.useTool(spot.x, spot.y + 2, false);
+    g.setTool('inspect');
+    const t1 = g.sim.meteo.tornadoes.length;
+    g.stepDays(4);
+    return { added: t1 - t0, cells: g.sim.meteo.cells.length, plants: g.sim.plants.length };
+  });
+  assert(sky.added === 1 && sky.cells > 0, `tornado criado pelo poder divino e ${sky.cells} sistemas de tempo ativos`);
+  assert(sky.plants > 0, `usinas reais no mapa (${sky.plants})`);
+  await page.waitForTimeout(300);
+
   console.log('execução contínua');
   const dayBefore = await page.evaluate(() => window.__game.sim.day);
   await page.evaluate(() => { window.__game.setSpeed(4); });
@@ -311,6 +390,60 @@ function assert(cond, msg) {
   assert(run.day > dayBefore, `simulação correndo no laço principal (${Math.round(run.rate)} dias/s neste ambiente de software)`);
   await page.evaluate(() => { window.__game.setSpeed(0); window.__game.stop(); });
   if (OUT) await page.screenshot({ path: OUT, timeout: 120000 });
+
+  console.log('população viva');
+  await page.goto(URL + '/?auto=1&seed=4242&w=512&era=11&living=1&per=800&speed=0&quality=0');
+  await page.waitForFunction(() => window.__game || window.__error, null, { timeout: 300000 });
+  assert(!(await page.evaluate(() => window.__error)), 'mundo com População Viva iniciou sem erro');
+  const lv = await page.evaluate(() => {
+    const g = window.__game;
+    g.stepDays(20);
+    const countries = g.sim.polities.filter((p) => p.alive && p.stage >= 3).length;
+    return { on: g.sim.config.living.enabled, people: g.sim.people.count, countries };
+  });
+  assert(lv.on && lv.people > 1000 && lv.countries >= 3, `${lv.people} habitantes individuais em ${lv.countries} países`);
+  await openWin('Humanos', 'População individual');
+  assert((await page.locator('.modal.wide .panel-body').innerText()).length > 100, 'janela da população individual com o que cada um faz');
+  await page.locator('.modal.wide .x').click();
+  // Strategy-style orders: ten people picked and sent to a point walk there.
+  const order = await page.evaluate(() => {
+    const g = window.__game;
+    const sim = g.sim;
+    const s = sim.settlements.find((x) => x && x.alive && x.members.length > 40);
+    const picked = s.members.filter((i) => sim.people.squad[i] === 0 && sim.people.travelTo[i] === 0).slice(0, 10);
+    g.setPicked(picked.map((i) => sim.people.uid[i]));
+    let to = null;
+    for (let r = 8; r < 40 && !to; r += 2) for (let a = 0; a < 16 && !to; a++) {
+      const x = s.x + Math.cos(a * 0.4) * r;
+      const y = s.y + Math.sin(a * 0.4) * r;
+      if (g.world.landAt(x, y) && g.world.landAt(x + 1, y) && g.world.landAt(x, y + 1)) to = { x, y };
+    }
+    const ok = g.orderPicked(to.x, to.y);
+    const going = picked.filter((i) => sim.people.travelTo[i] > 0).length;
+    g.stepDays(30);
+    return { ok, going };
+  });
+  assert(order.ok && order.going >= 5, `ordem de movimento: ${order.going} de 10 pessoas a caminho`);
+
+  console.log('mundo oceano');
+  await page.goto(URL + '/?auto=1&seed=4242&w=512&ocean=1&groups=0&speed=0&quality=0');
+  await page.waitForFunction(() => window.__game || window.__error, null, { timeout: 300000 });
+  const ocean = await page.evaluate(() => {
+    const g = window.__game;
+    const w = g.world;
+    const land = () => {
+      let n = 0;
+      for (let i = 0; i < w.w * w.h; i++) if (!w.isWater(i)) n++;
+      return n / (w.w * w.h);
+    };
+    const l0 = land();
+    g.brushRadius = 20; g.brushStrength = 0.8;
+    g.setTool('continent'); g.useTool(w.w / 2, w.h / 2, false);
+    g.setTool('inspect');
+    return { l0, l1: land() };
+  });
+  assert(ocean.l0 < 0.01, `o mundo começa só com oceano (${(ocean.l0 * 100).toFixed(2)}% de terra)`);
+  assert(ocean.l1 > ocean.l0 + 0.01, `o poder “Criar continente” ergueu ${(100 * (ocean.l1 - ocean.l0)).toFixed(1)}% do planeta`);
 
   await browser.close();
   if (errors.length > 0) {

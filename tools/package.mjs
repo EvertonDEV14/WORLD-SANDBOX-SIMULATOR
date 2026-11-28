@@ -137,6 +137,19 @@ COMO COMEÇAR
   com capital, estados e fronteiras. Use os botões de velocidade no alto para acelerar o tempo.
   Esc ou o botão direito do mouse voltam a "Observar".
 
+NOVIDADES DA VERSÃO 1.3 — MUNDO VIVO
+
+  População Viva (cada habitante um indivíduo com rotina, viagens e fugas; escolha ao criar o
+  mundo), guerras com exércitos que marcham até as fronteiras, setas de ataque, coroa dos
+  governantes e espadas cruzadas (liga e desliga nas Configurações), tempo dinâmico com chuva,
+  tempestades, raios, nevascas, ciclones e tornados, central meteorológica, usinas hidrelétricas e
+  nucleares com acidentes raros, cinema e jogos eletrônicos, corrida espacial até Marte, calendário
+  livre e mudança de era, mundo só de oceano com ferramentas para criar continentes, ilhas,
+  montanhas, praias, lagos e penínsulas, ordens de movimento com o botão direito, som do mundo,
+  nomes reais ou da sua lista e notícias com hora e lugar. Janelas novas: "Central
+  meteorológica", "Energia", "Cinema e jogos", "Centro espacial", "População individual",
+  "História e calendário" e "Configurações da simulação". Mundos salvos na 1.2 continuam abrindo.
+
 NOVIDADES DA VERSÃO 1.2
 
   Cidades orgânicas de até 100 mil habitantes, minerais no solo e mineração, eletricidade

@@ -32,9 +32,9 @@ export function yearShown(day: number): string {
   return yearText(shownYear(day));
 }
 
-/** "1.500", "476 a.C." */
+/** "1500", "476 a.C." (years are written without a thousands separator). */
 export function yearText(y: number): string {
-  return y <= 0 ? `${(1 - y).toLocaleString('pt-BR')} a.C.` : y.toLocaleString('pt-BR');
+  return y <= 0 ? `${1 - y} a.C.` : String(y);
 }
 
 export function monthOf(day: number): number {
@@ -53,8 +53,15 @@ export function yearFrac(day: number): number {
   return (((day % DAYS_PER_YEAR) + DAYS_PER_YEAR) % DAYS_PER_YEAR) / DAYS_PER_YEAR;
 }
 
+/** "de 1990", "de 500 a.C.", "do ano 12" — a year after a noun ("a Copa do Mundo de 1990"). */
+export function ofYear(y: number): string {
+  return `${y >= 1000 || y <= 0 ? 'de' : 'do ano'} ${yearText(y)}`;
+}
+
+/** "17 de fevereiro de 1990", "3 de maio de 500 a.C.", "9 de junho do ano 12". */
 export function formatDate(day: number): string {
-  return `${dayOfMonth(day)} de ${MONTH_NAMES[monthOf(day)]} do ano ${yearText(shownYear(day))}`;
+  const y = shownYear(day);
+  return `${dayOfMonth(day)} de ${MONTH_NAMES[monthOf(day)]} ${ofYear(y)}`;
 }
 
 export function formatYear(day: number): string {

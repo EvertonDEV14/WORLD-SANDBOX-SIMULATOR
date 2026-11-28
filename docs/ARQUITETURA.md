@@ -90,7 +90,7 @@ por dia seja constante:
 
 | Ritmo | O que roda |
 | --- | --- |
-| diário | chegada de grupos em viagem, propagação de incêndios, navios de expedições (`expeditions.ts`), cotações das moedas (`currency.ts`), rodadas e Copa do Mundo (`football.ts`) |
+| diário | chegada de grupos em viagem, propagação de incêndios, navios de expedições (`expeditions.ts`, com nova rota quando o terreno muda), cotações das moedas (`currency.ts`), rodadas e Copa do Mundo (`football.ts`), sistemas de tempo, raios e tornados (`meteo.ts`; boletins a cada 2 dias), exércitos em guerra (`armies.ts`), População Viva (`living.ts`: decisões escalonadas, viagens que terminam, fugas e retornos) |
 | a cada 30 dias, por pessoa | `life.ts`: comer, saúde, morte, gravidez/parto, ofício, ânimo |
 | a cada 30 dias, por povoado | `economy.ts` (produção, consumo, construção, plano de trabalho), `research.ts`, mudança de acampamento, epidemia |
 | anual, por povoado | território e bacia de recursos, casamentos, amizades, liderança, domesticação, fixação, divisão do povoado |
@@ -98,10 +98,13 @@ por dia seja constante:
 | anual, por país | `politics.ts` (capital, forma de governo, moeda, sucessão), `provinces.ts` (estados e governadores), `roads.ts` (planejamento de estradas e ferrovias) |
 | mensal, por povoado | `power.ts` (eletrificação), `mining.ts` (minas e minério), `food.ts` (alimentos processados) |
 | mensal, mundo | `companies.ts` (mercados e empresas), `business.ts` (vida das empresas e notícias), `equipment.ts` (equipamentos), `econ.ts` (mercado de alimentos, contas nacionais, emprego, câmbio, migração), `currency.ts` (bancos centrais, uniões monetárias), `countryPoliticsMonthly` (aprovação, agitação, leis, eleições) |
-| mensal, mundo (dia 22) | `diplomacy.ts` (opiniões, acordos, alianças, guerras e batalhas), `crises.ts` (protestos, escândalos, atentados, desastres industriais) |
+| mensal, mundo (dia 3) | `energy.ts`: usinas (manutenção, segurança, combustível, acidentes raros, barragens) |
+| mensal, mundo (dia 16) | `media.ts`: estúdios, produções e lançamentos de filmes e jogos |
+| mensal, mundo (dia 19) | `space.ts`: agências, orçamento, planejamento e lançamento de missões |
+| mensal, mundo (dia 22) | `diplomacy.ts` (opiniões, acordos, alianças, declarações de guerra, cercos, capitulação, paz), `crises.ts` (protestos, escândalos, atentados, desastres industriais) |
 | a cada 2 / 5 dias | construção da próxima estrada (A*); faixa da varredura de regeneração florestal (`nature.ts`) |
 | diário | `animals.ts`: um décimo dos animais age (pastar, migrar, procriar, caçar) |
-| anual, mundo | fundação e estratégia das empresas (`companies.ts`, `business.ts`), ideologias (`ideology.ts`), organizações internacionais (`orgs.ts`), histórico das moedas, futebol (difusão, clubes, sedes de Copa — `football.ts`), Olimpíadas, rankings, reservas naturais, aquecimento global, expedições e migração pelo mar |
+| anual, mundo | fundação e estratégia das empresas (`companies.ts`, `business.ts`), ideologias (`ideology.ts`), organizações internacionais (`orgs.ts`), histórico das moedas, futebol (difusão, clubes, sedes de Copa — `football.ts`), Olimpíadas, rankings, reservas naturais, aquecimento global, expedições e migração pelo mar, decaimento da radiação (`energy.ts`), prêmios de cinema e jogos (`media.ts`), balanço da corrida espacial (`space.ts`) |
 
 ### Os sistemas do documento de visão
 
@@ -139,6 +142,18 @@ por dia seja constante:
 | Vida das empresas, sedes e unidades | `business.ts` (+ desenho em `app/Movers.ts`, arte em `render/pixelart.ts`) |
 | Futebol | `football.ts`, `footballPlayers.ts` (elenco em colunas), janela em `ui/football.ts` |
 | Rankings de humanos | `rankings.ts`, janela e retratos em `ui/rankings.ts` |
+| População Viva (indivíduos com plano diário) | `living.ts` (+ `People.ts`: viagens, `fledFrom`; janela em `ui/livingUi.ts`) |
+| Exércitos, frentes, setas de ataque | `armies.ts` (+ `diplomacy.ts`; desenho em `app/Game.ts` e `app/Movers.ts`) |
+| Tempo dinâmico, tornados, central meteorológica | `meteo.ts` (+ janela em `ui/meteoUi.ts`, neve em `render/shaders/terrain.ts`) |
+| Usinas, acidentes nucleares, radiação | `energy.ts` (+ `power.ts`; janela em `ui/energyUi.ts`) |
+| Cinema e jogos eletrônicos | `media.ts` (+ janela em `ui/mediaUi.ts`) |
+| Corrida espacial | `space.ts` (+ janela em `ui/spaceUi.ts`, foguetes em `app/Game.ts`) |
+| Calendário, eras e modos de transição | `timeline.ts`, `Clock.ts` (`CALENDAR.offset`, só exibição), janela em `ui/timeUi.ts` |
+| Ferramentas de terreno, mundo oceano, geleiras | `powers.ts` (`stampTerrain`, `drownWorld`, `meltIce`) |
+| Ordens de movimento (botão direito) | `sandbox.ts` (`orderMove`) + `living.ts` (caminhada, barcos, fundação no destino) |
+| Nomes reais, aleatórios ou do jogador | `naming.ts` (lido por `politics.ts`, `Simulation.ts`, `companies.ts`, `football.ts`) |
+| Som do mundo | `app/Audio.ts` (Web Audio procedural; o jogo informa o ambiente da câmera a cada quadro) |
+| Configurações da simulação | `ui/settings.ts` (definições registradas por cada módulo) |
 
 ### Níveis de detalhe da população
 
@@ -157,6 +172,12 @@ por dia seja constante:
 Mesma semente e mesmas ações → mesma história (coberto por teste). O salvamento (`save.ts`) grava a
 árvore de objetos em JSON e os *typed arrays* em binário, num único blob; carregar e continuar produz
 exatamente a mesma linha do tempo que não ter salvo (também coberto por teste).
+
+Os sistemas da natureza que podem ser desligados pelo jogador (tempo, usinas) usam um gerador
+próprio (`sim.natureRng`), para que ligar ou desligar tornados não mude o resto da história.
+Campos novos entram no salvamento com valor padrão na leitura: um mundo salvo na 1.2 abre na 1.3
+com o tempo vazio, as usinas criadas a partir das contadas em cada cidade e as configurações novas
+nos valores padrão (`tests/compat.test.ts`).
 
 ## 5. Renderização (`render/`)
 
@@ -204,6 +225,14 @@ exatamente a mesma linha do tempo que não ter salvo (também coberto por teste)
 - Mundo Moderno (planeta 1.024 × 512, 22 países, 310 cidades, 20 milhões de habitantes, 12 mil
   indivíduos): ~1 s por ano simulado no Node. Planeta grande (2.048 × 1.024, 40 países, 633 cidades,
   76 milhões de habitantes, 25 mil indivíduos): ~3 s por ano.
+
+- Versão 1.3, com tempo dinâmico, usinas, exércitos, cinema e jogos e corrida espacial ligados
+  (Node, código empacotado): Era Contemporânea em planeta 1.024 × 512, ~180–220 dias por segundo;
+  planeta grande 2.048 × 1.024, ~100 dias por segundo; População Viva em 1.024 × 512 com 11 mil
+  indivíduos, ~120–140 dias por segundo. No perfil de CPU nenhum dos sistemas novos aparece entre as
+  25 funções mais caras: a População Viva decide no máximo uma vez por dia por pessoa (escalonado) e
+  as posições durante o dia saem do plano, sem simulação hora a hora; o tempo atua por sistema de
+  tempo, não por *tile*; exércitos são grupos (com os soldados desenhados apenas quando à vista).
 
 ## 7. Distribuição (`launcher/`, `tools/package.mjs`)
 
