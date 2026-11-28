@@ -556,8 +556,8 @@ export function topPolities(sim: Simulation, limit: number): { id: number; name:
 }
 
 /** Technologies with the year they first appeared anywhere. */
-export function techTimeline(sim: Simulation): { name: string; area: string; year: number; effect: string; era: string }[] {
-  return TECHS.map((t) => ({ name: t.name, area: t.area, year: sim.firstTech[t.id] > 0 ? shownYear(sim.firstTech[t.id] - 1) : 0, effect: t.effect, era: ERA_NAMES[t.era] }));
+export function techTimeline(sim: Simulation): { name: string; area: string; known: boolean; year: number; effect: string; era: string }[] {
+  return TECHS.map((t) => ({ name: t.name, area: t.area, known: sim.firstTech[t.id] > 0, year: sim.firstTech[t.id] > 0 ? shownYear(sim.firstTech[t.id] - 1) : 0, effect: t.effect, era: ERA_NAMES[t.era] }));
 }
 
 export { MEM_SLOTS, Job };

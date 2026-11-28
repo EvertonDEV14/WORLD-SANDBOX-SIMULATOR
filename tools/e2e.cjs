@@ -352,10 +352,8 @@ function assert(cond, msg) {
   await page.locator('input[data-time-year]').fill('1990');
   await page.locator('[data-time-apply]').click();
   await page.waitForTimeout(400);
-  const shown = await page.evaluate(async () => {
-    const { shownYear } = await import('/src/sim/Clock.ts');
-    return { year: shownYear(window.__game.sim.day), date: document.querySelector('.tb-date').innerText };
-  });
+  // Read from the game itself (a module imported here could be a separate copy after hot reloads).
+  const shown = await page.evaluate(() => ({ year: window.__game.sim.year + window.__game.sim.yearOffset, date: document.querySelector('.tb-date').innerText }));
   assert(shown.year === 1990 && shown.date.includes('1990'), `calendário mudou para 1990 sem mexer no mundo (${shown.date.split('\n')[0]})`);
   await page.locator('.modal.wide .x').click();
   // Weather: a tornado touches down, lightning strikes, storm systems move.

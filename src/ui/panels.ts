@@ -1,4 +1,4 @@
-import { formatDate } from '../sim/Clock';
+import { formatDate, yearText } from '../sim/Clock';
 import {
   personInfo, polityInfo, settlementInfo, settlementPeople, techTimeline, tileInfo, topPolities, topSettlements, worldSummary,
   type Ref,
@@ -288,7 +288,7 @@ export function worldPanel(sim: Simulation, tab: number): string {
   } else if (tab === 3) {
     html += '<table class="tbl"><tr><th>Tecnologia</th><th>Área</th><th>Era</th><th class="r">Primeira vez</th></tr>';
     for (const t of techTimeline(sim)) {
-      html += `<tr class="${t.year ? '' : 'pending'}"><td>${esc(t.name)}<br><span class="note">${esc(t.effect)}</span></td><td>${esc(t.area)}</td><td>${esc(t.era)}</td><td class="r">${t.year ? 'ano ' + num(t.year) : '—'}</td></tr>`;
+      html += `<tr class="${t.known ? '' : 'pending'}"><td>${esc(t.name)}<br><span class="note">${esc(t.effect)}</span></td><td>${esc(t.area)}</td><td>${esc(t.era)}</td><td class="r">${t.known ? 'ano ' + yearText(t.year) : '—'}</td></tr>`;
     }
     html += '</table>';
     html += `<p class="note" style="margin-top:12px">Eras posteriores previstas no projeto e ainda não implementadas: ${FUTURE_ERAS.join(', ')}.</p>`;

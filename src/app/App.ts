@@ -1,5 +1,5 @@
 import { hashString } from '../core/rng';
-import { CALENDAR } from '../sim/Clock';
+import { CALENDAR, yearText } from '../sim/Clock';
 import { setCalendarYear, startYearOfEra } from '../sim/timeline';
 import { seedWildlife } from '../sim/animals';
 import { bootstrapEraAsync } from '../sim/bootstrap';
@@ -326,7 +326,7 @@ export class App {
             h(
               'div',
               { class: 'save-row' },
-              h('div', { class: 'grow' }, h('b', null, m.name), h('small', null, `Ano ${num(m.year)} · ${compact(m.population)} pessoas · ${m.width} × ${m.width / 2} · salvo em ${new Date(m.savedAt).toLocaleString('pt-BR')}`)),
+              h('div', { class: 'grow' }, h('b', null, m.name), h('small', null, `Ano ${yearText(m.year)} · ${compact(m.population)} pessoas · ${m.width} × ${m.width / 2} · salvo em ${new Date(m.savedAt).toLocaleString('pt-BR')}`)),
               h('button', {
                 class: 'btn small',
                 onclick: () => {
