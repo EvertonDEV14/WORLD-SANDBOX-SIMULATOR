@@ -8,6 +8,7 @@ import {
 import { NAME_STYLES, makePlaceName } from './names';
 import { PFlag } from './People';
 import type { Simulation } from './Simulation';
+import { chosenName, leaderName } from './naming';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
 import { T, hasTrait, leadBonus, rulerApproval } from './traits';
@@ -41,7 +42,7 @@ export function createPolity(sim: Simulation, s: Settlement, name?: string): Pol
   const color = polityColor(id);
   const polity: Polity = {
     id,
-    name: name ?? makePlaceName(style, sim.rng),
+    name: name ?? chosenName(sim, 'countries', style.key) ?? makePlaceName(style, sim.rng),
     color,
     capital: s.id,
     culture: s.culture,
@@ -227,6 +228,11 @@ export function setRuler(sim: Simulation, p: Polity, slot: number, reason: strin
   if (cap && people.settlement[slot] !== cap.id) sim.movePerson(slot, cap, true);
   p.ruler = people.uid[slot];
   p.rulerSince = sim.day;
+  // Leaders named from the player's list.
+  if (!sim.customNames.has(p.ruler)) {
+    const custom = leaderName(sim);
+    if (custom) sim.customNames.set(p.ruler, custom);
+  }
   p.terms = 1;
   people.flags[slot] |= PFlag.RULER | PFlag.NOTABLE;
   if (p.gov === Gov.MONARCHY) {

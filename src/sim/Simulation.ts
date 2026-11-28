@@ -15,6 +15,7 @@ import { computeCountryNeighbors, diplomacyMonthly, endWarsOf, warStatus, warsMo
 import { armiesDaily, armyPosition, type ArmyGroup } from './armies';
 import { emptyMedia, mediaMonthly, mediaYearly, type MediaState } from './media';
 import { emptySpace, spaceMonthly, spaceYearly, type SpaceState } from './space';
+import { DEFAULT_NAMING, chosenName, type NamingConfig } from './naming';
 import { plantsMonthly, radiationAt, radiationYearly, type PowerPlant, type RadiationZone } from './energy';
 import { DEFAULT_WEATHER, emptyMeteo, meteoDaily, meteoNews, stormAtPoint, tornadoDanger, type MeteoState, type WeatherConfig } from './meteo';
 import { countryEconomyMonthly, economyYearEnd, worldMarketsMonthly } from './econ';
@@ -66,6 +67,8 @@ export interface SimConfig {
   living: LivingConfig;
   /** Dynamic weather (meteo.ts): what may form, how often and how strong. */
   weather: WeatherConfig;
+  /** How new countries, cities, leaders, companies and clubs are named (naming.ts). */
+  names: NamingConfig;
 }
 
 export interface LivingConfig {
@@ -88,6 +91,7 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
   rules: { ...DEFAULT_RULES },
   living: { ...DEFAULT_LIVING },
   weather: { ...DEFAULT_WEATHER },
+  names: { mode: 'auto', lists: { countries: [], cities: [], leaders: [], companies: [], clubs: [] } },
 };
 
 /** Fills in settings missing from configurations saved by older versions. */
@@ -99,6 +103,7 @@ export function normalizeConfig(c: Partial<SimConfig>): SimConfig {
     rules: { ...DEFAULT_RULES, ...(c.rules ?? {}) },
     living: { ...DEFAULT_LIVING, ...(c.living ?? {}) },
     weather: { ...DEFAULT_WEATHER, ...(c.weather ?? {}) },
+    names: { ...DEFAULT_NAMING, ...(c.names ?? {}), lists: { ...DEFAULT_NAMING.lists, ...(c.names?.lists ?? {}) } },
   };
 }
 
@@ -184,6 +189,8 @@ export class Simulation {
   hazards: Hazards = NO_HAZARDS;
   /** Weather systems, tornadoes and lightning (meteo.ts). */
   meteo: MeteoState = emptyMeteo();
+  /** Names already given by the player's naming mode (naming.ts), so none repeats. */
+  namesUsed: string[] = [];
   /** Years added to the simulation's own count to make the calendar the player chose (timeline.ts). */
   yearOffset = 0;
   /** Space agencies, their missions and the world firsts (space.ts). */
@@ -290,6 +297,7 @@ export class Simulation {
     // Each world owns its settings (never the shared defaults).
     (this.config as { living: LivingConfig }).living = { ...DEFAULT_LIVING, ...(this.config.living ?? {}) };
     (this.config as { weather: WeatherConfig }).weather = { ...DEFAULT_WEATHER, ...(this.config.weather ?? {}) };
+    (this.config as { names: NamingConfig }).names = { ...DEFAULT_NAMING, ...(this.config.names ?? {}), lists: { ...DEFAULT_NAMING.lists, ...(this.config.names?.lists ?? {}) } };
     // A new world starts with the plain calendar (loading a save restores its own).
     CALENDAR.offset = 0;
     // What people feel around them: storms to shelter from, tornadoes to flee.
@@ -584,7 +592,7 @@ export class Simulation {
     s.urbanScale = this.config.living.enabled ? LIVING_URBAN_SCALE : 1;
     const style = NAME_STYLES[this.cultures[culture].style];
     // Avoid duplicate names among living settlements.
-    let name = makePlaceName(style, this.rng);
+    let name = chosenName(this, 'cities', style.key) ?? makePlaceName(style, this.rng);
     for (let tries = 0; tries < 6 && this.settlements.some((o) => o && o.alive && o.name === name); tries++) name = makePlaceName(style, this.rng);
     s.name = name;
     s.placeId = this.placeNames.length;

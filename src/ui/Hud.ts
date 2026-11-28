@@ -248,7 +248,10 @@ export class Hud {
     container.appendChild(this.root);
     game.onSelect = (sel) => this.onSelection(sel);
     game.onToast = (msg) => this.toast(msg);
-    game.onToolUsed = () => this.syncTools();
+    game.onToolUsed = () => {
+      this.syncTools();
+      game.sound.click('tool');
+    };
     this.timer = window.setInterval(() => this.refresh(), 250);
     this.refresh();
   }
@@ -406,7 +409,10 @@ export class Hud {
     const chk = (label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement => {
       const input = h('input', { type: 'checkbox' });
       input.checked = get();
-      input.addEventListener('change', () => set(input.checked));
+      input.addEventListener('change', () => {
+        set(input.checked);
+        g.saveDisplay();
+      });
       return h('label', { class: 'chk' }, input, label);
     };
     m.append(
@@ -1048,11 +1054,16 @@ export class Hud {
       if (out) out.textContent = convertText(this.game.sim, conv);
     };
     const onSetting = (e: Event): void => {
-      const t = e.target as HTMLInputElement | HTMLSelectElement;
+      const t = e.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
       if (!t.dataset || t.dataset.setting === undefined) return;
       const label = applySetting(this.game, t);
       const val = body.querySelector<HTMLElement>(`[data-setting-val="${t.dataset.setting}"]`);
       if (val && label !== null) val.textContent = label;
+      // The naming mode shows or hides the lists.
+      if (t.dataset.setting === 'names.mode' && e.type === 'change') {
+        this.worldHtml = '';
+        this.refreshWindow(true);
+      }
     };
     body.addEventListener('change', (e) => {
       const t = e.target as HTMLInputElement;

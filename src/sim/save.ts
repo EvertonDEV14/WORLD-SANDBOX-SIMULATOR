@@ -205,6 +205,7 @@ export function saveGame(sim: Simulation, name: string): Uint8Array {
       media: sim.media,
       space: sim.space,
       yearOffset: sim.yearOffset,
+      namesUsed: sim.namesUsed,
     },
   };
   return pack(state);
@@ -300,6 +301,7 @@ export function loadGame(bytes: Uint8Array): { sim: Simulation; meta: SaveMeta }
   if (d.space) sim.space = { ...emptySpace(), ...(d.space as Partial<SpaceState>) };
   // The calendar the player chose.
   sim.yearOffset = (d.yearOffset as number) ?? 0;
+  sim.namesUsed = arr('namesUsed');
   CALENDAR.offset = sim.yearOffset;
   ensurePlants(sim, (s) => plantKind(sim, s));
   if (d.animals) sim.animals = Animals.deserialize(d.animals as Record<string, unknown>);

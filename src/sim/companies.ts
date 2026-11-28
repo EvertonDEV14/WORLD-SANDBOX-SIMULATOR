@@ -4,6 +4,7 @@ import { relKey, type Polity } from './country';
 import { NAME_STYLES, familyNameFor, makePlaceName } from './names';
 import { PFlag } from './People';
 import type { Simulation } from './Simulation';
+import { chosenName } from './naming';
 import type { Settlement } from './Settlement';
 import { Tech, eraOf } from './tech';
 import { countryProductivity } from './econ';
@@ -181,6 +182,8 @@ function coined(sim: Simulation): string {
 
 function companyName(sim: Simulation, def: SectorDef, p: Polity, hq: Settlement, founder: number): string {
   const style = NAME_STYLES[sim.cultures[p.culture].style];
+  const chosen = chosenName(sim, 'companies', style.key);
+  if (chosen) return chosen;
   const fam = founder >= 0 ? familyNameFor(style, sim.people.family[founder], false) : familyNameFor(style, sim.rng.int(style.family.length), false);
   for (let tries = 0; tries < 6; tries++) {
     const pattern = sim.rng.pick(def.names);

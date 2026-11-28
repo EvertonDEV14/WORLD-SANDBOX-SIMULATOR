@@ -11,10 +11,11 @@ import { addSpring, applyBrush, createVillage, nearestSettlement, scatterMineral
 import { erasePerson, eraseSettlement, isNation, orderMove, relocatePeople, spawnHuman, batchPoints } from '../sim/sandbox';
 import { saveGame } from '../sim/save';
 import type { Simulation } from '../sim/Simulation';
-import { Tech } from '../sim/tech';
+import { Tech, eraOf } from '../sim/tech';
 import { flagImage } from '../ui/flags';
 import { ArmyMode, atWar, warArrows, type WarArrow } from '../sim/armies';
-import { Sky, snowVisibility, spawnSystem, spawnTornado, strikeLightning } from '../sim/meteo';
+import { Sky, snowVisibility, spawnSystem, spawnTornado, stormAtPoint, strikeLightning } from '../sim/meteo';
+import { SoundScape, type SoundEnv } from './Audio';
 import { radiationAt } from '../sim/energy';
 import { satellitesInOrbit } from '../sim/space';
 import { PFlag } from '../sim/People';
@@ -77,6 +78,30 @@ export class Game {
   showWeather = true;
   /** Exclusion zones of nuclear accidents. */
   showRadiation = true;
+  /** Map symbols and layers the player chose, kept in this browser. */
+  saveDisplay(): void {
+    try {
+      localStorage.setItem('ws-display', JSON.stringify({ showWarArrows: this.showWarArrows, showCrowns: this.showCrowns, showWarSwords: this.showWarSwords, showWeather: this.showWeather, showRadiation: this.showRadiation, showBorders: this.showBorders, showClouds: this.showClouds, showLabels: this.showLabels, dayNight: this.dayNight }));
+    } catch {
+      // Storage blocked: the choice lasts this session only.
+    }
+  }
+
+  private loadDisplay(): void {
+    try {
+      const raw = localStorage.getItem('ws-display');
+      if (!raw) return;
+      const d = JSON.parse(raw) as Record<string, unknown>;
+      for (const k of ['showWarArrows', 'showCrowns', 'showWarSwords', 'showWeather', 'showRadiation', 'showBorders', 'showClouds', 'showLabels', 'dayNight'] as const) if (typeof d[k] === 'boolean') this[k] = d[k] as boolean;
+    } catch {
+      // Defaults then.
+    }
+  }
+
+  /** The sound of the world (procedural, Web Audio). */
+  readonly sound = new SoundScape();
+  private soundTimer = 0;
+  private camNight = 0;
   showCrowns = true;
   showWarSwords = true;
   selection: Selection | null = null;
@@ -148,6 +173,7 @@ export class Game {
     this.resize();
     this.camera.fit();
     this.attachInput();
+    this.loadDisplay();
   }
 
   // ───────────────────────────── lifecycle ─────────────────────────────
@@ -306,6 +332,11 @@ export class Game {
       }
     }
     const camNight = night(this.camera.x, this.camera.y);
+    this.camNight = camNight;
+    if (now - this.soundTimer > 220) {
+      this.soundTimer = now;
+      this.sound.update(this.soundEnv());
+    }
     const pixLight: [number, number, number] = [1.0 - 0.72 * camNight, 1.0 - 0.68 * camNight, 1.0 - 0.5 * camNight];
     let cursor: { x: number; y: number; radius: number; alpha: number } | null = null;
     if (this.cursor.inside && this.tool !== 'inspect') {
@@ -347,6 +378,90 @@ export class Game {
   }
 
   // ───────────────────────────── view helpers ─────────────────────────────
+
+  /** What the camera sees, for the sound of the world. */
+  private soundEnv(): SoundEnv {
+    const cam = this.camera;
+    const world = this.world;
+    const sim = this.sim;
+    const r = Math.min(cam.halfW(), 40) * 0.4;
+    let land = 0;
+    let water = 0;
+    let forest = 0;
+    let river = 0;
+    for (let k = 0; k < 9; k++) {
+      const x = cam.x + ((k % 3) - 1) * r;
+      const y = clamp(cam.y + (Math.floor(k / 3) - 1) * r, 0, world.h - 1);
+      const i = world.idx(Math.floor(mod(x, world.w)), Math.floor(y));
+      if (world.isWater(i)) water++;
+      else {
+        land++;
+        forest += world.forest(i);
+        if (world.river[i * 2 + 1] > 60) river++;
+      }
+    }
+    // Weather overhead.
+    let rain = 0;
+    let snow = 0;
+    for (const c of sim.meteo.cells) {
+      const d = world.dist(c.x, c.y, cam.x, cam.y);
+      if (d >= c.radius) continue;
+      const f = c.intensity * (1 - d / c.radius);
+      if (c.kind === Sky.SNOW || c.kind === Sky.BLIZZARD) snow = Math.max(snow, f);
+      else if (c.kind !== Sky.WIND) rain = Math.max(rain, f);
+    }
+    // Towns, armies, fires and tornadoes in view.
+    let pop = 0;
+    let era = 0;
+    let building = 0;
+    for (const s of sim.settlements) {
+      if (!s || !s.alive || !cam.isVisible(s.x, s.y, 2)) continue;
+      pop += s.population() * s.urbanScale;
+      const e = eraOf(s.tech);
+      if (e > era) era = e;
+      if (s.damage > 0.02) building++;
+    }
+    const close = clamp((cam.zoom - 6) / 40, 0, 1);
+    const crowd = clamp((Math.log10(1 + pop) / 6) * close, 0, 1);
+    let battles = 0;
+    let gunpowder = false;
+    for (const g of sim.armies) {
+      if ((g.mode === ArmyMode.BATTLE || g.mode === ArmyMode.SIEGE) && cam.isVisible(g.x, g.y, 3)) {
+        battles++;
+        const pol = sim.polities[g.country];
+        const capital = pol ? sim.settlements[pol.capital] : null;
+        if (capital && capital.tech[Tech.GUNPOWDER]) gunpowder = true;
+      }
+    }
+    let fires = 0;
+    let n = 0;
+    for (const i of sim.fires.keys()) {
+      if (n++ > 400) break;
+      if (cam.isVisible(i % world.w, Math.floor(i / world.w), 1)) fires++;
+    }
+    let tornado = 0;
+    for (const t of sim.meteo.tornadoes) if (t.alive) tornado = Math.max(tornado, clamp(1 - world.dist(t.x, t.y, cam.x, cam.y) / Math.max(8, cam.halfW()), 0, 1));
+    return {
+      zoom: cam.zoom,
+      land: land / 9,
+      coast: land > 0 && water > 0 ? 1 : 0,
+      forest: land > 0 ? forest / land : 0,
+      river: river > 0 ? 1 : 0,
+      night: this.camNight,
+      rain,
+      storm: stormAtPoint(sim, cam.x, cam.y),
+      snow,
+      crowd,
+      traffic: era >= 9 ? crowd : 0,
+      industry: era >= 9 ? crowd * 0.7 : 0,
+      era,
+      battles,
+      gunpowder,
+      fires: Math.min(10, fires),
+      building: Math.min(5, building) * close,
+      tornado,
+    };
+  }
 
   /** Sends the picked people to a point (walking in a living world). Returns true if anyone went. */
   orderPicked(x: number, y: number): boolean {
@@ -545,6 +660,13 @@ export class Game {
         if (this.sim.day - e.day > 40) continue;
         start = now;
         this.effectStart.set(e.id, start);
+        // What it sounds like, if it happens in view.
+        if (this.camera.isVisible(e.x, e.y, e.radius + 4)) {
+          if (e.kind === 'meteor' || e.kind === 'eruption') this.sound.boom(e.kind === 'meteor' ? 1.4 : 1);
+          else if (e.kind === 'quake') this.sound.rumble();
+          else if (e.kind === 'launch') this.sound.roar();
+          else if (e.kind === 'battle' && this.camera.zoom < 30) this.sound.boom(0.4);
+        }
         if (this.effectStart.size > 200) {
           const firstKey = this.effectStart.keys().next().value;
           if (firstKey !== undefined) this.effectStart.delete(firstKey);
@@ -808,6 +930,10 @@ export class Game {
           if (!(fast || minute < 0 || local >= minute)) continue;
           start = tsec + (fast ? (k / 3) * 0.05 : 0);
           this.strikeSeen.set(k, start);
+          if (cam.isVisible(x, y, 30)) {
+            const d = this.world.dist(x, y, cam.x, cam.y) / Math.max(10, cam.halfW() * 1.5);
+            if (!fast || k % 9 === 0) this.sound.thunder(Math.min(1, d));
+          }
         }
         const age = tsec - start;
         if (age < 0 || age > 0.35 || !cam.isVisible(x, y, 2)) continue;
@@ -1795,6 +1921,7 @@ export class Game {
     c.style.touchAction = 'none';
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('pointerdown', (e) => {
+      this.sound.unlock();
       c.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.pointers.size === 2) {
@@ -1972,6 +2099,7 @@ export class Game {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    this.sound.unlock();
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
     const k = e.key.toLowerCase();
@@ -1994,6 +2122,7 @@ export class Game {
 
   dispose(): void {
     this.stop();
+    this.sound.dispose();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
   }

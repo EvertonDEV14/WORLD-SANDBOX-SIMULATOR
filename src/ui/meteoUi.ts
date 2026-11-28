@@ -147,6 +147,10 @@ registerSettings([
   {
     key: 'map.weather', group: 'Clima e tempo', label: 'Mostrar o tempo no mapa', kind: 'bool',
     hint: 'Nuvens dos sistemas, chuva, neve, raios e tornados desenhados sobre o mapa.',
-    get: (g) => g.showWeather, set: (g, v) => (g.showWeather = !!v),
+    get: (g) => g.showWeather,
+    set: (g, v) => {
+      g.showWeather = !!v;
+      g.saveDisplay();
+    },
   },
 ]);

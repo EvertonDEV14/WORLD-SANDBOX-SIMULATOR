@@ -6,6 +6,7 @@ import { Players, Pos } from './footballPlayers';
 import { NAME_STYLES, composeName } from './names';
 import type { Settlement } from './Settlement';
 import type { Simulation } from './Simulation';
+import { chosenName } from './naming';
 import { Tech, eraOf } from './tech';
 
 /**
@@ -220,6 +221,8 @@ const CLUB_COLORS: [number, number, number][] = [
 
 function clubName(sim: Simulation, fs: FootballState, city: Settlement): { name: string; short: string } {
   const rng = sim.rng;
+  const chosen = chosenName(sim, 'clubs', '');
+  if (chosen) return { name: chosen, short: chosen.split(/\s+/).filter((w) => w.length > 2).map((w) => w[0].toUpperCase()).join('').slice(0, 4) || chosen.slice(0, 3).toUpperCase() };
   const same = fs.clubs.filter((c) => c.alive && c.city === city.id).length;
   for (let tries = 0; tries < 8; tries++) {
     const name = same === 0 || tries > 4 ? rng.pick(CLUB_PATTERNS).replace('{C}', city.name) : `${rng.pick(['Esporte Clube', 'Clube', 'Associação', 'Sport Club'])} ${rng.pick(SECOND_CLUB)}${rng.chance(0.5) ? ` de ${city.name}` : ''}`;

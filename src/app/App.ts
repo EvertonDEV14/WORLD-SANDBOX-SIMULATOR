@@ -58,6 +58,7 @@ export class App {
             pace: n('pace', 1),
             // ?living=1&per=2000&lq=1: Living Population mode.
             living: { ...DEFAULT_LIVING, enabled: q.has('living'), perCountry: n('per', DEFAULT_LIVING.perCountry), quality: n('lq', DEFAULT_LIVING.quality), maxTotal: n('total', DEFAULT_LIVING.maxTotal) },
+            names: { mode: q.get('names') === 'real' ? 'real' : 'auto', lists: { countries: [], cities: [], leaders: [], companies: [], clubs: [] } },
           },
           bands: n('bands', q.has('groups') ? 0 : 8),
           groups: n('groups', 0),
@@ -95,6 +96,8 @@ export class App {
       /** −1: an empty world; otherwise the era the world begins in, with countries. */
       start: -1,
       countries: 0,
+      /** Naming: 0 coined names, 1 real countries and cities. */
+      names: 0,
       /** Living Population mode (every human an individual). */
       living: 0,
       perCountry: DEFAULT_LIVING.perCountry,
@@ -198,6 +201,10 @@ export class App {
       ]),
       startField,
       countriesField,
+      select('Nomes', 'names', [
+        [0, 'Aleatórios, no som de cada cultura'],
+        [1, 'Reais: países e cidades do mundo real'],
+      ]),
       h('div', { class: 'sec-title' }, 'População'),
       select('Modo de população', 'living', [
         [0, 'Clássico — multidões estatísticas e pessoas acompanhadas'],
@@ -285,6 +292,7 @@ export class App {
           pace: state.pace,
           maxIndividuals: state.detail,
           living: { enabled: state.living === 1, perCountry: state.perCountry, quality: state.quality, maxTotal: state.maxTotal },
+          names: { mode: state.names === 1 ? 'real' : 'auto', lists: { countries: [], cities: [], leaders: [], companies: [], clubs: [] } },
         },
         oceanWorld: state.ocean0 === 1,
         bands: 0,
